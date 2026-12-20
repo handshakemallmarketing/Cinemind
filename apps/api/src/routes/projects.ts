@@ -26,18 +26,18 @@ export function requireSession(req: FastifyRequest, ctx: Ctx): Session {
 export function registerProjects(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/projects", async (req, reply) => {
     const s = requireSession(req, ctx);
-    const body = req.body as { brief?: string };
-    if (!body?.brief || !body.brief.trim()) throw new Problem(422, "INVALID", "A brief is required");
+    const brief = (req.body as { brief?: string } | undefined)?.brief;
+    if (!brief || !brief.trim()) throw new Problem(422, "INVALID", "A brief is required");
     const key = req.headers["idempotency-key"] as string | undefined;
-    const reqHash = sha256("POST /v1/projects" + JSON.stringify({ brief: body.brief }));
+    const reqHash = sha256("POST /v1/projects" + JSON.stringify({ brief }));
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorize(req, c, s, ["owner", "director", "editor"]);
       const k = await checkKey(c, s.tenantId, key, reqHash);
       if ("conflict" in k) throw new Problem(409, "IDEMPOTENCY_CONFLICT", "That Idempotency-Key was used for a different request");
       if ("replay" in k) return k.replay;
-      const p = await c.query("INSERT INTO projects(tenant_id, brief, created_by) VALUES ($1,$2,$3) RETURNING id, revision", [s.tenantId, body.brief, s.principalId]);
+      const p = await c.query("INSERT INTO projects(tenant_id, brief, created_by) VALUES ($1,$2,$3) RETURNING id, revision", [s.tenantId, brief, s.principalId]);
       await c.query("INSERT INTO project_versions(tenant_id, project_id, version_no, brief, hash, created_by) VALUES ($1,$2,1,$3,$4,$5)",
-        [s.tenantId, p.rows[0].id, body.brief, sha256(body.brief), s.principalId]);
+        [s.tenantId, p.rows[0].id, brief, sha256(brief), s.principalId]);
       const resp = { id: p.rows[0].id as string, revision: p.rows[0].revision as number };
       await storeKey(c, s.tenantId, s.principalId, key, reqHash, 201, resp);
       return { status: 201, body: resp };
