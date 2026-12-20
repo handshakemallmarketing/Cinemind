@@ -1,6 +1,6 @@
-# M0 and M1: baseline and studio foundation (draft for approval)
+# M0 and M1: baseline and studio foundation
 
-Status: DRAFT. Not approved. Nothing is built until it is.
+Status: APPROVED by the owner on 2026-12-20.
 
 ## Intent
 Cinemind turns a brief into a coherent film through a versioned plan: script, cast, shots, takes, and an edit list that points at immutable media. M0 and M1 build only that foundation, with no provider calls and no spend, so every later milestone (memory, gateway, providers) has something sound to stand on.
@@ -43,5 +43,5 @@ Exact API framework, ORM, test runner and auth provider, within the constraints 
 
 ## Open questions for the owner
 - (Resolved) Approach 1 confirmed.
-- Confirm the repository stays public, or move it to private before registers are added.
-- Who are the named human sign-offs for each gate?
+- (Resolved) Repository stays public for now. No registers, Elmina research or provider terms are committed until it is made private.
+- (Assumed, builder to confirm) The owner is the sole named sign-off for every gate until more are named.
