@@ -1,0 +1,23 @@
+import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import { Problem, problemBody } from "./problem";
+import { registerProjects } from "./routes/projects";
+import { registerScripts } from "./routes/scripts";
+
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean }) {
+  const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
+  const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
+  app.setErrorHandler((err: any, req, reply) => {
+    const p = err instanceof Problem ? err
+      : err.code === "23505" ? new Problem(409, "REVISION_CONFLICT", "That change collided with another edit")
+      : err.statusCode && err.statusCode < 500 ? new Problem(err.statusCode, "INVALID", err.message)
+      : new Problem(500, "INTERNAL", "Something went wrong");
+    if (p.status === 500) req.log.error(err);
+    reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
+  });
+  registerProjects(app, ctx);
+  registerScripts(app, ctx);
+  await app.ready();
+  return app;
+}
