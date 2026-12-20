@@ -28,7 +28,7 @@ Any code path that can submit paid work. A "done" UI that hides unfinished filmm
 2. Python service reusing the CRM's stack. Faster for this team's existing habits, but couples a film studio to a CRM holding customer money, and departs from the plan.
 3. Start with the mock gateway and ledger only. Tackles the top risk (runaway cost) first, but needs the M1 data model underneath anyway.
 
-Proposed pick: 1. Not yet chosen by the owner.
+Chosen by the owner on 2026-12-20: approach 1.
 
 ## Proposed M1 slices
 1. Repo skeleton, CI, lint, types, secret scan.
@@ -42,6 +42,6 @@ Proposed pick: 1. Not yet chosen by the owner.
 Exact API framework, ORM, test runner and auth provider, within the constraints above.
 
 ## Open questions for the owner
-- Confirm approach 1.
+- (Resolved) Approach 1 confirmed.
 - Confirm the repository stays public, or move it to private before registers are added.
 - Who are the named human sign-offs for each gate?
