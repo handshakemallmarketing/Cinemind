@@ -55,7 +55,8 @@ export function registerProjects(app: FastifyInstance, ctx: Ctx) {
       const p = await c.query("SELECT id, brief, delivery, status, revision FROM projects WHERE id=$1", [id]);
       if (!p.rows[0]) throw new Problem(404, "NOT_FOUND", "Project not found");
       const sc = await c.query(
-        `SELECT sv.revision, sv.body, sv.hash FROM script_versions sv JOIN scripts s ON s.id=sv.script_id
+        `SELECT sv.revision, sv.body, sv.hash, av.id AS version_id FROM script_versions sv JOIN scripts s ON s.id=sv.script_id
+         LEFT JOIN artifact_versions av ON av.logical_id = s.id AND av.version_no = sv.revision
          WHERE s.project_id=$1 ORDER BY sv.revision DESC LIMIT 1`, [id]);
       return { ...p.rows[0], script: sc.rows[0] ?? null };
     });

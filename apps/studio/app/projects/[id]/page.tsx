@@ -2,8 +2,9 @@
 import { use, useEffect, useState } from "react";
 import { api } from "../../../components/api";
 import { Timeline } from "../../../components/Timeline";
+import { Impact } from "../../../components/Impact";
 
-type Proj = { brief: string; script: { revision: number; body: string } | null };
+type Proj = { brief: string; script: { revision: number; body: string; version_id?: string } | null };
 type Ver = { revision: number; hash: string };
 
 export default function Project({ params }: { params: Promise<{ id: string }> }) {
@@ -43,6 +44,7 @@ export default function Project({ params }: { params: Promise<{ id: string }> })
         <ul>{versions.map((v) => <li key={v.revision}>Version {v.revision} <button onClick={() => restore(v.revision)} aria-label={`Restore version ${v.revision}`}>Restore</button></li>)}</ul>
       </section>
       <p role="status" aria-live="polite">{status}</p>
+      {proj?.script?.version_id && <Impact versionId={proj.script.version_id} />}
       <Timeline clips={[{ assetVersionId: "demo", inFrame: 0, outFrame: 48, startFrame: 0 }, { assetVersionId: "demo", inFrame: 0, outFrame: 72, startFrame: 48 }]} />
     </>
   );
