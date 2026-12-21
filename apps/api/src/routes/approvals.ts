@@ -1,0 +1,53 @@
+import type { FastifyInstance } from "fastify";
+import { withTenant } from "../../../../packages/db/src/withTenant";
+import { Problem } from "../problem";
+import { isCurrentApproval } from "../graph";
+import { authorize, requireSession, type Ctx } from "./projects";
+
+export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
+  app.post("/v1/approvals", async (req, reply) => {
+    const s = requireSession(req, ctx);
+    const b = (req.body ?? {}) as { subject_version_id?: string; hash?: string; decision?: string; scope?: string; expires_at?: string };
+    if (!b.subject_version_id || !b.hash || !["APPROVED", "REJECTED", "HELD"].includes(b.decision ?? "")) throw new Problem(422, "INVALID", "subject_version_id, hash and a valid decision are required");
+    if (b.expires_at && Number.isNaN(Date.parse(b.expires_at))) throw new Problem(422, "INVALID", "expires_at is not a date");
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
+      const role = await authorize(req, c, s, ["owner", "director"]);
+      const v = await c.query("SELECT hash FROM artifact_versions WHERE id=$1", [b.subject_version_id]);
+      if (!v.rows[0]) throw new Problem(404, "NOT_FOUND", "Version not found");
+      if (v.rows[0].hash !== b.hash) throw new Problem(409, "HASH_MISMATCH", "That version has changed", "Review the current version and approve again.");
+      const r = await c.query(
+        "INSERT INTO approvals(tenant_id, subject_version_id, hash, decision, reviewer_id, role, scope, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+        [s.tenantId, b.subject_version_id, b.hash, b.decision, s.principalId, role, b.scope ?? null, b.expires_at ?? null]);
+      return { id: r.rows[0].id as string };
+    });
+    return reply.code(201).send(out);
+  });
+
+  app.post("/v1/approvals/:id/revoke", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    const reason = ((req.body ?? {}) as { reason?: string }).reason;
+    if (!reason) throw new Problem(422, "INVALID", "A reason is required");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director"]);
+      // Lock the approval so two revokes at once cannot both write an event.
+      const a = await c.query("SELECT id FROM approvals WHERE id=$1", [id]);
+      if (!a.rows[0]) throw new Problem(404, "NOT_FOUND", "Approval not found");
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`approval:${id}`]);
+      if (!(await isCurrentApproval(c, id, new Date()))) throw new Problem(409, "STATE_CONFLICT", "This approval is not current", "It may already be revoked, stale or expired.");
+      await c.query("INSERT INTO approval_events(tenant_id, approval_id, kind, reason, created_by) VALUES ($1,$2,'REVOKED',$3,$4)", [s.tenantId, id, reason, s.principalId]);
+      return { revoked: true };
+    });
+  });
+
+  app.get("/v1/artifact-versions/:id/approvals", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director", "editor"]);
+      const rows = (await c.query("SELECT id, decision, reviewer_id, role, scope, expires_at, created_at FROM approvals WHERE subject_version_id=$1 ORDER BY created_at", [id])).rows;
+      const now = new Date();
+      return Promise.all(rows.map(async (r) => ({ ...r, current: await isCurrentApproval(c, r.id, now) })));
+    });
+  });
+}

@@ -42,3 +42,14 @@ export async function addDependency(
   );
   return { id: r.rows[0].id as string };
 }
+
+// An approval counts only while it is APPROVED, unexpired, and has no later STALE or REVOKED event.
+export async function isCurrentApproval(c: PoolClient, approvalId: string, now: Date): Promise<boolean> {
+  const r = await c.query(
+    `SELECT 1 FROM approvals a
+     WHERE a.id = $1 AND a.decision = 'APPROVED' AND (a.expires_at IS NULL OR a.expires_at > $2)
+       AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`,
+    [approvalId, now],
+  );
+  return r.rowCount === 1;
+}
