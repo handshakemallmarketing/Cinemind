@@ -2,3 +2,7 @@ node_modules
 .superpowers/
 dist
 .next
+test-results
+playwright-report
+tsconfig.tsbuildinfo
+next-env.d.ts

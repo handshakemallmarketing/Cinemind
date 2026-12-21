@@ -60,3 +60,21 @@ export function registerProjects(app: FastifyInstance, ctx: Ctx) {
     return reply.header("etag", `"${out.revision}"`).send(out);
   });
 }
+
+export function registerProjectLists(app: FastifyInstance, ctx: Ctx) {
+  app.get("/v1/projects", async (req) => {
+    const s = requireSession(req, ctx);
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director", "editor"]);
+      return (await c.query("SELECT id, brief, status, revision FROM projects ORDER BY created_at DESC")).rows;
+    });
+  });
+  app.get("/v1/projects/:id/scripts", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director", "editor"]);
+      return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv JOIN scripts s ON s.id=sv.script_id WHERE s.project_id=$1 ORDER BY sv.revision`, [id])).rows;
+    });
+  });
+}

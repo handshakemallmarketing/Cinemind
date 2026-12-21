@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { Problem, problemBody } from "./problem";
-import { registerProjects } from "./routes/projects";
+import { registerProjects, registerProjectLists } from "./routes/projects";
 import { registerScripts } from "./routes/scripts";
 import { registerShots } from "./routes/shots";
 import { registerAssets } from "./routes/assets";
@@ -20,6 +20,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
   });
   registerProjects(app, ctx);
+  registerProjectLists(app, ctx);
   registerScripts(app, ctx);
   registerShots(app, ctx);
   if (opts.storage) registerAssets(app, ctx, opts.storage);
