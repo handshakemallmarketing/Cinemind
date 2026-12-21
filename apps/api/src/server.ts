@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { Problem, problemBody } from "./problem";
 import { registerProjects, registerProjectLists, registerRegistryRoutes } from "./routes/projects";
 import { registerScripts } from "./routes/scripts";
+import { registerDependencies } from "./routes/dependencies";
 import { registerShots } from "./routes/shots";
 import { registerAssets } from "./routes/assets";
 import type { Storage } from "./storage";
@@ -26,6 +27,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerRegistryRoutes(app, ctx);
   registerScripts(app, ctx);
   registerShots(app, ctx);
+  registerDependencies(app, ctx);
   if (opts.storage) registerAssets(app, ctx, opts.storage);
   await app.ready();
   return app;
