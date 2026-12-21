@@ -1,6 +1,6 @@
 # ADR-004: Default spend is zero
 
-Status: Proposed (awaiting owner approval)
+Status: Accepted (approved by the owner on 2026-12-21)
 Date: 2026-12-21
 
 ## Context

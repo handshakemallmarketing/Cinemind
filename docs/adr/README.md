@@ -1,6 +1,6 @@
 # Decision records
 
-ADR-001 to ADR-008 are proposed by the engineering plan and await the owner's approval.
+ADR-001 to ADR-008 were proposed by the engineering plan and accepted by the owner on 2026-12-21.
 Change one only with a written trade-off and a note of what it affects.
 
 - ADR-001 independent product

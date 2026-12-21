@@ -1,6 +1,6 @@
 # ADR-003: Immutable edit list and versioned identity and state
 
-Status: Proposed (awaiting owner approval)
+Status: Accepted (approved by the owner on 2026-12-21)
 Date: 2026-12-21
 
 ## Context

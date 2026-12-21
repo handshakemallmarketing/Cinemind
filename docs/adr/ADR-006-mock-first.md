@@ -1,6 +1,6 @@
 # ADR-006: Mock first, then benchmark one direct provider and one alternate
 
-Status: Proposed (awaiting owner approval)
+Status: Accepted (approved by the owner on 2026-12-21)
 Date: 2026-12-21
 
 ## Context
