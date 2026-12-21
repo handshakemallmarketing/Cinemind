@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { addDependency } from "../graph";
+import { addDependency, impactOf } from "../graph";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 export function registerDependencies(app: FastifyInstance, ctx: Ctx) {
@@ -14,5 +14,17 @@ export function registerDependencies(app: FastifyInstance, ctx: Ctx) {
       return addDependency(c, { tenantId: s.tenantId, principalId: s.principalId, fromVersionId: b.from!, toVersionId: b.to!, edgeType: b.edge_type!, reason: b.reason! });
     });
     return reply.code(201).send(out);
+  });
+
+  // Read-only: who would go stale if this version were superseded.
+  app.get("/v1/artifact-versions/:id/impact", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director", "editor"]);
+      const v = await c.query("SELECT id FROM artifact_versions WHERE id=$1", [id]);
+      if (!v.rows[0]) throw new Problem(404, "NOT_FOUND", "Version not found");
+      return impactOf(c, id);
+    });
   });
 }

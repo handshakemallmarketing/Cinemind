@@ -13,7 +13,10 @@ export async function registerVersion(
     [v.tenantId, v.kind, v.hash, v.logicalId, v.kind, v.versionNo, v.principalId],
   );
   const prev = await c.query("SELECT id FROM artifact_versions WHERE tenant_id=$1 AND logical_id=$2 AND version_no=$3", [v.tenantId, v.logicalId, v.versionNo - 1]);
-  return { id: r.rows[0].id as string, supersededId: (prev.rows[0]?.id as string | undefined) ?? null };
+  const supersededId = (prev.rows[0]?.id as string | undefined) ?? null;
+  // Same transaction as the new version, so a failure never leaves a version without its stale marks (or the reverse).
+  if (supersededId) await markStale(c, v.tenantId, v.principalId, supersededId, r.rows[0].id as string);
+  return { id: r.rows[0].id as string, supersededId };
 }
 
 // Adds "to depends on from". Inserts for one tenant are serialised so two edges cannot together make a cycle.
@@ -52,4 +55,37 @@ export async function isCurrentApproval(c: PoolClient, approvalId: string, now: 
     [approvalId, now],
   );
   return r.rowCount === 1;
+}
+
+export type ImpactRow = { versionId: string; kind: string; logicalId: string; hasCurrentApproval: boolean };
+
+// Everything that depends, directly or through others, on the given version. Each appears once.
+export async function impactOf(c: PoolClient, versionId: string): Promise<ImpactRow[]> {
+  const r = await c.query(
+    `WITH RECURSIVE r(id) AS (
+       SELECT to_version_id FROM dependencies WHERE from_version_id = $1
+       UNION
+       SELECT d.to_version_id FROM dependencies d JOIN r ON d.from_version_id = r.id
+     )
+     SELECT av.id AS "versionId", av.kind, av.logical_id AS "logicalId",
+       EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id = av.id AND a.decision = 'APPROVED'
+                 AND (a.expires_at IS NULL OR a.expires_at > now())
+                 AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)) AS "hasCurrentApproval"
+     FROM r JOIN artifact_versions av ON av.id = r.id ORDER BY av.created_at, av.id`,
+    [versionId],
+  );
+  return r.rows as ImpactRow[];
+}
+
+async function markStale(c: PoolClient, tenantId: string, principalId: string, supersededId: string, causeId: string): Promise<void> {
+  for (const dep of await impactOf(c, supersededId)) {
+    if (!dep.hasCurrentApproval) continue;
+    await c.query(
+      `INSERT INTO approval_events(tenant_id, approval_id, kind, reason, cause_version_id, created_by)
+       SELECT $1, a.id, 'STALE', 'upstream changed', $2, $3 FROM approvals a
+       WHERE a.subject_version_id = $4 AND a.decision = 'APPROVED' AND (a.expires_at IS NULL OR a.expires_at > now())
+         AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`,
+      [tenantId, causeId, principalId, dep.versionId],
+    );
+  }
 }
