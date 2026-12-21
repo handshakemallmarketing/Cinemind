@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { sha256 } from "../idempotency";
+import { registerVersion } from "../graph";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 function frames(v: unknown): number {
@@ -41,6 +42,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
       const instructions = b.instructions ?? "";
       await c.query("INSERT INTO shot_versions(tenant_id, shot_id, version_no, duration_frames, instructions, hash, created_by) VALUES ($1,$2,1,$3,$4,$5,$6)",
         [s.tenantId, shot.rows[0].id, d, instructions, sha256(`${d}:${instructions}`), s.principalId]);
+      await registerVersion(c, { tenantId: s.tenantId, principalId: s.principalId, kind: "shot", logicalId: shot.rows[0].id, versionNo: 1, hash: sha256(`${d}:${instructions}`) });
       return { shot_id: shot.rows[0].id as string, version_no: 1, fps: 24 };
     });
     return reply.code(201).send(out);
@@ -65,6 +67,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
       const next = cur.rows[0].v + 1;
       await c.query("INSERT INTO shot_versions(tenant_id, shot_id, version_no, duration_frames, instructions, hash, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)",
         [s.tenantId, id, next, d, instructions, sha256(`${d}:${instructions}`), s.principalId]);
+      await registerVersion(c, { tenantId: s.tenantId, principalId: s.principalId, kind: "shot", logicalId: id, versionNo: next, hash: sha256(`${d}:${instructions}`) });
       return { version_no: next };
     });
     return reply.code(201).send(out);
