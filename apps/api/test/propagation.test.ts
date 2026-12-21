@@ -121,3 +121,12 @@ describe("review fixes", () => {
     expect(r.statusCode).toBe(422);
   });
 });
+
+describe("review round two", () => {
+  it("refuses to link a version that has been replaced", async () => {
+    const { p, script, shot } = await project();
+    const a = await shot();
+    await saveScript(p.id, "v2", 1);
+    expect((await link(script, a)).statusCode).toBe(409);
+  });
+});

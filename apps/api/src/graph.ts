@@ -42,9 +42,13 @@ export async function addDependency(
   d: { tenantId: string; principalId: string; fromVersionId: string; toVersionId: string; edgeType: string; reason: string },
 ): Promise<{ id: string }> {
   if (d.fromVersionId === d.toVersionId) throw new Problem(422, "INVALID", "A version cannot depend on itself");
-  const found = await c.query("SELECT id FROM artifact_versions WHERE id = ANY($1::uuid[])", [[d.fromVersionId, d.toVersionId]]);
-  if (found.rowCount !== 2) throw new Problem(404, "NOT_FOUND", "Version not found");
   await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${d.tenantId}`]);
+  // Checked under the lock, so a save that replaced either end has already finished and is visible here.
+  const found = await c.query(
+    `SELECT av.id, EXISTS (SELECT 1 FROM artifact_versions n WHERE n.logical_id = av.logical_id AND n.version_no > av.version_no) AS replaced
+     FROM artifact_versions av WHERE av.id = ANY($1::uuid[])`, [[d.fromVersionId, d.toVersionId]]);
+  if (found.rowCount !== 2) throw new Problem(404, "NOT_FOUND", "Version not found");
+  if (found.rows.some((r) => r.replaced)) throw new Problem(409, "STATE_CONFLICT", "One of those versions has been replaced", "Link the latest versions instead.");
   const cycle = await c.query(
     `WITH RECURSIVE r(id) AS (
        SELECT $1::uuid

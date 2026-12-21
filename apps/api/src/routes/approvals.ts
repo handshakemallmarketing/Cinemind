@@ -48,10 +48,10 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
     if (!reason) throw new Problem(422, "INVALID", "A reason is required");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorize(req, c, s, ["owner", "director"]);
-      // Lock the approval so two revokes at once cannot both write an event.
+      // Same tenant lock as saves and decisions, so only one of them can end an approval.
       const a = await c.query("SELECT id FROM approvals WHERE id=$1", [id]);
       if (!a.rows[0]) throw new Problem(404, "NOT_FOUND", "Approval not found");
-      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`approval:${id}`]);
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       if (!(await isCurrentApproval(c, id, new Date()))) throw new Problem(409, "STATE_CONFLICT", "This approval is not current", "It may already be revoked, stale or expired.");
       await c.query("INSERT INTO approval_events(tenant_id, approval_id, kind, reason, created_by) VALUES ($1,$2,'REVOKED',$3,$4)", [s.tenantId, id, reason, s.principalId]);
       return { revoked: true };
