@@ -4,8 +4,10 @@ import type { Pool } from "pg";
 import { Problem, problemBody } from "./problem";
 import { registerProjects } from "./routes/projects";
 import { registerScripts } from "./routes/scripts";
+import { registerAssets } from "./routes/assets";
+import type { Storage } from "./storage";
 
-export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean }) {
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
   app.setErrorHandler((err: any, req, reply) => {
@@ -18,6 +20,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   });
   registerProjects(app, ctx);
   registerScripts(app, ctx);
+  if (opts.storage) registerAssets(app, ctx, opts.storage);
   await app.ready();
   return app;
 }
