@@ -13,7 +13,9 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err
-      : err.code === "23505" ? new Problem(409, "REVISION_CONFLICT", "That change collided with another edit")
+      : err.code === "23505" ? new Problem(409, /revision|version_no/.test(err.constraint ?? "") ? "REVISION_CONFLICT" : "STATE_CONFLICT", "That change collided with another edit")
+      : err.code === "22P02" ? new Problem(404, "NOT_FOUND", "Not found")
+      : err.code === "22021" ? new Problem(422, "INVALID", "Text contains a character that cannot be stored")
       : err.statusCode && err.statusCode < 500 ? new Problem(err.statusCode, "INVALID", err.message)
       : new Problem(500, "INTERNAL", "Something went wrong");
     if (p.status === 500) req.log.error(err);

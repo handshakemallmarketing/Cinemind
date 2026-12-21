@@ -3,10 +3,14 @@ import net from "node:net";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import pg from "pg";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { FsStorage } from "../../apps/api/src/storage";
+import { createHash } from "node:crypto";
 import { freshDb } from "../../packages/db/test/helpers";
 import { buildServer } from "../../apps/api/src/server";
 
-// Deny rule: any socket to a host other than this machine is recorded and refused.
+// Deny rule (allow-list: this machine only, by name, loopback address or unix socket): any socket to a host other than this machine is recorded and refused.
 const attempts: string[] = [];
 const realConnect = net.Socket.prototype.connect;
 function isLocal(host: unknown) { return host === undefined || host === "localhost" || host === "127.0.0.1" || host === "::1"; }
@@ -27,10 +31,15 @@ describe("zero-spend guarantee (M1)", () => {
     const t = (await owner.query("INSERT INTO tenants(name) VALUES ('T') RETURNING id")).rows[0].id;
     const p = "00000000-0000-0000-0000-0000000000c1";
     await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES ($1,$2,'owner')", [t, p]);
-    const srv = await buildServer({ pool: app, allowTestSessions: true });
+    const store = new FsStorage(mkdtempSync(join(tmpdir(), "cm-noout-")));
+    const srv = await buildServer({ pool: app, allowTestSessions: true, storage: store });
     const h = { authorization: `Bearer test:${t}:${p}` };
     const proj = (await srv.inject({ method: "POST", url: "/v1/projects", headers: h, payload: { brief: "b" } })).json();
     await srv.inject({ method: "POST", url: `/v1/projects/${proj.id}/scripts`, headers: h, payload: { content: "INT. ROOM", base_revision: 0 } });
+    const data = Buffer.from("asset bytes");
+    const up = (await srv.inject({ method: "POST", url: "/v1/assets/uploads", headers: h, payload: { mime: "image/png", bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") } })).json();
+    await store.putBytes(up.object_key, data);
+    expect((await srv.inject({ method: "POST", url: `/v1/assets/uploads/${up.upload_id}/complete`, headers: h })).statusCode).toBe(201);
     await srv.close(); await owner.end(); await app.end();
     expect(attempts).toEqual([]);
   });

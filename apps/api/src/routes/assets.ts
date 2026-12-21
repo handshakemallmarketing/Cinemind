@@ -42,9 +42,13 @@ export function registerAssets(app: FastifyInstance, ctx: Ctx, storage: Storage)
         await c.query("UPDATE upload_intents SET status='failed' WHERE id=$1", [id]);
         return { ok: false as const };
       }
+      // Move the verified bytes to a content-addressed key so the upload URL can no longer change them.
+      const finalKey = `tenant/${s.tenantId}/blobs/${u.sha256}`;
+      await storage.copy(u.object_key, finalKey);
+      await storage.remove(u.object_key);
       const a = await c.query("INSERT INTO assets(tenant_id,kind,created_by) VALUES ($1,$2,$3) RETURNING id", [s.tenantId, u.mime.split("/")[0], s.principalId]);
       const v = await c.query("INSERT INTO asset_versions(tenant_id,asset_id,object_key,sha256,bytes,mime,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-        [s.tenantId, a.rows[0].id, u.object_key, u.sha256, u.bytes, u.mime, s.principalId]);
+        [s.tenantId, a.rows[0].id, finalKey, u.sha256, u.bytes, u.mime, s.principalId]);
       await c.query("UPDATE upload_intents SET status='done' WHERE id=$1", [id]);
       return { ok: true as const, asset_id: a.rows[0].id as string, asset_version_id: v.rows[0].id as string };
     });

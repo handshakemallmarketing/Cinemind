@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from "node:fs";
+import { mkdirSync, copyFileSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const URL_TTL_SECONDS = 300;
@@ -10,6 +10,7 @@ export interface Storage {
   head(key: string): Promise<{ bytes: number } | null>;
   readHash(key: string): Promise<string>;
   remove(key: string): Promise<void>;
+  copy(from: string, to: string): Promise<void>;
 }
 
 // Local stand-in for the private bucket; used by tests and local development.
@@ -25,5 +26,6 @@ export class FsStorage implements Storage {
   async signGet(key: string) { return `fs://get/${key}?ttl=${URL_TTL_SECONDS}`; }
   async head(key: string) { const p = this.path(key); return existsSync(p) ? { bytes: statSync(p).size } : null; }
   async readHash(key: string) { return createHash("sha256").update(readFileSync(this.path(key))).digest("hex"); }
+  async copy(from: string, to: string) { mkdirSync(dirname(this.path(to)), { recursive: true }); copyFileSync(this.path(from), this.path(to)); }
   async remove(key: string) { rmSync(this.path(key), { force: true }); }
 }

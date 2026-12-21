@@ -12,3 +12,9 @@ describe("zero-spend guard", () => {
     try { assertSpendAllowed(0, 5); } catch (e) { expect((e as BudgetExceededError).code).toBe("BUDGET_EXCEEDED"); }
   });
 });
+
+describe("zero-spend guard rejects nonsense amounts", () => {
+  it("blocks NaN, negative and fractional amounts", () => {
+    for (const bad of [NaN, -1, 0.5, Infinity]) expect(() => assertSpendAllowed(100, bad)).toThrow();
+  });
+});

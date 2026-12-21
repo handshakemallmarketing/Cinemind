@@ -75,4 +75,13 @@ describe("private assets", () => {
     const u = await srv.inject({ method: "GET", url: `/v1/assets/${c.json().asset_id}/url`, headers: auth(B, PB) });
     expect(u.statusCode).toBe(404);
   });
+  it("keeps the verified bytes even if the upload URL is used again afterwards", async () => {
+    const data = Buffer.from("original");
+    const i = await intent(data);
+    await store.putBytes(i.json().object_key, data);
+    const c = await complete(i.json().upload_id);
+    await store.putBytes(i.json().object_key, Buffer.from("tampered after verification"));
+    const row = await owner.query("SELECT object_key, sha256 FROM asset_versions WHERE asset_id=$1", [c.json().asset_id]);
+    expect(await store.readHash(row.rows[0].object_key)).toBe(row.rows[0].sha256);
+  });
 });

@@ -3,6 +3,16 @@ on: [pull_request, push]
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_OWNER_URL: postgres://postgres@localhost:5432/cinemind_test
+      TEST_APP_URL: postgres://cinemind_app@localhost:5432/cinemind_test
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -14,3 +24,8 @@ jobs:
       - run: pnpm test
       - uses: gitleaks/gitleaks-action@v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm playwright test --trace off
+        env:
+          DEV_OWNER_URL: postgres://postgres@localhost:5432/cinemind_dev
+          DEV_APP_URL: postgres://cinemind_app@localhost:5432/cinemind_dev

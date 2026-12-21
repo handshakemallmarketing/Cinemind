@@ -8,6 +8,8 @@ export type Replay = { replay: { status: number; body: unknown } } | { conflict:
 // Same key and same request returns the stored answer; same key with a different request is a conflict.
 export async function checkKey(c: PoolClient, tenantId: string, key: string | undefined, requestHash: string): Promise<Replay> {
   if (!key) return { fresh: true };
+  // Serialise requests sharing a key so a simultaneous retry replays instead of colliding on the primary key.
+  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${tenantId}:${key}`]);
   const r = await c.query("SELECT request_hash, status, response FROM idempotency_keys WHERE tenant_id=$1 AND key=$2", [tenantId, key]);
   const row = r.rows[0];
   if (!row) return { fresh: true };

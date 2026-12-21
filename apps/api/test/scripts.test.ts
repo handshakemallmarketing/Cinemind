@@ -103,3 +103,20 @@ describe("projects and scripts", () => {
     expect((await srv.inject({ method: "GET", url: `/v1/projects/${p.id}` })).statusCode).toBe(401);
   });
 });
+
+describe("review fixes", () => {
+  it("replays, not conflicts, when the same idempotent request arrives twice at once", async () => {
+    const p = await newProject();
+    const k = { "idempotency-key": "race-" + p.id };
+    const [a, b] = await Promise.all([putScript(p.id, "same", 0, auth(A, P1), k), putScript(p.id, "same", 0, auth(A, P1), k)]);
+    expect([a.statusCode, b.statusCode]).toEqual([201, 201]);
+    expect(a.json()).toEqual(b.json());
+    const g = await srv.inject({ method: "GET", url: `/v1/projects/${p.id}`, headers: auth(A, P1) });
+    expect(g.json().script.revision).toBe(1);
+  });
+  it("answers 404 for an id that is not a UUID, and 422 for a NUL character in a script", async () => {
+    expect((await srv.inject({ method: "GET", url: "/v1/projects/not-a-uuid", headers: auth(A, P1) })).statusCode).toBe(404);
+    const p = await newProject();
+    expect((await putScript(p.id, "bad\u0000text", 0)).statusCode).toBe(422);
+  });
+});
