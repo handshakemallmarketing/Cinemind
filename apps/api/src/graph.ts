@@ -15,8 +15,25 @@ export async function registerVersion(
   const prev = await c.query("SELECT id FROM artifact_versions WHERE tenant_id=$1 AND logical_id=$2 AND version_no=$3", [v.tenantId, v.logicalId, v.versionNo - 1]);
   const supersededId = (prev.rows[0]?.id as string | undefined) ?? null;
   // Same transaction as the new version, so a failure never leaves a version without its stale marks (or the reverse).
-  if (supersededId) await markStale(c, v.tenantId, v.principalId, supersededId, r.rows[0].id as string);
+  if (supersededId) {
+    // Same lock as addDependency and approvals, so an edge or approval cannot slip in between the check and the marks.
+    await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${v.tenantId}`]);
+    await markStale(c, v.tenantId, v.principalId, supersededId, r.rows[0].id as string);
+    await carryEdgesForward(c, v.tenantId, v.principalId, supersededId, r.rows[0].id as string);
+  }
   return { id: r.rows[0].id as string, supersededId };
+}
+
+// The new version keeps the old one's links, so the next change upstream still reaches whatever hangs off it.
+async function carryEdgesForward(c: PoolClient, tenantId: string, principalId: string, oldId: string, newId: string): Promise<void> {
+  await c.query(
+    `INSERT INTO dependencies(tenant_id, from_version_id, to_version_id, edge_type, reason, created_by)
+     SELECT tenant_id, $2, to_version_id, edge_type, reason, $3 FROM dependencies WHERE from_version_id = $1
+     ON CONFLICT DO NOTHING`, [oldId, newId, principalId]);
+  await c.query(
+    `INSERT INTO dependencies(tenant_id, from_version_id, to_version_id, edge_type, reason, created_by)
+     SELECT tenant_id, from_version_id, $2, edge_type, reason, $3 FROM dependencies WHERE to_version_id = $1
+     ON CONFLICT DO NOTHING`, [oldId, newId, principalId]);
 }
 
 // Adds "to depends on from". Inserts for one tenant are serialised so two edges cannot together make a cycle.

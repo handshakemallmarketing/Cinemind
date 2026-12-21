@@ -87,3 +87,37 @@ describe("stale propagation", () => {
     expect((await owner.query("SELECT count(*)::int n FROM artifact_versions WHERE logical_id=$1", [logical])).rows[0].n).toBe(1);
   });
 });
+
+describe("review fixes", () => {
+  it("keeps going stale after the upstream changes twice", async () => {
+    const { p, script, shot } = await project();
+    const a = await shot();
+    await link(script, a);
+    const ap = await approve(a);
+    await saveScript(p.id, "v2", 1);
+    expect((await events(ap)).length).toBe(1);
+    const ap2 = await approve(a);
+    await saveScript(p.id, "v3", 2);
+    expect((await events(ap2)).length).toBe(1);
+  });
+  it("a later rejection cancels an earlier approval", async () => {
+    const { shot } = await project();
+    const a = await shot();
+    const ap = await approve(a);
+    await srv.inject({ method: "POST", url: "/v1/approvals", headers: h(), payload: { subject_version_id: a.id, hash: a.hash, decision: "REJECTED" } });
+    const list = (await srv.inject({ method: "GET", url: `/v1/artifact-versions/${a.id}/approvals`, headers: h() })).json();
+    expect(list.find((r: any) => r.id === ap).current).toBe(false);
+  });
+  it("refuses to approve a version that has been replaced", async () => {
+    const { p, script } = await project();
+    await saveScript(p.id, "v2", 1);
+    const r = await srv.inject({ method: "POST", url: "/v1/approvals", headers: h(), payload: { subject_version_id: script.id, hash: script.hash, decision: "APPROVED" } });
+    expect(r.statusCode).toBe(409);
+  });
+  it("rejects an expiry that is not a future date", async () => {
+    const { shot } = await project();
+    const a = await shot();
+    const r = await srv.inject({ method: "POST", url: "/v1/approvals", headers: h(), payload: { subject_version_id: a.id, hash: a.hash, decision: "APPROVED", expires_at: "2000-01-01" } });
+    expect(r.statusCode).toBe(422);
+  });
+});

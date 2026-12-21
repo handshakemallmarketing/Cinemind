@@ -7,7 +7,14 @@ type Row = { versionId: string; kind: string; hasCurrentApproval: boolean };
 // Read-only: what depends on this script version, and how many approved items would go stale if it changed.
 export function Impact({ versionId }: { versionId: string }) {
   const [rows, setRows] = useState<Row[] | null>(null);
-  useEffect(() => { api<Row[]>(`/v1/artifact-versions/${versionId}/impact`).then(setRows).catch(() => setRows([])); }, [versionId]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setRows(null); setFailed(false);
+    api<Row[]>(`/v1/artifact-versions/${versionId}/impact`).then((r) => { if (live) setRows(r); }).catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [versionId]);
+  if (failed) return <section aria-label="Impact of changing this script"><h2>Impact</h2><p role="status">Could not check what depends on this version.</p></section>;
   if (!rows) return null;
   const n = rows.filter((r) => r.hasCurrentApproval).length;
   const message = rows.length === 0 ? "Nothing depends on this version."
