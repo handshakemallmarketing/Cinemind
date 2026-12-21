@@ -1,6 +1,6 @@
 # M2a: versions, approvals and the dependency graph
 
-Status: DRAFT for owner approval. Nothing is built until it is approved.
+Status: APPROVED by the owner on 2026-12-21 (per-line granularity deferred; only owner and director approve).
 
 ## Intent
 When a director changes a script or a shot, the studio must say exactly which approved work is now out of date, and leave everything else approved. This slice builds the foundation for that: every version is registered, approvals are recorded against a version's hash, and dependencies between versions are stored so a change can mark its dependants stale. Cast, world, rights and story state (M2b, M2c) build on it.
@@ -51,5 +51,5 @@ Change an upstream version: dependants go stale, independent shot stays approved
 Query shapes, index choices, exact response bodies.
 
 ## Open questions for the owner
-- OK to defer per-line script granularity to the screenplay-structure slice?
-- OK that only owner and director approve?
+- (Resolved) Per-line script granularity is deferred.
+- (Resolved) Only owner and director approve.
