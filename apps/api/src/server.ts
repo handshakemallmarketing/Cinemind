@@ -1,0 +1,31 @@
+import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import { Problem, problemBody } from "./problem";
+import { registerProjects, registerProjectLists } from "./routes/projects";
+import { registerScripts } from "./routes/scripts";
+import { registerShots } from "./routes/shots";
+import { registerAssets } from "./routes/assets";
+import type { Storage } from "./storage";
+
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
+  const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
+  const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
+  app.setErrorHandler((err: any, req, reply) => {
+    const p = err instanceof Problem ? err
+      : err.code === "23505" ? new Problem(409, /revision|version_no/.test(err.constraint ?? "") ? "REVISION_CONFLICT" : "STATE_CONFLICT", "That change collided with another edit")
+      : err.code === "22P02" ? new Problem(404, "NOT_FOUND", "Not found")
+      : err.code === "22021" ? new Problem(422, "INVALID", "Text contains a character that cannot be stored")
+      : err.statusCode && err.statusCode < 500 ? new Problem(err.statusCode, "INVALID", err.message)
+      : new Problem(500, "INTERNAL", "Something went wrong");
+    if (p.status === 500) req.log.error(err);
+    reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
+  });
+  registerProjects(app, ctx);
+  registerProjectLists(app, ctx);
+  registerScripts(app, ctx);
+  registerShots(app, ctx);
+  if (opts.storage) registerAssets(app, ctx, opts.storage);
+  await app.ready();
+  return app;
+}

@@ -1,0 +1,12 @@
+import { defineConfig } from "@playwright/test";
+
+// Starts the dev API (seeded demo workspace) and the studio together; no external host is contacted.
+export default defineConfig({
+  testDir: "tests/e2e",
+  use: { baseURL: "http://127.0.0.1:3100", launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--no-sandbox"] } },
+  webServer: [
+    { command: "pnpm tsx apps/api/src/dev.ts", url: "http://127.0.0.1:4000/v1/projects", reuseExistingServer: false, timeout: 60000,
+      ignoreHTTPSErrors: true },
+    { command: "bash tests/e2e/start-studio.sh", url: "http://127.0.0.1:3100/projects", timeout: 120000, reuseExistingServer: false },
+  ],
+});
