@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { checkKey, storeKey, sha256 } from "../idempotency";
+import { registerVersion } from "../graph";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 type Tx = Parameters<Parameters<typeof withTenant>[2]>[0];
@@ -17,6 +18,7 @@ async function writeScript(c: Tx, tenantId: string, principal: string, projectId
   const next = base + 1;
   const hash = sha256(content);
   await c.query("INSERT INTO script_versions(tenant_id, script_id, revision, body, hash, created_by) VALUES ($1,$2,$3,$4,$5,$6)", [tenantId, s.rows[0].id, next, content, hash, principal]);
+  await registerVersion(c, { tenantId, principalId: principal, kind: "script", logicalId: s.rows[0].id, versionNo: next, hash });
   await c.query("UPDATE projects SET revision = revision + 1 WHERE id=$1", [projectId]);
   const pr = await c.query("SELECT revision FROM projects WHERE id=$1", [projectId]);
   return { script_revision: next, revision: pr.rows[0].revision as number, hash };
