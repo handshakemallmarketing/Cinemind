@@ -34,6 +34,8 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
       await authorize(req, c, s, ["owner", "director", "editor"]);
       const sc = await c.query("SELECT id FROM scenes WHERE id=$1", [id]);
       if (!sc.rows[0]) throw new Problem(404, "NOT_FOUND", "Scene not found");
+      // One creation at a time per scene, so the position counted here is not claimed twice.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`scene:${id}`]);
       const n = await c.query("SELECT count(*)::int AS n FROM shots WHERE scene_id=$1", [id]);
       const shot = await c.query("INSERT INTO shots(tenant_id, scene_id, position, created_by) VALUES ($1,$2,$3,$4) RETURNING id", [s.tenantId, id, n.rows[0].n + 1, s.principalId]);
       const instructions = b.instructions ?? "";

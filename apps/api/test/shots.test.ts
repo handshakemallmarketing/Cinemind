@@ -50,4 +50,12 @@ describe("shots", () => {
     const stale = await srv.inject({ method: "POST", url: `/v1/shots/${id}/versions`, headers: h(), payload: { duration_frames: 36, base_version: 1 } });
     expect(stale.statusCode).toBe(409);
   });
+  it("gives shots created at the same moment in one scene different positions", async () => {
+    const sc = await scene();
+    const rs = await Promise.all(Array.from({ length: 6 }, () =>
+      srv.inject({ method: "POST", url: `/v1/scenes/${sc}/shots`, headers: h(), payload: { duration_frames: 24 } })));
+    expect(rs.map((r) => r.statusCode)).toEqual([201, 201, 201, 201, 201, 201]);
+    const pos = await owner.query("SELECT position FROM shots WHERE scene_id=$1 ORDER BY position", [sc]);
+    expect(pos.rows.map((r) => r.position)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
 });

@@ -14,11 +14,14 @@ export function validateTimeline(clips: Clip[]): TimelineIssue[] {
     else good.push(c);
   }
   good.sort((a, b) => a.startFrame - b.startFrame);
+  // Compare each clip with the furthest frame covered so far, so a long clip that contains later ones is not mistaken for a gap.
+  let coveredTo = good.length ? good[0]!.startFrame + (good[0]!.outFrame - good[0]!.inFrame) : 0;
   for (let i = 1; i < good.length; i++) {
-    const prev = good[i - 1]!, next = good[i]!;
-    const prevEnd = prev.startFrame + (prev.outFrame - prev.inFrame);
-    if (next.startFrame < prevEnd) issues.push({ kind: "overlap", atFrame: next.startFrame, frames: prevEnd - next.startFrame });
-    else if (next.startFrame > prevEnd) issues.push({ kind: "gap", atFrame: prevEnd, frames: next.startFrame - prevEnd });
+    const next = good[i]!;
+    const nextEnd = next.startFrame + (next.outFrame - next.inFrame);
+    if (next.startFrame < coveredTo) issues.push({ kind: "overlap", atFrame: next.startFrame, frames: Math.min(coveredTo, nextEnd) - next.startFrame });
+    else if (next.startFrame > coveredTo) issues.push({ kind: "gap", atFrame: coveredTo, frames: next.startFrame - coveredTo });
+    coveredTo = Math.max(coveredTo, nextEnd);
   }
   return issues;
 }

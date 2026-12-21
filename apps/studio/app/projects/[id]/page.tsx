@@ -12,16 +12,19 @@ export default function Project({ params }: { params: Promise<{ id: string }> })
   const [versions, setVersions] = useState<Ver[]>([]);
   const [text, setText] = useState("");
   const [status, setStatus] = useState("");
-  async function load() {
+  // After a save, only replace the editor text if it is still what was sent; newer typing is kept.
+  async function load(sent?: string) {
     const p = await api<Proj>(`/v1/projects/${id}`);
-    setProj(p); setText(p.script?.body ?? "");
+    setProj(p);
+    setText((cur) => (sent === undefined || cur === sent ? p.script?.body ?? "" : cur));
     setVersions(await api<Ver[]>(`/v1/projects/${id}/scripts`));
   }
   useEffect(() => { load().catch((e) => setStatus(e.message)); }, [id]);
   async function save() {
+    const sent = text;
     try {
-      await api(`/v1/projects/${id}/scripts`, { method: "POST", body: JSON.stringify({ content: text, base_revision: proj?.script?.revision ?? 0 }) });
-      setStatus("Script saved."); await load();
+      await api(`/v1/projects/${id}/scripts`, { method: "POST", body: JSON.stringify({ content: sent, base_revision: proj?.script?.revision ?? 0 }) });
+      setStatus("Script saved."); await load(sent);
     } catch (e: any) { setStatus(e.code === "REVISION_CONFLICT" ? "Someone else changed this script. Reload to see their version." : e.message); }
   }
   async function restore(v: number) {

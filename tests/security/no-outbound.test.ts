@@ -16,7 +16,8 @@ const realConnect = net.Socket.prototype.connect;
 function isLocal(host: unknown) { return host === undefined || host === "localhost" || host === "127.0.0.1" || host === "::1"; }
 beforeAll(() => {
   (net.Socket.prototype as any).connect = function (...args: any[]) {
-    const a = args[0];
+    // Node's own net.createConnection passes its arguments as one normalized array: [options, callback].
+    const a = Array.isArray(args[0]) ? args[0][0] : args[0];
     const isPath = typeof a === "string" || (a && typeof a === "object" && "path" in a);
     const host = isPath ? undefined : typeof a === "object" ? a.host : args[1];
     if (!isLocal(host)) { attempts.push(String(host)); throw new Error(`outbound connection blocked: ${host}`); }
@@ -43,8 +44,9 @@ describe("zero-spend guarantee (M1)", () => {
     await srv.close(); await owner.end(); await app.end();
     expect(attempts).toEqual([]);
   });
-  it("proves the deny rule itself works", () => {
+  it("proves the deny rule itself works, including through net.createConnection", () => {
     expect(() => new net.Socket().connect({ host: "example.com", port: 443 })).toThrow(/blocked/);
+    expect(() => net.createConnection({ host: "example.org", port: 443 })).toThrow(/blocked/);
     attempts.length = 0;
   });
   it("has no paid-provider hostnames anywhere in the source", () => {

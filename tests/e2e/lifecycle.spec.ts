@@ -43,3 +43,22 @@ test("the timeline names gaps and overlaps in words", async ({ page }) => {
   await page.getByRole("listitem", { name: /Clip 1/ }).focus();
   await expect(page.getByRole("listitem", { name: /Clip 1/ })).toBeFocused();
 });
+
+test("text typed while a save is in flight is kept", async ({ page }) => {
+  await page.goto("/projects");
+  await page.getByLabel("New production brief").fill("Slow save film");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("status").first()).toHaveText("Project created.");
+  await page.getByRole("link", { name: /Slow save film/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Slow save film" })).toBeVisible();
+  await page.route("**/api/v1/projects/*/scripts", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  const box = page.getByLabel("Script text");
+  await box.fill("first draft");
+  await page.getByRole("button", { name: "Save script" }).click();
+  await box.fill("first draft and more typed during the save");
+  await expect(page.getByText("Script saved.")).toBeVisible();
+  await expect(box).toHaveValue("first draft and more typed during the save");
+});
