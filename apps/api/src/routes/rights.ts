@@ -1,0 +1,33 @@
+import type { FastifyInstance } from "fastify";
+import { withTenant } from "../../../../packages/db/src/withTenant";
+import { Problem } from "../problem";
+import { insertRights, type RightsInput, type Subject } from "../rights";
+import { authorize, requireSession, type Ctx } from "./projects";
+
+export function registerRights(app: FastifyInstance, ctx: Ctx) {
+  app.post("/v1/rights", async (req, reply) => {
+    const s = requireSession(req, ctx);
+    const b = (req.body ?? {}) as RightsInput & { subject?: { kind?: string; id?: string } };
+    if (!b.subject || !["asset_version", "actor"].includes(b.subject.kind ?? "") || !b.subject.id) throw new Problem(422, "INVALID", "Name exactly one subject: an asset_version or an actor");
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director"]);
+      return { id: await insertRights(c, s.tenantId, s.principalId, b.subject as Subject, b) };
+    });
+    return reply.code(201).send(out);
+  });
+
+  app.get("/v1/asset-versions/:id/rights", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorize(req, c, s, ["owner", "director", "editor"]);
+      const r = await c.query(
+        `SELECT r.id, r.source, r.purposes, r.regions, r.term_start, r.term_end, r.consent_ref,
+           EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id) AS revoked,
+           (r.term_start <= now() AND (r.term_end IS NULL OR r.term_end > now())
+             AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id)) AS valid
+         FROM rights_records r WHERE r.asset_version_id = $1 ORDER BY r.created_at`, [id]);
+      return r.rows;
+    });
+  });
+}
