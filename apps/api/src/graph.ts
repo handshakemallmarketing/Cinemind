@@ -76,15 +76,20 @@ export async function addDependency(
   return { id: r.rows[0].id as string };
 }
 
-// An approval counts only while it is APPROVED, unexpired, and has no later STALE or REVOKED event.
-export async function isCurrentApproval(c: PoolClient, approvalId: string, now: Date): Promise<boolean> {
+// Not yet ended by an event or its own expiry (rights are not looked at here, so a lapsed approval can still be revoked).
+export async function isOpenApproval(c: PoolClient, approvalId: string, now: Date): Promise<boolean> {
   const r = await c.query(
     `SELECT 1 FROM approvals a
      WHERE a.id = $1 AND a.decision = 'APPROVED' AND (a.expires_at IS NULL OR a.expires_at > $2)
        AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`,
     [approvalId, now],
   );
-  if (r.rowCount !== 1) return false;
+  return r.rowCount === 1;
+}
+
+// An approval counts only while it is open and, for identity versions, their rights still hold.
+export async function isCurrentApproval(c: PoolClient, approvalId: string, now: Date): Promise<boolean> {
+  if (!(await isOpenApproval(c, approvalId, now))) return false;
   // Rights can lapse with no event written, so identity versions are also checked at the moment of asking.
   const sub = await c.query("SELECT subject_version_id FROM approvals WHERE id = $1", [approvalId]);
   return (await unclearedFor(c, sub.rows[0].subject_version_id as string, now)).length === 0;

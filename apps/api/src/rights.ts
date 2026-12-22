@@ -28,7 +28,7 @@ function dateOrNull(v: string | undefined, field: string): string | null {
 export async function insertRights(c: PoolClient, tenantId: string, principalId: string, subject: Subject, b: RightsInput): Promise<string> {
   if (!b.source || !b.source.trim()) throw new Problem(422, "INVALID", "A source is required for rights");
   const start = dateOrNull(b.term_start, "term_start"), end = dateOrNull(b.term_end, "term_end");
-  if (start && end && new Date(end) <= new Date(start)) throw new Problem(422, "INVALID", "The term must end after it starts");
+  if (end && new Date(end) <= new Date(start ?? new Date())) throw new Problem(422, "INVALID", "The term must end after it starts");
   const table = subject.kind === "actor" ? "actors" : "asset_versions";
   const found = await c.query(`SELECT 1 FROM ${table} WHERE id = $1`, [subject.id]);
   if (!found.rowCount) throw new Problem(404, "NOT_FOUND", "Subject not found");
@@ -58,4 +58,16 @@ export async function unclearedFor(c: PoolClient, artifactVersionId: string, now
     out.push({ subject: { kind: "actor", id: iv.rows[0].actor_id }, reason: "no_valid_rights" });
   }
   return out;
+}
+
+// Latest identity versions (registry ids) that rely on the subject; superseded versions no longer feed any shot.
+export async function latestRelyingOn(c: PoolClient, subject: Subject): Promise<string[]> {
+  const r = await c.query(
+    `SELECT DISTINCT v.artifact_version_id AS id FROM identity_versions v
+     LEFT JOIN identity_version_refs r ON r.identity_version_id = v.id
+     JOIN characters ch ON ch.id = v.character_id
+     WHERE v.version_no = (SELECT max(version_no) FROM identity_versions m WHERE m.character_id = v.character_id)
+       AND (($2 = 'asset_version' AND r.asset_version_id = $1) OR ($2 = 'actor' AND ch.actor_id = $1))`,
+    [subject.id, subject.kind]);
+  return r.rows.map((x) => x.id as string);
 }

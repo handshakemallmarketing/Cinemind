@@ -2,8 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { insertRights, type RightsInput, type Subject } from "../rights";
-import { affectedByRecord, staleForRights, withDownstream } from "../rights-stale";
-import { unclearedFor } from "../rights";
+import { affectedByRecord, lapsedIdentityVersions, staleForRights, withDownstream } from "../rights-stale";
+import { latestRelyingOn, unclearedFor } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 export function registerRights(app: FastifyInstance, ctx: Ctx) {
@@ -13,7 +13,17 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
     if (!b.subject || !["asset_version", "actor"].includes(b.subject.kind ?? "") || !b.subject.id) throw new Problem(422, "INVALID", "Name exactly one subject: an asset_version or an actor");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorize(req, c, s, ["owner", "director"]);
-      return { id: await insertRights(c, s.tenantId, s.principalId, b.subject as Subject, b) };
+      // A lapsed approval must end before new rights arrive, or the grant would bring it back to life.
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
+      const subj = b.subject as Subject;
+      const lapsedHolders: string[] = [];
+      for (const id of await latestRelyingOn(c, subj)) {
+        if ((await unclearedFor(c, id, new Date())).length === 0) continue;
+        const open = await c.query("SELECT 1 FROM approvals a WHERE a.subject_version_id=$1 AND a.decision='APPROVED' AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id) LIMIT 1", [id]);
+        if (open.rowCount) lapsedHolders.push(id);
+      }
+      if (lapsedHolders.length) await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsedHolders, reason: "rights expired" });
+      return { id: await insertRights(c, s.tenantId, s.principalId, subj, b) };
     });
     return reply.code(201).send(out);
   });
@@ -66,13 +76,7 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       await authorize(req, c, s, ["owner", "director"]);
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const now = new Date();
-      const held = await c.query(
-        `SELECT DISTINCT v.artifact_version_id AS id FROM identity_versions v
-         JOIN approvals a ON a.subject_version_id = v.artifact_version_id
-         WHERE a.decision = 'APPROVED' AND (a.expires_at IS NULL OR a.expires_at > now())
-           AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`);
-      const lapsed: string[] = [];
-      for (const r of held.rows) if ((await unclearedFor(c, r.id, now)).length) lapsed.push(r.id);
+      const lapsed = await lapsedIdentityVersions(c, now);
       return { staled: await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsed, reason: "rights expired" }) };
     });
   });

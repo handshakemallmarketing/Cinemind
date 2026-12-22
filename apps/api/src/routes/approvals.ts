@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { isCurrentApproval } from "../graph";
+import { isCurrentApproval, isOpenApproval } from "../graph";
+import { unclearedUpstream } from "../rights-stale";
 import { unclearedFor } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
 
@@ -26,7 +27,8 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       if (newer.rowCount) throw new Problem(409, "STATE_CONFLICT", "That version has been replaced", "Review the latest version and approve that one.");
       if (v.rows[0].hash !== b.hash) throw new Problem(409, "HASH_MISMATCH", "That version has changed", "Review the current version and approve again.");
       if (b.decision === "APPROVED") {
-        const bad = await unclearedFor(c, b.subject_version_id as string, new Date());
+        const now = new Date();
+        const bad = [...(await unclearedFor(c, b.subject_version_id as string, now)), ...(await unclearedUpstream(c, b.subject_version_id as string, now))];
         if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
       }
       const r = await c.query(
@@ -57,7 +59,7 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       const a = await c.query("SELECT id FROM approvals WHERE id=$1", [id]);
       if (!a.rows[0]) throw new Problem(404, "NOT_FOUND", "Approval not found");
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
-      if (!(await isCurrentApproval(c, id, new Date()))) throw new Problem(409, "STATE_CONFLICT", "This approval is not current", "It may already be revoked, stale or expired.");
+      if (!(await isOpenApproval(c, id, new Date()))) throw new Problem(409, "STATE_CONFLICT", "This approval is not current", "It may already be revoked, stale or expired.");
       await c.query("INSERT INTO approval_events(tenant_id, approval_id, kind, reason, created_by) VALUES ($1,$2,'REVOKED',$3,$4)", [s.tenantId, id, reason, s.principalId]);
       return { revoked: true };
     });

@@ -1,20 +1,41 @@
 import type { PoolClient } from "pg";
 import { impactOf, staleApprovalsOf, type ImpactRow } from "./graph";
-import { unclearedFor } from "./rights";
+import { isCleared, latestRelyingOn, unclearedFor, type Subject, type Uncleared } from "./rights";
 
-// Identity versions (as registry ids) that rely on a rights record and would not be cleared without it.
+// Latest identity versions that rely on a rights record and would not be cleared without it.
 export async function affectedByRecord(c: PoolClient, rightsId: string, now: Date): Promise<string[]> {
   const rec = await c.query("SELECT asset_version_id, actor_id FROM rights_records WHERE id = $1", [rightsId]);
   if (!rec.rows[0]) return [];
-  const cand = await c.query(
-    `SELECT DISTINCT v.artifact_version_id AS id FROM identity_versions v
-     LEFT JOIN identity_version_refs r ON r.identity_version_id = v.id
-     JOIN characters ch ON ch.id = v.character_id
-     WHERE r.asset_version_id = $1 OR ch.actor_id = $2`,
-    [rec.rows[0].asset_version_id, rec.rows[0].actor_id],
-  );
+  const subject: Subject = rec.rows[0].actor_id ? { kind: "actor", id: rec.rows[0].actor_id } : { kind: "asset_version", id: rec.rows[0].asset_version_id };
   const out: string[] = [];
-  for (const r of cand.rows) if ((await unclearedFor(c, r.id, now, rightsId)).length) out.push(r.id);
+  for (const id of await latestRelyingOn(c, subject)) {
+    // Only count this record's own loss: another valid record for the same subject keeps the version cleared.
+    if (!(await isCleared(c, subject, now, rightsId))) {
+      if ((await unclearedFor(c, id, now, rightsId)).some((u) => u.reason === "no_valid_rights" && u.subject.id === subject.id)) out.push(id);
+    }
+  }
+  return out;
+}
+
+// Latest identity versions whose rights have lapsed, whether or not they hold an approval themselves (shots may hang off them).
+export async function lapsedIdentityVersions(c: PoolClient, now: Date): Promise<string[]> {
+  const latest = await c.query(
+    `SELECT v.artifact_version_id AS id FROM identity_versions v
+     WHERE v.version_no = (SELECT max(version_no) FROM identity_versions m WHERE m.character_id = v.character_id)`);
+  const out: string[] = [];
+  for (const r of latest.rows) if ((await unclearedFor(c, r.id, now)).some((u) => u.reason === "no_valid_rights")) out.push(r.id);
+  return out;
+}
+
+// Latest DNA versions above this version (through any chain of edges) that are not cleared.
+export async function unclearedUpstream(c: PoolClient, versionId: string, now: Date): Promise<Uncleared[]> {
+  const up = await c.query(
+    `WITH RECURSIVE r(id) AS (
+       SELECT from_version_id FROM dependencies WHERE to_version_id = $1
+       UNION SELECT d.from_version_id FROM dependencies d JOIN r ON d.to_version_id = r.id
+     ) SELECT av.id FROM r JOIN artifact_versions av ON av.id = r.id WHERE av.kind = 'character_dna'`, [versionId]);
+  const out: Uncleared[] = [];
+  for (const r of up.rows) out.push(...(await unclearedFor(c, r.id, now)).filter((u) => u.reason === "no_valid_rights"));
   return out;
 }
 
