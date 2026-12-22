@@ -11,3 +11,7 @@ Blocking gates: immutable production lineage and full manifest approval, strict 
 ## Increment 2 update — still M2 NOT CERTIFIED
 
 Independent GitHub Actions on increment 1 `ad17ded3d9978e7cba6ab72f0ce4e69ba6bc42a5` ran lint/types, Vitest, secret scan and Playwright successfully. New independent review finding: scheduled renewal could revive an old approval after a gap. Increment 2 adds continuous-coverage checking and sweep persistence, and implements the draft-only immutable shot-context substrate. Isolated PostgreSQL 16.16 Vitest 123/123 passed, typecheck passed. No production approvals, provider calls, live credentials, deployment or merge. Frozen draft context is not proof of readiness, canonical production policy, Film Memory or export reproducibility. Remaining gates above remain open. Re-review and remote current-head CI required.
+
+## Increment 3 update — still M2 NOT CERTIFIED
+
+Both increment 2 GitHub CI runs completed successfully on exact head `c9119748c4137b14e12e07be62ac421235863bf1`. Independent Codex review identified a timing race between transaction BEGIN and approval lock acquisition. Increment 3 records the same effective database timestamp for approval evaluation and persistence, validates expiry after the lock, and aligns new rights grants/revocations. Both real-lock regression tests and all 125 local tests passed; typecheck passed. Current-head CI and independent review remain necessary. All previously identified mandatory M2 blockers remain open. No paid generation, credentials, merge or production deployment.

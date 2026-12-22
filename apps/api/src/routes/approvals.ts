@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { isCurrentApproval, isOpenApproval } from "../graph";
-import { unclearedApprovalRights } from "../rights";
+import { decisionTime, unclearedApprovalRights } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
@@ -25,14 +25,16 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       const newer = await c.query("SELECT 1 FROM artifact_versions WHERE logical_id=$1 AND version_no>$2 LIMIT 1", [v.rows[0].logical_id, v.rows[0].version_no]);
       if (newer.rowCount) throw new Problem(409, "STATE_CONFLICT", "That version has been replaced", "Review the latest version and approve that one.");
       if (v.rows[0].hash !== b.hash) throw new Problem(409, "HASH_MISMATCH", "That version has changed", "Review the current version and approve again.");
+      const now = await decisionTime(c);
+      // Reject expiry that elapsed while the request waited on the tenant lock.
+      if (expiresAt && new Date(expiresAt) <= now) throw new Problem(422, "INVALID", "expires_at must be later than the effective decision time");
       if (b.decision === "APPROVED") {
-        const now = new Date();
         const bad = await unclearedApprovalRights(c, b.subject_version_id as string, now);
         if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
       }
       const r = await c.query(
-        "INSERT INTO approvals(tenant_id, subject_version_id, hash, decision, reviewer_id, role, scope, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
-        [s.tenantId, b.subject_version_id, b.hash, b.decision, s.principalId, role, b.scope ?? null, expiresAt]);
+        "INSERT INTO approvals(tenant_id, subject_version_id, hash, decision, reviewer_id, role, scope, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+        [s.tenantId, b.subject_version_id, b.hash, b.decision, s.principalId, role, b.scope ?? null, expiresAt, now]);
       if (b.decision !== "APPROVED") {
         // A later rejection or hold cancels any earlier approval of the same version.
         await c.query(

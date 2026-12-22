@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { insertRights, type RightsInput, type Subject } from "../rights";
+import { decisionTime, insertRights, type RightsInput, type Subject } from "../rights";
 import { affectedByRecord, lapsedIdentityVersions, staleForRights, withDownstream } from "../rights-stale";
 import { latestRelyingOn, unclearedApprovalRights, unclearedFor } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
@@ -16,7 +16,7 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       // A lapsed approval must end before new rights arrive, or the grant would bring it back to life.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const subj = b.subject as Subject;
-      const now = new Date();
+      const now = await decisionTime(c);
       const lapsedHolders: string[] = [];
       for (const id of await latestRelyingOn(c, subj)) {
         // A shot may have been approved even if its DNA was not itself approved.
@@ -24,7 +24,7 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
         if ((await unclearedFor(c, id, now)).some((u) => u.reason === "no_valid_rights" && u.subject.kind === subj.kind && u.subject.id === subj.id)) lapsedHolders.push(id);
       }
       if (lapsedHolders.length) await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsedHolders, reason: "rights expired" });
-      return { id: await insertRights(c, s.tenantId, s.principalId, subj, b) };
+      return { id: await insertRights(c, s.tenantId, s.principalId, subj, b, now) };
     });
     return reply.code(201).send(out);
   });
@@ -55,8 +55,9 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       // The same tenant lock as saves, approvals and sweeps, so only one of them ends an approval.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       if ((await c.query("SELECT 1 FROM rights_events WHERE rights_id=$1", [id])).rowCount) throw new Problem(409, "STATE_CONFLICT", "These rights are already revoked");
-      await c.query("INSERT INTO rights_events(tenant_id, rights_id, kind, reason, created_by) VALUES ($1,$2,'REVOKED',$3,$4)", [s.tenantId, id, reason, s.principalId]);
-      const staled = await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: await affectedByRecord(c, id, new Date()), reason: "rights revoked" });
+      const now = await decisionTime(c);
+      await c.query("INSERT INTO rights_events(tenant_id, rights_id, kind, reason, created_by, created_at) VALUES ($1,$2,'REVOKED',$3,$4,$5)", [s.tenantId, id, reason, s.principalId, now]);
+      const staled = await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: await affectedByRecord(c, id, now), reason: "rights revoked" });
       return { revoked: true, staled };
     });
   });
@@ -76,7 +77,7 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
     return withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorize(req, c, s, ["owner", "director"]);
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
-      const now = new Date();
+      const now = await decisionTime(c);
       const lapsed = await lapsedIdentityVersions(c, now);
       let staled = await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsed, reason: "rights expired" });
       // A scheduled renewal may already have started after an earlier gap.

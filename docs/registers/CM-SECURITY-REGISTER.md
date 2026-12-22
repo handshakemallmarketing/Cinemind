@@ -8,3 +8,5 @@
 - No real credentials, provider secrets, paid calls or deployment in this increment. No live authentication enabled.
 
 Increment 2: review found and local tests correct coverage gaps with pre-scheduled renewals. Rights continuity is considered per approval, independent of a sweep. Draft production contexts use forced RLS, same-project validation on insert and append-only app-role grants. Caller-provided manifest/hash are rebuilt from authoritative registry data by DB trigger. These contexts cannot authorize generation/export; full human/service auth and per-project membership remain absent.
+
+Increment 3: decision timestamp follows tenant lock acquisition, rather than transaction BEGIN; grant and revoke timestamps reflect their decision point. Approval with elapsed expiry during contention is refused before write. Real lock regression tests pass. This remains creative-review safety, not full production authorization.

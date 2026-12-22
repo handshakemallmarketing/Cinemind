@@ -29,3 +29,12 @@ Increment 1 `ad17ded3d9978e7cba6ab72f0ce4e69ba6bc42a5`: GitHub Actions [51063602
 | CM-J09A | D02 | Freeze script v1 shot context, advance development graph to script v2, explicitly create replacement | Original manifest/hash unchanged; revised context points to original and exact new script, stays draft-only | PASS `production-contexts.test.ts` |
 | CM-J09B | D02/D04 | Reordered IDs, duplicates, cross-project/tenant inputs, direct DB writes | Stable hash for same inputs; reject duplicate, cross-tenant/project, UPDATE/DELETE | PASS `production-contexts.test.ts` |
 | CM-J09C | D02 | Two simultaneous first context saves | One 201 and one 409, exactly one immutable row | PASS `production-contexts.test.ts` |
+
+## Increment 3 evidence
+
+Increment 2 `c9119748c4137b14e12e07be62ac421235863bf1`: GitHub Actions [51065464829](https://github.com/handshakemallmarketing/Cinemind/actions/runs/51065464829) and [51065452465](https://github.com/handshakemallmarketing/Cinemind/actions/runs/51065452465) completed successfully. Independent review found a decision timestamp race. Increment 3: isolated PostgreSQL 16.16, 21 files / 125 tests passed, typecheck passed.
+
+| Test ID | Requirement | Preconditions/input | Expected/actual | Evidence |
+|---|---|---|---|---|
+| CM-J05F | D04/D06 | Hold tenant advisory lock, verify real blocked approval transaction, release after a scheduled rights term starts | 201; approval timestamp at/after term start; current remains true after sweep | PASS `rights-review.test.ts` |
+| CM-J05G | D04/D06 | Hold tenant advisory lock, verify real blocked approval transaction, release after requested approval expiry | 422; no approval inserted | PASS `rights-review.test.ts` |

@@ -186,4 +186,54 @@ describe("review fixes for rights", () => {
     expect((await post("/v1/rights/sweep",{})).statusCode).toBe(200);
     expect(await events(ap)).toEqual([]);
   });
+  // Wait for a real blocked transaction, rather than assuming an HTTP request
+  // has reached the lock after an arbitrary sleep.
+  async function waitForLockWaiter(blockerPid: number) {
+    for (let i=0;i<100;i++) {
+      const r=await owner.query("SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory'",[blockerPid]);
+      if (r.rowCount) return;
+      await new Promise(r=>setTimeout(r,10));
+    }
+    throw new Error("approval did not reach the held advisory lock");
+  }
+  it("timestamps approval at locked decision time when a rights term begins during contention",async()=>{
+    const w=await world(), x=await assetVersion(owner,A), d=await w.dna([x],0), s=await w.shot(d);
+    const start=(await owner.query("SELECT date_trunc('milliseconds',clock_timestamp())+interval '2 seconds' AS at")).rows[0].at as Date;
+    const g=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"future licence",term_start:start.toISOString()});
+    expect(g.statusCode).toBe(201);
+    const blocker=await owner.connect(); let pending:ReturnType<typeof approve>|undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT pg_advisory_xact_lock(hashtext($1))",[`deps:${A}`]);
+      const pid=(await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      pending=approve(s);
+      await waitForLockWaiter(pid);
+      expect((await blocker.query("SELECT clock_timestamp()<$1::timestamptz AS before",[start])).rows[0].before).toBe(true);
+      await blocker.query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM ($1::timestamptz-clock_timestamp())))+0.01)",[start]);
+    } finally {
+      await blocker.query("ROLLBACK"); blocker.release();
+    }
+    const response=await pending!; expect(response.statusCode).toBe(201); const ap=response.json().id;
+    expect((await owner.query("SELECT created_at >= $2::timestamptz AS after_start FROM approvals WHERE id=$1",[ap,start])).rows[0].after_start).toBe(true);
+    expect(await current(s,ap)).toBe(true);
+    expect((await post("/v1/rights/sweep")).statusCode).toBe(200);
+    expect(await events(ap)).toEqual([]);
+  },10000);
+  it("refuses approval whose own expiry passes while waiting on the lock",async()=>{
+    const w=await world(),s=await w.shot();
+    const expires=(await owner.query("SELECT date_trunc('milliseconds',clock_timestamp())+interval '2 seconds' AS at")).rows[0].at as Date;
+    const hash=(await owner.query("SELECT hash FROM artifact_versions WHERE id=$1",[s])).rows[0].hash;
+    const blocker=await owner.connect(); let pending:ReturnType<typeof post>|undefined;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT pg_advisory_xact_lock(hashtext($1))",[`deps:${A}`]);
+      const pid=(await blocker.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      pending=post("/v1/approvals",{subject_version_id:s,hash,decision:"APPROVED",expires_at:expires.toISOString()});
+      await waitForLockWaiter(pid);
+      await blocker.query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM ($1::timestamptz-clock_timestamp())))+0.01)",[expires]);
+    } finally { await blocker.query("ROLLBACK"); blocker.release(); }
+    expect((await pending!).statusCode).toBe(422);
+    expect((await owner.query("SELECT 1 FROM approvals WHERE subject_version_id=$1",[s])).rowCount).toBe(0);
+  },10000);
+
 });
