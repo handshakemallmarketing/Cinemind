@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import { Problem } from "./problem";
 
-export type Kind = "project" | "script" | "shot";
+export type Kind = "project" | "script" | "shot" | "character_dna";
 
 // Every route that creates a version calls this, so the registry and (later) stale marking never miss one.
 export async function registerVersion(
