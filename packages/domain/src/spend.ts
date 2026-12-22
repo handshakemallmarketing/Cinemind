@@ -10,6 +10,7 @@ export class BudgetExceededError extends Error {
 }
 
 export function assertSpendAllowed(capMinor: number, requestedMinor: number): void {
-  // NaN, negatives and fractions are refused outright: comparison alone would let NaN through.
-  if (!Number.isInteger(requestedMinor) || requestedMinor < 0 || requestedMinor > capMinor) throw new BudgetExceededError(capMinor, requestedMinor);
+  // Both inputs must be safe non-negative whole minor units. A corrupt cap
+  // (for example NaN, Infinity, or an unsafe integer) must fail closed.
+  if (!Number.isSafeInteger(capMinor) || capMinor < 0 || !Number.isSafeInteger(requestedMinor) || requestedMinor < 0 || requestedMinor > capMinor) throw new BudgetExceededError(capMinor, requestedMinor);
 }

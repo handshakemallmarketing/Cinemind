@@ -2,8 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { isCurrentApproval, isOpenApproval } from "../graph";
-import { unclearedUpstream } from "../rights-stale";
-import { unclearedFor } from "../rights";
+import { unclearedApprovalRights } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
@@ -28,7 +27,7 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       if (v.rows[0].hash !== b.hash) throw new Problem(409, "HASH_MISMATCH", "That version has changed", "Review the current version and approve again.");
       if (b.decision === "APPROVED") {
         const now = new Date();
-        const bad = [...(await unclearedFor(c, b.subject_version_id as string, now)), ...(await unclearedUpstream(c, b.subject_version_id as string, now))];
+        const bad = await unclearedApprovalRights(c, b.subject_version_id as string, now);
         if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
       }
       const r = await c.query(

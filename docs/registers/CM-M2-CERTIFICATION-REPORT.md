@@ -1,0 +1,9 @@
+# CM M2 certification report — increment 1, 2026-12-22
+
+**M2 NOT CERTIFIED.** No M3 live provider integration authorized. This is a reviewed implementation candidate, not independent certification.
+
+Starting PR #4 head `71dfd8b3b62f7c3e3ca35339e777516104ab7cce`, main `1c5ee6c9dcb2d925dc951f853ff8d3085df9b28d`; baseline 104 unit/integration tests passed locally. Increment corrects specific defects in rights, authorization, dependency invalidation, budget numeric input, the historical registry and development configuration. Local 118/118 tests, typecheck pass; local browser suite blocked before execution by environment IPC. Remote CI and independent review required. See CM-DEFECT-REGISTER and CM-ACCEPTANCE-REGISTER.
+
+Migration operations: additive backfill retains existing IDs and refuses conflicting hash/kind. Take an authorized database backup, restore into isolated environment, verify row counts/hash mapping, role with complete authorized visibility, migration ledger checksums and application regression tests before any real upgrade. Record old/new schema and verified backup identifiers. No real-data backup/restore or production migration was performed. Do not roll back by deleting/backdating source versions; restore rehearsed backup only with owner authorization if necessary.
+
+Blocking gates: immutable production lineage and full manifest approval, strict Character DNA/looks/voice/world, correct rights purpose/territory/consent lifecycle, secure media lifecycle, real authentication and project/service authorization, persistent Film Memory, structured screenplay/shot compiler, unified production policy, persisted studio workflow, simulated durable gateway, deterministic private render and 60-second Elmina proof. Release branch governance also remains open. No real provider generation, credential creation, spend, deployment or merge performed.

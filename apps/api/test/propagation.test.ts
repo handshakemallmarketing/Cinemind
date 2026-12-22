@@ -37,6 +37,16 @@ const saveScript = (pid: string, body: string, base: number) => srv.inject({ met
 const events = async (approvalId: string) => (await owner.query("SELECT kind, reason, cause_version_id FROM approval_events WHERE approval_id=$1", [approvalId])).rows;
 
 describe("stale propagation", () => {
+  it("stales an approved version and its dependents when an input is added after approval", async () => {
+    const { script, shot } = await project();
+    const target = await shot(), descendant = await shot(), independent = await shot();
+    await link(target, descendant);
+    const a = await approve(target), b = await approve(descendant), untouched = await approve(independent);
+    expect((await link(script, target)).statusCode).toBe(201);
+    expect(await events(a)).toEqual([{kind:"STALE", reason:"dependency added", cause_version_id:script.id}]);
+    expect(await events(b)).toEqual([{kind:"STALE", reason:"upstream dependency added", cause_version_id:script.id}]);
+    expect(await events(untouched)).toEqual([]);
+  });
   it("marks only the dependent shot stale and keeps an independent approved shot approved (AT-04)", async () => {
     const { p, script, shot } = await project();
     const a = await shot(), b = await shot();

@@ -1,0 +1,18 @@
+# CM-001 Master Register — CM-002 remediation increment 1
+
+Authoritative design: CINEMIND Engineering Master Plan v1.0. Governing remediation/certification mandate: [CM-002](https://github.com/handshakemallmarketing/Cinemind/pull/4#issuecomment-7951050688). Starting integrated main `1c5ee6c9cb2d925dc951f853ff8d3085df9b28d`; starting PR #4 `71dfd8b3b62f7c3e3ca35339e777516104ab7cce`. Date 2026-12-22. This increment is not certification.
+
+| Gate | Status | Evidence / next blocker |
+|---|---|---|
+| M0/M1 | Merged baseline | Existing foundation; production auth and ingestion incomplete; default branch stale. |
+| M2a | Merged baseline | Version registry, dependency graph, approvals; development links are not immutable production lineage. |
+| M2b-1 | Remediation in review | Rights/approval guarding, actor grant bypass correction; PR #4. |
+| CM-D09 | Partial, tested | Backfill of populated M1 fixture and migration checksums; real backup/recovery and broader schema reconciliation still open. |
+| CM-D10 | Partial, tested | Production test-token rejection and isolated dev reset guard; real human/service authentication outstanding. |
+| M2b-2 | Open | Strict identity manifests, look/voice/world and rights scope/lifecycle. |
+| M2c | Open | Persistent Film Memory, chronology, state approvals, conflict blocking and flashback. |
+| M2 compiler/policy | Open | Structured screenplay, readiness/authorization policy, frozen production context. |
+| 60-second simulation | Open | Local simulated provider, verified media, take/EDL/render/private reproducible export, Elmina fixture. |
+| M3 | Blocked | No live credentials, submissions or paid calls; M2 not certified. |
+
+Other registers in this directory govern defects, decisions, risks, acceptance, security, provider, Film Memory, Elmina pilot and certification. Do not convert a local test pass or a merged PR into a milestone certificate.

@@ -5,16 +5,17 @@ import { buildServer } from "../src/server";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
 let A: string, B: string;
-const PA = "00000000-0000-0000-0000-0000000000a1", PE = "00000000-0000-0000-0000-0000000000e1", PB = "00000000-0000-0000-0000-0000000000b1";
+const PA = "00000000-0000-0000-0000-0000000000a1", PE = "00000000-0000-0000-0000-0000000000e1", PB = "00000000-0000-0000-0000-0000000000b1", PD = "00000000-0000-0000-0000-0000000000d1";
 const ha = () => ({ authorization: `Bearer test:${A}:${PA}` });
 const he = () => ({ authorization: `Bearer test:${A}:${PE}` });
 const hb = () => ({ authorization: `Bearer test:${B}:${PB}` });
+const hd = () => ({ authorization: `Bearer test:${A}:${PD}` });
 
 beforeAll(async () => {
   ({ owner, app } = await freshDb());
   A = (await owner.query("INSERT INTO tenants(name) VALUES ('A') RETURNING id")).rows[0].id;
   B = (await owner.query("INSERT INTO tenants(name) VALUES ('B') RETURNING id")).rows[0].id;
-  await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES ($1,$2,'owner'),($1,$3,'editor'),($4,$5,'owner')", [A, PA, PE, B, PB]);
+  await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES ($1,$2,'owner'),($1,$3,'editor'),($4,$5,'owner'),($1,$6,'director')", [A, PA, PE, B, PB, PD]);
   srv = await buildServer({ pool: app, allowTestSessions: true });
 });
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
@@ -43,6 +44,20 @@ describe("actors and characters", () => {
     const p = await project(he());
     const c = await srv.inject({ method: "POST", url: `/v1/projects/${p}/characters`, headers: he(), payload: { actor_id: a, role_name: "Keeper" } });
     expect(c.statusCode).toBe(201);
+  });
+  it("an editor cannot bypass rights-grant authorization through actor creation", async () => {
+    const before = (await owner.query("SELECT count(*)::int n FROM rights_records WHERE tenant_id=$1", [A])).rows[0].n;
+    for (const identity_type of ["licensed", "synthetic"]) {
+      const denied = await actor({ identity_type, name: "Unauthorized rights grant", rights: { source: "claimed licence" } }, he());
+      expect(denied.statusCode).toBe(403);
+    }
+    expect((await owner.query("SELECT count(*)::int n FROM actors WHERE tenant_id=$1 AND name='Unauthorized rights grant'", [A])).rows[0].n).toBe(0);
+    expect((await owner.query("SELECT count(*)::int n FROM rights_records WHERE tenant_id=$1", [A])).rows[0].n).toBe(before);
+  });
+  it("a director retains the same rights-grant authority during actor creation", async () => {
+    const granted = await actor({ identity_type: "licensed", name: "Director licensed actor", rights: { source: "agency contract" } }, hd());
+    expect(granted.statusCode).toBe(201);
+    expect((await owner.query("SELECT count(*)::int n FROM rights_records WHERE actor_id=$1 AND created_by=$2", [granted.json().id, PD])).rows[0].n).toBe(1);
   });
   it("a character must use an actor and project in the same tenant", async () => {
     const aB = (await actor({ identity_type: "synthetic", name: "B actor" }, hb())).json().id;

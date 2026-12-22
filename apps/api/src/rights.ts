@@ -60,6 +60,30 @@ export async function unclearedFor(c: PoolClient, artifactVersionId: string, now
   return out;
 }
 
+// M2b-1's development graph carries links forward when a DNA revision is saved.
+// Older links are retained, but only the latest DNA of each character governs a
+// new approval. This is NOT an immutable production-lineage evaluator.
+export async function unclearedUpstream(c: PoolClient, versionId: string, now: Date): Promise<Uncleared[]> {
+  const up = await c.query(
+    `WITH RECURSIVE r(id) AS (
+       SELECT from_version_id FROM dependencies WHERE to_version_id = $1
+       UNION SELECT d.from_version_id FROM dependencies d JOIN r ON d.to_version_id = r.id
+     ) SELECT av.id FROM r JOIN artifact_versions av ON av.id = r.id
+       WHERE av.kind = 'character_dna'
+         AND NOT EXISTS (SELECT 1 FROM artifact_versions newer
+                         WHERE newer.kind = av.kind AND newer.logical_id = av.logical_id
+                           AND newer.version_no > av.version_no)`, [versionId]);
+  const out: Uncleared[] = [];
+  for (const r of up.rows) out.push(...await unclearedFor(c, r.id, now));
+  return out;
+}
+
+// Shared rights check for approval writes and reads. Rights expiry takes effect
+// for dependent shots immediately, even before an expiry sweep writes events.
+export async function unclearedApprovalRights(c: PoolClient, versionId: string, now: Date): Promise<Uncleared[]> {
+  return [...await unclearedFor(c, versionId, now), ...await unclearedUpstream(c, versionId, now)];
+}
+
 // Latest identity versions (registry ids) that rely on the subject; superseded versions no longer feed any shot.
 export async function latestRelyingOn(c: PoolClient, subject: Subject): Promise<string[]> {
   const r = await c.query(

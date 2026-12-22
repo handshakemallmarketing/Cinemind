@@ -14,7 +14,10 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
     if (!b.name || !b.name.trim()) throw new Problem(422, "INVALID", "A name is required");
     if (b.identity_type === "licensed" && !b.rights) throw new Problem(422, "INVALID", "A licensed actor needs a rights record", "Add the licence or consent that lets you use this person.");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      // Supplying rights here grants them immediately, just like POST /v1/rights.
+      // Editors can create synthetic draft actors, but cannot grant rights by
+      // embedding a rights record in the actor-creation payload.
+      await authorize(req, c, s, b.rights ? ["owner", "director"] : ["owner", "director", "editor"]);
       const a = await c.query("INSERT INTO actors(tenant_id, identity_type, name, description, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id", [s.tenantId, b.identity_type, b.name, b.description ?? null, s.principalId]);
       const id = a.rows[0].id as string;
       if (b.rights) await insertRights(c, s.tenantId, s.principalId, { kind: "actor", id }, b.rights);

@@ -8,6 +8,6 @@ export type Session = { tenantId: string; principalId: string };
 export function sessionFromRequest(req: FastifyRequest, allowTestSessions: boolean): Session | null {
   const h = req.headers.authorization ?? "";
   const m = /^Bearer test:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(h);
-  if (m && allowTestSessions) return { tenantId: m[1]!, principalId: m[2]! };
+  if (m && allowTestSessions && process.env.NODE_ENV !== "production") return { tenantId: m[1]!, principalId: m[2]! };
   return null;
 }

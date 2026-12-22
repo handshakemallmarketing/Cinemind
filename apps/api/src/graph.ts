@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { Problem } from "./problem";
-import { unclearedFor } from "./rights";
+import { unclearedApprovalRights } from "./rights";
 
 export type Kind = "project" | "script" | "shot" | "character_dna";
 
@@ -73,6 +73,13 @@ export async function addDependency(
     "INSERT INTO dependencies(tenant_id, from_version_id, to_version_id, edge_type, reason, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
     [d.tenantId, d.fromVersionId, d.toVersionId, d.edgeType, d.reason, d.principalId],
   );
+  // Adding inputs to a previously approved creative version changes its review
+  // context. End its approval and those depending on it in this same locked
+  // transaction. This does not make the development graph production lineage.
+  await staleApprovalsOf(c, d.tenantId, d.principalId, d.toVersionId, d.fromVersionId, "dependency added");
+  for (const dependent of await impactOf(c, d.toVersionId)) {
+    if (dependent.hasOpenApproval) await staleApprovalsOf(c, d.tenantId, d.principalId, dependent.versionId, d.fromVersionId, "upstream dependency added");
+  }
   return { id: r.rows[0].id as string };
 }
 
@@ -87,15 +94,23 @@ export async function isOpenApproval(c: PoolClient, approvalId: string, now: Dat
   return r.rowCount === 1;
 }
 
-// An approval counts only while it is open and, for identity versions, their rights still hold.
+// An approval counts only while it is open and the applicable identity rights still hold.
 export async function isCurrentApproval(c: PoolClient, approvalId: string, now: Date): Promise<boolean> {
   if (!(await isOpenApproval(c, approvalId, now))) return false;
-  // Rights can lapse with no event written, so identity versions are also checked at the moment of asking.
+  // Rights can lapse with no event written, so own and upstream identity rights are checked at read time.
   const sub = await c.query("SELECT subject_version_id FROM approvals WHERE id = $1", [approvalId]);
-  return (await unclearedFor(c, sub.rows[0].subject_version_id as string, now)).length === 0;
+  return (await unclearedApprovalRights(c, sub.rows[0].subject_version_id as string, now)).length === 0;
 }
 
-export type ImpactRow = { versionId: string; kind: string; logicalId: string; hasCurrentApproval: boolean };
+export type ImpactRow = { versionId: string; kind: string; logicalId: string; hasOpenApproval: boolean; hasCurrentApproval: boolean };
+
+// Keep event persistence eligibility distinct from present-use eligibility. An
+// open approval with lapsed rights must still receive a terminal STALE event.
+export async function evaluateImpactRows(c: PoolClient, rows: Omit<ImpactRow, "hasCurrentApproval">[], now = new Date()): Promise<ImpactRow[]> {
+  const result: ImpactRow[] = [];
+  for (const row of rows) result.push({ ...row, hasCurrentApproval: row.hasOpenApproval && (await unclearedApprovalRights(c, row.versionId, now)).length === 0 });
+  return result;
+}
 
 // Everything that depends, directly or through others, on the given version. Each appears once.
 export async function impactOf(c: PoolClient, versionId: string): Promise<ImpactRow[]> {
@@ -108,11 +123,11 @@ export async function impactOf(c: PoolClient, versionId: string): Promise<Impact
      SELECT av.id AS "versionId", av.kind, av.logical_id AS "logicalId",
        EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id = av.id AND a.decision = 'APPROVED'
                  AND (a.expires_at IS NULL OR a.expires_at > now())
-                 AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)) AS "hasCurrentApproval"
+                 AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)) AS "hasOpenApproval"
      FROM r JOIN artifact_versions av ON av.id = r.id ORDER BY av.created_at, av.id`,
     [versionId],
   );
-  return r.rows as ImpactRow[];
+  return evaluateImpactRows(c, r.rows);
 }
 
 // The one place STALE events are written: every current approval of the version gets one, with the reason and (if any) the version that caused it.
@@ -129,7 +144,7 @@ export async function staleApprovalsOf(c: PoolClient, tenantId: string, principa
 
 async function markStale(c: PoolClient, tenantId: string, principalId: string, supersededId: string, causeId: string): Promise<void> {
   for (const dep of await impactOf(c, supersededId)) {
-    if (!dep.hasCurrentApproval) continue;
+    if (!dep.hasOpenApproval) continue;
     await staleApprovalsOf(c, tenantId, principalId, dep.versionId, causeId, "upstream changed");
   }
 }

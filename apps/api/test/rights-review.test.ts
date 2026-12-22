@@ -21,6 +21,11 @@ const grant = async (av: string) => (await post("/v1/rights", { subject: { kind:
 const lapse = (rid: string) => owner.query("UPDATE rights_records SET term_start = now() - interval '2 days', term_end = now() - interval '1 second' WHERE id=$1", [rid]);
 const approve = async (v: string) => (await post("/v1/approvals", { subject_version_id: v, hash: (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [v])).rows[0].hash, decision: "APPROVED" }));
 const events = async (ap: string) => (await owner.query("SELECT kind, reason FROM approval_events WHERE approval_id=$1", [ap])).rows;
+const current = async (v: string, ap: string) => {
+  const response = await srv.inject({ method: "GET", url: `/v1/artifact-versions/${v}/approvals`, headers: h() });
+  expect(response.statusCode).toBe(200);
+  return response.json().find((r: any) => r.id === ap)?.current;
+};
 async function world() {
   const actor = (await post("/v1/actors", { identity_type: "synthetic", name: "S" })).json().id;
   const p = (await post("/v1/projects", { brief: "p" })).json().id;
@@ -90,5 +95,66 @@ describe("review fixes for rights", () => {
     const x = await assetVersion(owner, A);
     const r = await post("/v1/rights", { subject: { kind: "asset_version", id: x }, source: "l", term_end: "2000-01-01T00:00:00Z" });
     expect(r.statusCode).toBe(422);
+  });
+  it("approves a shot on cleared replacement DNA after the superseded reference loses rights", async () => {
+    const w = await world();
+    const x = await assetVersion(owner, A), y = await assetVersion(owner, A);
+    const gx = await grant(x); await grant(y);
+    const d1 = await w.dna([x], 0); const s = await w.shot(d1);
+    const d2 = await w.dna([y], 1);
+    await post(`/v1/rights/${gx}/revoke`, { reason: "old reference revoked" });
+    expect((await approve(d2)).statusCode).toBe(201);
+    const approved = await approve(s);
+    expect(approved.statusCode).toBe(201);
+    expect(await current(s, approved.json().id)).toBe(true);
+  });
+  it("rights renewal preserves lapse of an approved shot even if the DNA had no approval", async () => {
+    const w = await world();
+    const x = await assetVersion(owner, A); const gx = await grant(x);
+    const d = await w.dna([x], 0); const s = await w.shot(d);
+    const shotApproval = await approve(s);
+    expect(shotApproval.statusCode).toBe(201);
+    const ap = shotApproval.json().id;
+    const untouched = await w.shot();
+    const independentApproval = await approve(untouched);
+    expect(independentApproval.statusCode).toBe(201);
+    const unrelated = independentApproval.json().id;
+    expect(await current(s, ap)).toBe(true);
+
+    // No sweep and no DNA approval: the grant must preserve the old lapse.
+    await lapse(gx);
+    expect(await events(ap)).toEqual([]);
+
+    // Renew without a sweep. Renewal must persist the previous lapse, not revive it.
+    expect(await grant(x)).toBeTruthy();
+    expect(await events(ap)).toEqual([{ kind: "STALE", reason: "rights expired" }]);
+    expect(await current(s, ap)).toBe(false);
+    expect(await current(untouched, unrelated)).toBe(true);
+    expect(await events(unrelated)).toEqual([]);
+    const reviewed = await approve(s);
+    expect(reviewed.statusCode).toBe(201);
+    expect(await current(s, reviewed.json().id)).toBe(true);
+  });
+  it("a dependent shot stops being current immediately when rights expire without a sweep", async () => {
+    const w = await world();
+    const x = await assetVersion(owner, A); const gx = await grant(x);
+    const d = await w.dna([x], 0); const s = await w.shot(d);
+    const approved = await approve(s);
+    expect(approved.statusCode).toBe(201);
+    const ap = approved.json().id;
+    expect(await current(s, ap)).toBe(true);
+    await lapse(gx);
+    expect(await events(ap)).toEqual([]);
+    expect(await current(s, ap)).toBe(false);
+    const impact = await srv.inject({ method: "GET", url: `/v1/artifact-versions/${d}/impact`, headers:h() });
+    expect(impact.statusCode).toBe(200);
+    expect(impact.json().find((r: any) => r.versionId === s)).toMatchObject({hasCurrentApproval:false, hasOpenApproval:true});
+  });
+  it("cannot approve a shot whose upstream DNA has no references", async () => {
+    const w = await world();
+    const d = await w.dna([], 0); const s = await w.shot(d);
+    const denied = await approve(s);
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json().uncleared).toContainEqual({subject:{kind:"version", id:d}, reason:"no_references"});
   });
 });

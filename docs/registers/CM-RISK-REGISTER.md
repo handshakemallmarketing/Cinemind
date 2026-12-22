@@ -1,0 +1,13 @@
+# CM risks
+
+| Risk | Severity | Control now / remaining work |
+|---|---|---|
+| Historical lineage can be confused with current development relationships | Critical | Stale on explicit dependency additions; immutable production record and revision compiler remain blockers. |
+| Unauthorized image/likeness/media use | Critical | Existing exact subject/term/revocation controls and embedded grant guard; scope, consent and rights lifecycle incomplete. |
+| Ingestion accepts misdeclared media | Critical | Verify actual type/decode before downstream eligibility; quarantine and isolated worker required. |
+| Unauthorized production access or destructive reset | Critical | Dev reset restricted, test bearer blocked in production; no production authentication is enabled. |
+| Migration data loss/drift | High | Isolated populated fixture and checksums; backup/recovery, role validation and real-data rehearsal required. |
+| Paid spend or ambiguous dispatch | Critical | Zero authorized spend, invalid numerical inputs refused; transactional ledger and simulated durable dispatch still required. |
+| Accidental release | High | No deploy or merge authorization; main branch settings require owner attention. |
+| Misrepresenting reconstruction as historical evidence | High | Elmina workflow must label fixture/reconstruction and preserve only approved references. |
+| Green CI falsely interpreted as film certification | Critical | Mandatory deterministic 60-second private render + reproducibility gate remains unsatisfied. |

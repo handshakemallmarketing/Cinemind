@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { migrate } from "../../../packages/db/src/migrate";
 import { buildServer } from "./server";
 import { FsStorage } from "./storage";
+import { assertIsolatedDevReset } from "./dev-safety";
 
 const owner = process.env.DEV_OWNER_URL ?? "postgres://postgres@%2Ftmp:54329/cinemind_dev";
 const appUrl = process.env.DEV_APP_URL ?? "postgres://cinemind_app@%2Ftmp:54329/cinemind_dev";
+assertIsolatedDevReset(process.env, owner, appUrl);
 const admin = new pg.Client({ connectionString: owner.replace(/\/cinemind_dev$/, "/postgres") });
 await admin.connect();
 await admin.query("DROP DATABASE IF EXISTS cinemind_dev WITH (FORCE)");

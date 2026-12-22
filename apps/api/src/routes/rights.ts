@@ -16,11 +16,12 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       // A lapsed approval must end before new rights arrive, or the grant would bring it back to life.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const subj = b.subject as Subject;
+      const now = new Date();
       const lapsedHolders: string[] = [];
       for (const id of await latestRelyingOn(c, subj)) {
-        if ((await unclearedFor(c, id, new Date())).length === 0) continue;
-        const open = await c.query("SELECT 1 FROM approvals a WHERE a.subject_version_id=$1 AND a.decision='APPROVED' AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id) LIMIT 1", [id]);
-        if (open.rowCount) lapsedHolders.push(id);
+        // A shot may have been approved even if its DNA was not itself approved.
+        // Preserve that lapse for ALL downstream approvals before adding a grant.
+        if ((await unclearedFor(c, id, now)).some((u) => u.reason === "no_valid_rights" && u.subject.kind === subj.kind && u.subject.id === subj.id)) lapsedHolders.push(id);
       }
       if (lapsedHolders.length) await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsedHolders, reason: "rights expired" });
       return { id: await insertRights(c, s.tenantId, s.principalId, subj, b) };

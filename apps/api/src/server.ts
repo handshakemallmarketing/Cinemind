@@ -13,6 +13,7 @@ import { registerCast } from "./routes/cast";
 import type { Storage } from "./storage";
 
 export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
+  if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
   app.setErrorHandler((err: any, req, reply) => {
