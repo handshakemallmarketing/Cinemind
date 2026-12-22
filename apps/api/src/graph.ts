@@ -50,6 +50,14 @@ export async function addDependency(
      FROM artifact_versions av WHERE av.id = ANY($1::uuid[])`, [[d.fromVersionId, d.toVersionId]]);
   if (found.rowCount !== 2) throw new Problem(404, "NOT_FOUND", "Version not found");
   if (found.rows.some((r) => r.replaced)) throw new Problem(409, "STATE_CONFLICT", "One of those versions has been replaced", "Link the latest versions instead.");
+  // A character's look can only reach shots of its own project.
+  const mixed = await c.query(
+    `SELECT 1 FROM artifact_versions f JOIN artifact_versions t ON t.id = $2
+     JOIN characters ch ON ch.id = f.logical_id
+     JOIN shots sh ON sh.id = t.logical_id JOIN scenes sc ON sc.id = sh.scene_id
+     WHERE f.id = $1 AND f.kind = 'character_dna' AND t.kind = 'shot' AND ch.project_id <> sc.project_id`,
+    [d.fromVersionId, d.toVersionId]);
+  if (mixed.rowCount) throw new Problem(409, "STATE_CONFLICT", "That character belongs to a different project", "Link a shot from the same project.");
   const cycle = await c.query(
     `WITH RECURSIVE r(id) AS (
        SELECT $1::uuid
