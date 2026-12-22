@@ -15,3 +15,7 @@ Independent GitHub Actions on increment 1 `ad17ded3d9978e7cba6ab72f0ce4e69ba6bc4
 ## Increment 3 update — still M2 NOT CERTIFIED
 
 Both increment 2 GitHub CI runs completed successfully on exact head `c9119748c4137b14e12e07be62ac421235863bf1`. Independent Codex review identified a timing race between transaction BEGIN and approval lock acquisition. Increment 3 records the same effective database timestamp for approval evaluation and persistence, validates expiry after the lock, and aligns new rights grants/revocations. Both real-lock regression tests and all 125 local tests passed; typecheck passed. Current-head CI and independent review remain necessary. All previously identified mandatory M2 blockers remain open. No paid generation, credentials, merge or production deployment.
+
+## Increment 4 update — still M2 NOT CERTIFIED
+
+Both remote CI runs passed on exact increment 3 head `49d46cbaa70341c2f5566b2cb6bda801cf545fe8`. Corrected the local media verification/promotion race and DB rollback loss of the source. Local 127/127 tests, typecheck passed. This is byte-integrity only: actual media decoding, metadata, quarantine lifecycle, production-safe storage and worker isolation remain blocking. A database insert fault injection is not proof of process restart recovery. No live provider calls, generation, spend, deployment or merge.

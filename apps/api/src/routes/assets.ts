@@ -35,25 +35,26 @@ export function registerAssets(app: FastifyInstance, ctx: Ctx, storage: Storage)
       const u = r.rows[0];
       if (!u) throw new Problem(404, "NOT_FOUND", "Upload not found");
       if (u.status !== "pending") throw new Problem(409, "STATE_CONFLICT", "This upload was already finished");
-      const head = await storage.head(u.object_key);
-      const ok = head !== null && head.bytes === Number(u.bytes) && (await storage.readHash(u.object_key)) === u.sha256;
-      if (!ok) {
-        if (head) await storage.remove(u.object_key);
-        await c.query("UPDATE upload_intents SET status='failed' WHERE id=$1", [id]);
-        return { ok: false as const };
-      }
-      // Move the verified bytes to a content-addressed key so the upload URL can no longer change them.
       const finalKey = `tenant/${s.tenantId}/blobs/${u.sha256}`;
-      await storage.copy(u.object_key, finalKey);
-      await storage.remove(u.object_key);
+      const ok = await storage.verifyAndPromote(u.object_key, finalKey, {bytes:Number(u.bytes),sha256:u.sha256});
+      if (!ok) {
+        await c.query("UPDATE upload_intents SET status='failed' WHERE id=$1", [id]);
+        return { ok: false as const, uploadKey:u.object_key as string };
+      }
+      // Keep the original upload until the database transaction commits. A
+      // process interruption or DB failure can retry against the verified blob.
       const a = await c.query("INSERT INTO assets(tenant_id,kind,created_by) VALUES ($1,$2,$3) RETURNING id", [s.tenantId, u.mime.split("/")[0], s.principalId]);
       const v = await c.query("INSERT INTO asset_versions(tenant_id,asset_id,object_key,sha256,bytes,mime,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
         [s.tenantId, a.rows[0].id, finalKey, u.sha256, u.bytes, u.mime, s.principalId]);
       await c.query("UPDATE upload_intents SET status='done' WHERE id=$1", [id]);
-      return { ok: true as const, asset_id: a.rows[0].id as string, asset_version_id: v.rows[0].id as string };
+      return { ok: true as const, uploadKey:u.object_key as string, asset_id: a.rows[0].id as string, asset_version_id: v.rows[0].id as string };
     });
+    // Cleanup occurs only after the DB commits. If cleanup fails, the original
+    // remains a quarantined upload key, never a served asset or a blob overwrite.
+    try { await storage.remove(verdict.uploadKey); }
+    catch (err) { req.log.warn({err,uploadId:id},"upload cleanup pending"); }
     if (!verdict.ok) throw new Problem(422, "UPLOAD_MISMATCH", "The uploaded file does not match what was declared", "Upload it again.");
-    return reply.code(201).send(verdict);
+    return reply.code(201).send({ok:true,asset_id:verdict.asset_id,asset_version_id:verdict.asset_version_id});
   });
 
   app.get("/v1/assets/:id/url", async (req) => {

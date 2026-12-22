@@ -8,8 +8,15 @@ import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { FsStorage } from "../src/storage";
 
-let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, store: FsStorage;
+let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, store: RacyStorage;
 let A: string, B: string;
+class RacyStorage extends FsStorage {
+  beforePublish?: () => Promise<void>;
+  protected async publishVerifiedSnapshot(stage:string,target:string,key:string,expected:{bytes:number;sha256:string}) {
+    if(this.beforePublish) await this.beforePublish();
+    return super.publishVerifiedSnapshot(stage,target,key,expected);
+  }
+}
 const PA = "00000000-0000-0000-0000-0000000000a1";
 const PB = "00000000-0000-0000-0000-0000000000b1";
 const auth = (t: string, p: string) => ({ authorization: `Bearer test:${t}:${p}` });
@@ -20,7 +27,7 @@ beforeAll(async () => {
   A = (await owner.query("INSERT INTO tenants(name) VALUES ('A') RETURNING id")).rows[0].id;
   B = (await owner.query("INSERT INTO tenants(name) VALUES ('B') RETURNING id")).rows[0].id;
   await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES ($1,$2,'owner'),($3,$4,'owner')", [A, PA, B, PB]);
-  store = new FsStorage(mkdtempSync(join(tmpdir(), "cm-assets-")));
+  store = new RacyStorage(mkdtempSync(join(tmpdir(), "cm-assets-")));
   srv = await buildServer({ pool: app, allowTestSessions: true, storage: store });
 });
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
@@ -84,4 +91,44 @@ describe("private assets", () => {
     const row = await owner.query("SELECT object_key, sha256 FROM asset_versions WHERE asset_id=$1", [c.json().asset_id]);
     expect(await store.readHash(row.rows[0].object_key)).toBe(row.rows[0].sha256);
   });
+  it("promotes the exact verified snapshot even if the upload changes before publication",async()=>{
+    const data=Buffer.from("snapshot verified bytes"), altered=Buffer.from("snapshot changed bytes");
+    const i=await intent(data);
+    const key=i.json().object_key;
+    await store.putBytes(key,data);
+    let rewritten=false;
+    store.beforePublish=async()=>{ await store.putBytes(key,altered); rewritten=true; };
+    try {
+      const c=await complete(i.json().upload_id);
+      expect(c.statusCode).toBe(201); expect(rewritten).toBe(true);
+      const row=(await owner.query("SELECT object_key,sha256 FROM asset_versions WHERE id=$1",[c.json().asset_version_id])).rows[0];
+      expect(await store.readHash(row.object_key)).toBe(sha(data));
+      expect(row.sha256).toBe(sha(data));
+      await expect(store.putBytes(row.object_key,altered)).rejects.toThrow("not an upload key");
+      await expect(store.signPut(row.object_key)).rejects.toThrow("not an upload key");
+      expect(await store.readHash(row.object_key)).toBe(sha(data));
+    } finally { store.beforePublish=undefined; }
+  });
+  it("retains source after failed DB promotion and safely retries without overwriting the verified blob",async()=>{
+    const data=Buffer.from("retry after transaction interruption"), i=await intent(data);
+    const upload=i.json().upload_id, key=i.json().object_key;
+    const finalKey=`tenant/${A}/blobs/${sha(data)}`;
+    await store.putBytes(key,data);
+    await owner.query(`CREATE FUNCTION cm_test_fail_asset() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected asset commit failure'; END $$;
+      CREATE TRIGGER cm_test_fail_asset BEFORE INSERT ON assets FOR EACH ROW EXECUTE FUNCTION cm_test_fail_asset();`);
+    try {
+      expect((await complete(upload)).statusCode).toBe(500);
+      expect((await owner.query("SELECT status FROM upload_intents WHERE id=$1",[upload])).rows[0].status).toBe("pending");
+      expect((await owner.query("SELECT 1 FROM asset_versions WHERE object_key=$1",[finalKey])).rowCount).toBe(0);
+      expect(await store.readHash(key)).toBe(sha(data));
+      expect(await store.readHash(finalKey)).toBe(sha(data));
+    } finally {
+      await owner.query("DROP TRIGGER cm_test_fail_asset ON assets; DROP FUNCTION cm_test_fail_asset()");
+    }
+    const retry=await complete(upload); expect(retry.statusCode).toBe(201);
+    expect((await owner.query("SELECT 1 FROM asset_versions WHERE object_key=$1",[finalKey])).rowCount).toBe(1);
+    expect(await store.readHash(finalKey)).toBe(sha(data));
+    expect(await store.head(key)).toBeNull();
+  });
+
 });

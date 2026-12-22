@@ -38,3 +38,12 @@ Increment 2 `c9119748c4137b14e12e07be62ac421235863bf1`: GitHub Actions [51065464
 |---|---|---|---|---|
 | CM-J05F | D04/D06 | Hold tenant advisory lock, verify real blocked approval transaction, release after a scheduled rights term starts | 201; approval timestamp at/after term start; current remains true after sweep | PASS `rights-review.test.ts` |
 | CM-J05G | D04/D06 | Hold tenant advisory lock, verify real blocked approval transaction, release after requested approval expiry | 422; no approval inserted | PASS `rights-review.test.ts` |
+
+## Increment 4 evidence
+
+Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [51066869017](https://github.com/handshakemallmarketing/Cinemind/actions/runs/51066869017) and [51066854733](https://github.com/handshakemallmarketing/Cinemind/actions/runs/51066854733) completed successfully. Increment 4 local PostgreSQL 16.16: 21 files / 127 tests passed, typecheck passed.
+
+| Test ID | Requirement | Preconditions/input | Expected/actual | Evidence |
+|---|---|---|---|---|
+| CM-J16A | D08 | Replace upload contents at the precise post-verification/pre-publication boundary; try upload writes on resulting blob | Exact staged bytes promoted, original hash retained; both upload writes/signing for blob key refused | PASS `assets.test.ts` |
+| CM-J18A | D08 | Inject real DB INSERT failure after immutable blob publication; remove injection and retry | No asset row on failure, pending intent and source retained; retry safely reuses existing verified bytes and creates one asset | PASS `assets.test.ts` |
