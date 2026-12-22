@@ -38,3 +38,23 @@ export async function insertRights(c: PoolClient, tenantId: string, principalId:
   );
   return r.rows[0].id as string;
 }
+
+export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "no_references" };
+
+// What stops an identity version from being approved or counted as approved. Other kinds of version are never held up by rights.
+export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date): Promise<Uncleared[]> {
+  const iv = await c.query(
+    `SELECT v.id, a.id AS actor_id, a.identity_type FROM identity_versions v
+     JOIN characters ch ON ch.id = v.character_id JOIN actors a ON a.id = ch.actor_id WHERE v.artifact_version_id = $1`, [artifactVersionId]);
+  if (!iv.rows[0]) return [];
+  const out: Uncleared[] = [];
+  const refs = await c.query("SELECT asset_version_id FROM identity_version_refs WHERE identity_version_id = $1 ORDER BY asset_version_id", [iv.rows[0].id]);
+  if (refs.rowCount === 0) out.push({ subject: { kind: "version", id: artifactVersionId }, reason: "no_references" });
+  for (const r of refs.rows) {
+    if (!(await isCleared(c, { kind: "asset_version", id: r.asset_version_id }, now))) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "no_valid_rights" });
+  }
+  if (iv.rows[0].identity_type === "licensed" && !(await isCleared(c, { kind: "actor", id: iv.rows[0].actor_id }, now))) {
+    out.push({ subject: { kind: "actor", id: iv.rows[0].actor_id }, reason: "no_valid_rights" });
+  }
+  return out;
+}

@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { Problem } from "./problem";
+import { unclearedFor } from "./rights";
 
 export type Kind = "project" | "script" | "shot" | "character_dna";
 
@@ -75,7 +76,10 @@ export async function isCurrentApproval(c: PoolClient, approvalId: string, now: 
        AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`,
     [approvalId, now],
   );
-  return r.rowCount === 1;
+  if (r.rowCount !== 1) return false;
+  // Rights can lapse with no event written, so identity versions are also checked at the moment of asking.
+  const sub = await c.query("SELECT subject_version_id FROM approvals WHERE id = $1", [approvalId]);
+  return (await unclearedFor(c, sub.rows[0].subject_version_id as string, now)).length === 0;
 }
 
 export type ImpactRow = { versionId: string; kind: string; logicalId: string; hasCurrentApproval: boolean };

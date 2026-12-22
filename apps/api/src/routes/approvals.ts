@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { isCurrentApproval } from "../graph";
+import { unclearedFor } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
@@ -24,6 +25,10 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       const newer = await c.query("SELECT 1 FROM artifact_versions WHERE logical_id=$1 AND version_no>$2 LIMIT 1", [v.rows[0].logical_id, v.rows[0].version_no]);
       if (newer.rowCount) throw new Problem(409, "STATE_CONFLICT", "That version has been replaced", "Review the latest version and approve that one.");
       if (v.rows[0].hash !== b.hash) throw new Problem(409, "HASH_MISMATCH", "That version has changed", "Review the current version and approve again.");
+      if (b.decision === "APPROVED") {
+        const bad = await unclearedFor(c, b.subject_version_id as string, new Date());
+        if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
+      }
       const r = await c.query(
         "INSERT INTO approvals(tenant_id, subject_version_id, hash, decision, reviewer_id, role, scope, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
         [s.tenantId, b.subject_version_id, b.hash, b.decision, s.principalId, role, b.scope ?? null, expiresAt]);
