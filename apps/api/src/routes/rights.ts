@@ -3,7 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { insertRights, type RightsInput, type Subject } from "../rights";
 import { affectedByRecord, lapsedIdentityVersions, staleForRights, withDownstream } from "../rights-stale";
-import { latestRelyingOn, unclearedFor } from "../rights";
+import { latestRelyingOn, unclearedApprovalRights, unclearedFor } from "../rights";
 import { authorize, requireSession, type Ctx } from "./projects";
 
 export function registerRights(app: FastifyInstance, ctx: Ctx) {
@@ -78,7 +78,19 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const now = new Date();
       const lapsed = await lapsedIdentityVersions(c, now);
-      return { staled: await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsed, reason: "rights expired" }) };
+      let staled = await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsed, reason: "rights expired" });
+      // A scheduled renewal may already have started after an earlier gap.
+      // Persist the loss for each still-open approval with interrupted coverage;
+      // a newer, independently reviewed approval must not be staled with it.
+      const open = await c.query(`SELECT id,subject_version_id FROM approvals a WHERE decision='APPROVED'
+        AND (expires_at IS NULL OR expires_at>$1) AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id)`,[now]);
+      for (const a of open.rows) {
+        if ((await unclearedApprovalRights(c,a.subject_version_id,now,a.id)).length===0) continue;
+        const event=await c.query(`INSERT INTO approval_events(tenant_id,approval_id,kind,reason,created_by)
+          VALUES($1,$2,'STALE','rights coverage interrupted',$3)`,[s.tenantId,a.id,s.principalId]);
+        staled+=event.rowCount??0;
+      }
+      return { staled };
     });
   });
 }

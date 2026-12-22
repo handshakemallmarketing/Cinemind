@@ -17,6 +17,28 @@ export async function isCleared(c: PoolClient, subject: Subject, now: Date, excl
   return r.rowCount === 1;
 }
 
+// A current approval requires uninterrupted coverage from its exact database
+// creation timestamp through the evaluation instant. Grants cannot cover time
+// before they were recorded, and revoked rights cover only their prior term.
+// Unioning adjacent/overlapping half-open ranges permits continuous renewals
+// but a real gap can never resurrect an approval, even without a sweep.
+export async function isClearedThroughout(c: PoolClient, subject: Subject, approvalId: string, now: Date): Promise<boolean> {
+  const col = subject.kind === "actor" ? "actor_id" : "asset_version_id";
+  const r = await c.query(`WITH spans AS (
+    SELECT GREATEST(r.term_start,r.created_at) AS starts,
+           LEAST(COALESCE(r.term_end,'infinity'::timestamptz),
+                 COALESCE((SELECT min(e.created_at) FROM rights_events e WHERE e.rights_id=r.id),'infinity'::timestamptz)) AS ends
+      FROM rights_records r WHERE r.${col}=$1
+  ), covered AS (
+    SELECT range_agg(tstzrange(starts,ends,'[)')) AS periods FROM spans WHERE starts<ends
+  )
+  SELECT CASE WHEN a.created_at <= $3::timestamptz
+    THEN COALESCE(covered.periods @> tstzrange(a.created_at,$3::timestamptz,'[]'),false)
+    ELSE false END AS usable
+  FROM approvals a CROSS JOIN covered WHERE a.id=$2`,[subject.id,approvalId,now]);
+  return r.rows[0]?.usable === true;
+}
+
 function dateOrNull(v: string | undefined, field: string): string | null {
   if (v === undefined) return null;
   const t = new Date(v);
@@ -43,18 +65,19 @@ export async function insertRights(c: PoolClient, tenantId: string, principalId:
 export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "no_references" };
 
 // What stops an identity version from being approved or counted as approved. Other kinds of version are never held up by rights.
-export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date, excludeRightsId: string | null = null): Promise<Uncleared[]> {
+export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date, excludeRightsId: string | null = null, approvalId: string | null = null): Promise<Uncleared[]> {
   const iv = await c.query(
     `SELECT v.id, a.id AS actor_id, a.identity_type FROM identity_versions v
      JOIN characters ch ON ch.id = v.character_id JOIN actors a ON a.id = ch.actor_id WHERE v.artifact_version_id = $1`, [artifactVersionId]);
   if (!iv.rows[0]) return [];
+  const cleared = (subject:Subject) => approvalId ? isClearedThroughout(c,subject,approvalId,now) : isCleared(c,subject,now,excludeRightsId);
   const out: Uncleared[] = [];
   const refs = await c.query("SELECT asset_version_id FROM identity_version_refs WHERE identity_version_id = $1 ORDER BY asset_version_id", [iv.rows[0].id]);
   if (refs.rowCount === 0) out.push({ subject: { kind: "version", id: artifactVersionId }, reason: "no_references" });
   for (const r of refs.rows) {
-    if (!(await isCleared(c, { kind: "asset_version", id: r.asset_version_id }, now, excludeRightsId))) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "no_valid_rights" });
+    if (!(await cleared({ kind: "asset_version", id: r.asset_version_id }))) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "no_valid_rights" });
   }
-  if (iv.rows[0].identity_type === "licensed" && !(await isCleared(c, { kind: "actor", id: iv.rows[0].actor_id }, now, excludeRightsId))) {
+  if (iv.rows[0].identity_type === "licensed" && !(await cleared({ kind: "actor", id: iv.rows[0].actor_id }))) {
     out.push({ subject: { kind: "actor", id: iv.rows[0].actor_id }, reason: "no_valid_rights" });
   }
   return out;
@@ -63,7 +86,7 @@ export async function unclearedFor(c: PoolClient, artifactVersionId: string, now
 // M2b-1's development graph carries links forward when a DNA revision is saved.
 // Older links are retained, but only the latest DNA of each character governs a
 // new approval. This is NOT an immutable production-lineage evaluator.
-export async function unclearedUpstream(c: PoolClient, versionId: string, now: Date): Promise<Uncleared[]> {
+export async function unclearedUpstream(c: PoolClient, versionId: string, now: Date, approvalId: string|null = null): Promise<Uncleared[]> {
   const up = await c.query(
     `WITH RECURSIVE r(id) AS (
        SELECT from_version_id FROM dependencies WHERE to_version_id = $1
@@ -74,14 +97,14 @@ export async function unclearedUpstream(c: PoolClient, versionId: string, now: D
                          WHERE newer.kind = av.kind AND newer.logical_id = av.logical_id
                            AND newer.version_no > av.version_no)`, [versionId]);
   const out: Uncleared[] = [];
-  for (const r of up.rows) out.push(...await unclearedFor(c, r.id, now));
+  for (const r of up.rows) out.push(...await unclearedFor(c, r.id, now, null, approvalId));
   return out;
 }
 
 // Shared rights check for approval writes and reads. Rights expiry takes effect
 // for dependent shots immediately, even before an expiry sweep writes events.
-export async function unclearedApprovalRights(c: PoolClient, versionId: string, now: Date): Promise<Uncleared[]> {
-  return [...await unclearedFor(c, versionId, now), ...await unclearedUpstream(c, versionId, now)];
+export async function unclearedApprovalRights(c: PoolClient, versionId: string, now: Date, approvalId: string|null = null): Promise<Uncleared[]> {
+  return [...await unclearedFor(c, versionId, now, null, approvalId), ...await unclearedUpstream(c, versionId, now, approvalId)];
 }
 
 // Latest identity versions (registry ids) that rely on the subject; superseded versions no longer feed any shot.

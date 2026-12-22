@@ -17,3 +17,15 @@ Increment 1 working tree: local PostgreSQL 16.16 isolated `cinemind_test`, fixtu
 Existing suites passed cross-tenant/RLS, duplicate requests, concurrent cycle prevention, approvals, rights revocation, version propagation, mock timeline, asset and no-outbound checks. The isolated baseline and candidate were tested, not a production deploy. The exact submitted commit and Actions evidence are to be recorded on PR #4; source files above are part of this increment.
 
 Outstanding mandatory matrix: purpose/territory, complete shot readiness, frozen historical lineage, explicit production-context approval binding, flashback, targeted screenplay/continuity invalidation, verified decoding and upload/promotion race, populated production-like backup restore, interrupted ingestion, restart recovery, private export and reproduced earlier film manifest. These are NOT passed by this increment.
+
+## Increment 2 evidence
+
+Increment 1 `ad17ded3d9978e7cba6ab72f0ce4e69ba6bc42a5`: GitHub Actions [51063602245](https://github.com/handshakemallmarketing/Cinemind/actions/runs/51063602245) completed success on all steps, including Playwright. Review nevertheless identified a renewal-gap defect. Increment 2 local PostgreSQL 16.16: 21 files, 123/123 Vitest tests passed and typecheck passed.
+
+| Test ID | Requirement | Preconditions/input | Expected/actual | Evidence |
+|---|---|---|---|---|
+| CM-J05D | D06 | An approved dependent shot, prescheduled renewal, original grant expires, renewal starts after a gap; no sweep during gap | Old approval false despite present clearance; new approval true; later sweep permanently stales old only | PASS `rights-review.test.ts` |
+| CM-J05E | D06 | Prescheduled renewal starts exactly at prior grant end | Uninterrupted coverage keeps approval current; sweep does not stale | PASS `rights-review.test.ts` |
+| CM-J09A | D02 | Freeze script v1 shot context, advance development graph to script v2, explicitly create replacement | Original manifest/hash unchanged; revised context points to original and exact new script, stays draft-only | PASS `production-contexts.test.ts` |
+| CM-J09B | D02/D04 | Reordered IDs, duplicates, cross-project/tenant inputs, direct DB writes | Stable hash for same inputs; reject duplicate, cross-tenant/project, UPDATE/DELETE | PASS `production-contexts.test.ts` |
+| CM-J09C | D02 | Two simultaneous first context saves | One 201 and one 409, exactly one immutable row | PASS `production-contexts.test.ts` |

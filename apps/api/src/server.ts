@@ -10,6 +10,7 @@ import { registerShots } from "./routes/shots";
 import { registerAssets } from "./routes/assets";
 import { registerRights } from "./routes/rights";
 import { registerCast } from "./routes/cast";
+import { registerProductionContexts } from "./routes/production-contexts";
 import type { Storage } from "./storage";
 
 export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
@@ -35,6 +36,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerApprovals(app, ctx);
   registerRights(app, ctx);
   registerCast(app, ctx);
+  registerProductionContexts(app, ctx);
   if (opts.storage) registerAssets(app, ctx, opts.storage);
   await app.ready();
   return app;

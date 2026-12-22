@@ -99,7 +99,7 @@ export async function isCurrentApproval(c: PoolClient, approvalId: string, now: 
   if (!(await isOpenApproval(c, approvalId, now))) return false;
   // Rights can lapse with no event written, so own and upstream identity rights are checked at read time.
   const sub = await c.query("SELECT subject_version_id FROM approvals WHERE id = $1", [approvalId]);
-  return (await unclearedApprovalRights(c, sub.rows[0].subject_version_id as string, now)).length === 0;
+  return (await unclearedApprovalRights(c, sub.rows[0].subject_version_id as string, now, approvalId)).length === 0;
 }
 
 export type ImpactRow = { versionId: string; kind: string; logicalId: string; hasOpenApproval: boolean; hasCurrentApproval: boolean };
@@ -108,7 +108,14 @@ export type ImpactRow = { versionId: string; kind: string; logicalId: string; ha
 // open approval with lapsed rights must still receive a terminal STALE event.
 export async function evaluateImpactRows(c: PoolClient, rows: Omit<ImpactRow, "hasCurrentApproval">[], now = new Date()): Promise<ImpactRow[]> {
   const result: ImpactRow[] = [];
-  for (const row of rows) result.push({ ...row, hasCurrentApproval: row.hasOpenApproval && (await unclearedApprovalRights(c, row.versionId, now)).length === 0 });
+  for (const row of rows) {
+    let hasCurrentApproval = false;
+    if (row.hasOpenApproval) {
+      const approvals=await c.query("SELECT id FROM approvals WHERE subject_version_id=$1 AND decision='APPROVED'",[row.versionId]);
+      for (const a of approvals.rows) if (await isCurrentApproval(c,a.id,now)) { hasCurrentApproval=true; break; }
+    }
+    result.push({...row,hasCurrentApproval});
+  }
   return result;
 }
 

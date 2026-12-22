@@ -157,4 +157,33 @@ describe("review fixes for rights", () => {
     expect(denied.statusCode).toBe(409);
     expect(denied.json().uncleared).toContainEqual({subject:{kind:"version", id:d}, reason:"no_references"});
   });
+  it("never revives an approval after a future-dated renewal leaves a coverage gap", async () => {
+    const w=await world(); const x=await assetVersion(owner,A); const prior=await grant(x);
+    const d=await w.dna([x],0), s=await w.shot(d);
+    const approved=await approve(s); expect(approved.statusCode).toBe(201); const ap=approved.json().id;
+    const renewal=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"scheduled renewal",term_start:new Date(Date.now()+86400000).toISOString()});
+    expect(renewal.statusCode).toBe(201); expect(await events(ap)).toEqual([]);
+    // Age only isolated fixture records to represent passage of time without a sweep.
+    await owner.query("UPDATE rights_records SET created_at=now()-interval '3 days',term_start=now()-interval '3 days',term_end=now()-interval '1 day' WHERE id=$1",[prior]);
+    await owner.query("UPDATE approvals SET created_at=now()-interval '2 days' WHERE id=$1",[ap]);
+    await owner.query("UPDATE rights_records SET created_at=now()-interval '2 days',term_start=now()-interval '12 hours' WHERE id=$1",[renewal.json().id]);
+    expect(await current(s,ap)).toBe(false); expect(await events(ap)).toEqual([]);
+    const newApproval=await approve(s); expect(newApproval.statusCode).toBe(201);
+    expect(await current(s,newApproval.json().id)).toBe(true);
+    const sweep=await post("/v1/rights/sweep",{}); expect(sweep.statusCode).toBe(200);
+    expect(await events(ap)).toEqual([{kind:"STALE",reason:"rights coverage interrupted"}]);
+    expect(await events(newApproval.json().id)).toEqual([]);
+  });
+  it("recognizes a gapless scheduled renewal without requiring a new approval",async()=>{
+    const w=await world(); const x=await assetVersion(owner,A); const prior=await grant(x);
+    const d=await w.dna([x],0), s=await w.shot(d);
+    const approved=await approve(s); expect(approved.statusCode).toBe(201); const ap=approved.json().id;
+    const renewal=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"scheduled renewal",term_start:new Date(Date.now()+86400000).toISOString()}); expect(renewal.statusCode).toBe(201);
+    await owner.query("UPDATE rights_records SET created_at=now()-interval '3 days',term_start=now()-interval '3 days',term_end=now()-interval '1 day' WHERE id=$1",[prior]);
+    await owner.query("UPDATE approvals SET created_at=now()-interval '2 days' WHERE id=$1",[ap]);
+    await owner.query("UPDATE rights_records SET created_at=now()-interval '2 days',term_start=(SELECT term_end FROM rights_records WHERE id=$2) WHERE id=$1",[renewal.json().id,prior]);
+    expect(await current(s,ap)).toBe(true);
+    expect((await post("/v1/rights/sweep",{})).statusCode).toBe(200);
+    expect(await events(ap)).toEqual([]);
+  });
 });

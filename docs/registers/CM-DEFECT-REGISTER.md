@@ -17,3 +17,10 @@ All closure claims are limited to the named sub-defect and isolated local test e
 | CM-D11 | Critical | Spend limit could accept invalid cap and unsafe number. | `packages/domain/src/spend.ts` validates both inputs as safe nonnegative integer minor units before comparison. | `spend.test.ts`; boundary/invalid input pass. Transactional reservation exposure and gateway not implemented. |
 
 No production release or provider dispatch is permitted. Neither M2 nor any larger defect above is certified closed by this increment.
+
+## Increment 2 — independent review and immutable draft context
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-D06-R1 | [Codex finding on ad17ded](https://github.com/handshakemallmarketing/Cinemind/pull/4#discussion_r5017516922): scheduled replacement grant starts after original expiry; no sweep during gap. | `rights.ts` verifies continuous coverage with historical half-open PostgreSQL timestamp ranges from exact approval creation; coverage starts no earlier than recorded grant, ends at term or revocation. `graph.ts` checks per approval; `routes/rights.ts` sweeps interrupted approvals individually. | `rights-review.test.ts` gap/no-gap regressions pass. Purpose, territory, consent, full production rights scope remain open. |
+| CM-D02-CTX1 | Mutable carry-forward relationships cannot establish historic production inputs. | `0013_draft_production_contexts.sql` adds draft-only, append-only contexts with immutable exact version IDs/hashes, server-independent database manifest/hash, project checks, parent revision and tenant-scoped access; `routes/production-contexts.ts` exposes draft create/read with revision conflict. | `production-contexts.test.ts` 3 pass (prior context remains frozen, scoped references, stable digest and concurrent revisions, database write refusal). PARTIAL; existing historical dependencies are not backfilled as production fact; no production context yet grants authorization, world/wardrobe/continuity/storyboard inputs and manifest approval remain open. |

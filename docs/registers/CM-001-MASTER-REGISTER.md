@@ -16,3 +16,10 @@ Authoritative design: CINEMIND Engineering Master Plan v1.0. Governing remediati
 | M3 | Blocked | No live credentials, submissions or paid calls; M2 not certified. |
 
 Other registers in this directory govern defects, decisions, risks, acceptance, security, provider, Film Memory, Elmina pilot and certification. Do not convert a local test pass or a merged PR into a milestone certificate.
+
+## CM-002 increment 2 — 2026-12-22
+
+- Increment 1 commit `ad17ded3d9978e7cba6ab72f0ce4e69ba6bc42a5`; GitHub Actions 51063602245 succeeded (lint/typecheck, Vitest, secret scan, Playwright). Independent review raised a further scheduled-renewal expiry-gap finding; addressed in this increment, pending re-review.
+- Added frozen draft shot context records in an independent append-only table; exact input IDs and hashes, parent revision, deterministic DB-created hash, same-project validation and tenant isolation. No production readiness/approvals exist for these records; development graph remains mutable and no old graph can be assumed historically accurate.
+- Continuous rights coverage across approval creation to current evaluation prevents future-dated renewal reviving an approval after a gap; adjacent coverage remains valid. A sweep can persist original interrupted approval's staleness without staling newly reviewed approval.
+- Local 123/123 Vitest tests pass (21 files) and typecheck passed. Remote CI/review required on this increment. M2 remains NOT CERTIFIED.
