@@ -102,15 +102,21 @@ export async function impactOf(c: PoolClient, versionId: string): Promise<Impact
   return r.rows as ImpactRow[];
 }
 
+// The one place STALE events are written: every current approval of the version gets one, with the reason and (if any) the version that caused it.
+export async function staleApprovalsOf(c: PoolClient, tenantId: string, principalId: string, versionId: string, causeId: string | null, reason: string): Promise<number> {
+  const r = await c.query(
+    `INSERT INTO approval_events(tenant_id, approval_id, kind, reason, cause_version_id, created_by)
+     SELECT $1, a.id, 'STALE', $5, $2, $3 FROM approvals a
+     WHERE a.subject_version_id = $4 AND a.decision = 'APPROVED' AND (a.expires_at IS NULL OR a.expires_at > now())
+       AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`,
+    [tenantId, causeId, principalId, versionId, reason],
+  );
+  return r.rowCount ?? 0;
+}
+
 async function markStale(c: PoolClient, tenantId: string, principalId: string, supersededId: string, causeId: string): Promise<void> {
   for (const dep of await impactOf(c, supersededId)) {
     if (!dep.hasCurrentApproval) continue;
-    await c.query(
-      `INSERT INTO approval_events(tenant_id, approval_id, kind, reason, cause_version_id, created_by)
-       SELECT $1, a.id, 'STALE', 'upstream changed', $2, $3 FROM approvals a
-       WHERE a.subject_version_id = $4 AND a.decision = 'APPROVED' AND (a.expires_at IS NULL OR a.expires_at > now())
-         AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)`,
-      [tenantId, causeId, principalId, dep.versionId],
-    );
+    await staleApprovalsOf(c, tenantId, principalId, dep.versionId, causeId, "upstream changed");
   }
 }

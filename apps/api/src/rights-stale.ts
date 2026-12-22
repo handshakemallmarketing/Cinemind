@@ -1,0 +1,43 @@
+import type { PoolClient } from "pg";
+import { impactOf, staleApprovalsOf, type ImpactRow } from "./graph";
+import { unclearedFor } from "./rights";
+
+// Identity versions (as registry ids) that rely on a rights record and would not be cleared without it.
+export async function affectedByRecord(c: PoolClient, rightsId: string, now: Date): Promise<string[]> {
+  const rec = await c.query("SELECT asset_version_id, actor_id FROM rights_records WHERE id = $1", [rightsId]);
+  if (!rec.rows[0]) return [];
+  const cand = await c.query(
+    `SELECT DISTINCT v.artifact_version_id AS id FROM identity_versions v
+     LEFT JOIN identity_version_refs r ON r.identity_version_id = v.id
+     JOIN characters ch ON ch.id = v.character_id
+     WHERE r.asset_version_id = $1 OR ch.actor_id = $2`,
+    [rec.rows[0].asset_version_id, rec.rows[0].actor_id],
+  );
+  const out: string[] = [];
+  for (const r of cand.rows) if ((await unclearedFor(c, r.id, now, rightsId)).length) out.push(r.id);
+  return out;
+}
+
+// The given versions plus everything downstream of them, each once, with whether it holds a current approval.
+export async function withDownstream(c: PoolClient, versionIds: string[]): Promise<ImpactRow[]> {
+  const seen = new Map<string, ImpactRow>();
+  for (const id of versionIds) {
+    const own = await c.query(
+      `SELECT av.id AS "versionId", av.kind, av.logical_id AS "logicalId",
+         EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id = av.id AND a.decision = 'APPROVED'
+                   AND (a.expires_at IS NULL OR a.expires_at > now())
+                   AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id = a.id)) AS "hasCurrentApproval"
+       FROM artifact_versions av WHERE av.id = $1`, [id]);
+    for (const row of [...own.rows, ...(await impactOf(c, id))]) seen.set(row.versionId, row as ImpactRow);
+  }
+  return [...seen.values()];
+}
+
+// Marks every current approval of the given versions, and of everything downstream, stale for a rights reason.
+export async function staleForRights(c: PoolClient, a: { tenantId: string; principalId: string; versionIds: string[]; reason: string }): Promise<number> {
+  let n = 0;
+  for (const row of await withDownstream(c, a.versionIds)) {
+    if (row.hasCurrentApproval) n += await staleApprovalsOf(c, a.tenantId, a.principalId, row.versionId, null, a.reason);
+  }
+  return n;
+}

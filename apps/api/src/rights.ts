@@ -5,13 +5,14 @@ export type Subject = { kind: "asset_version" | "actor"; id: string };
 export type RightsInput = { source?: string; purposes?: string[]; regions?: string[]; term_start?: string; term_end?: string; terms?: string; consent_ref?: string };
 
 // A record is valid at T when it has not been revoked and T falls inside its term (the end itself is outside).
-export async function isCleared(c: PoolClient, subject: Subject, now: Date): Promise<boolean> {
+export async function isCleared(c: PoolClient, subject: Subject, now: Date, excludeRightsId: string | null = null): Promise<boolean> {
   const col = subject.kind === "actor" ? "actor_id" : "asset_version_id";
   const r = await c.query(
     `SELECT 1 FROM rights_records r
      WHERE r.${col} = $1 AND r.term_start <= $2 AND (r.term_end IS NULL OR r.term_end > $2)
-       AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id) LIMIT 1`,
-    [subject.id, now],
+       AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id)
+       AND ($3::uuid IS NULL OR r.id <> $3) LIMIT 1`,
+    [subject.id, now, excludeRightsId],
   );
   return r.rowCount === 1;
 }
@@ -42,7 +43,7 @@ export async function insertRights(c: PoolClient, tenantId: string, principalId:
 export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "no_references" };
 
 // What stops an identity version from being approved or counted as approved. Other kinds of version are never held up by rights.
-export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date): Promise<Uncleared[]> {
+export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date, excludeRightsId: string | null = null): Promise<Uncleared[]> {
   const iv = await c.query(
     `SELECT v.id, a.id AS actor_id, a.identity_type FROM identity_versions v
      JOIN characters ch ON ch.id = v.character_id JOIN actors a ON a.id = ch.actor_id WHERE v.artifact_version_id = $1`, [artifactVersionId]);
@@ -51,9 +52,9 @@ export async function unclearedFor(c: PoolClient, artifactVersionId: string, now
   const refs = await c.query("SELECT asset_version_id FROM identity_version_refs WHERE identity_version_id = $1 ORDER BY asset_version_id", [iv.rows[0].id]);
   if (refs.rowCount === 0) out.push({ subject: { kind: "version", id: artifactVersionId }, reason: "no_references" });
   for (const r of refs.rows) {
-    if (!(await isCleared(c, { kind: "asset_version", id: r.asset_version_id }, now))) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "no_valid_rights" });
+    if (!(await isCleared(c, { kind: "asset_version", id: r.asset_version_id }, now, excludeRightsId))) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "no_valid_rights" });
   }
-  if (iv.rows[0].identity_type === "licensed" && !(await isCleared(c, { kind: "actor", id: iv.rows[0].actor_id }, now))) {
+  if (iv.rows[0].identity_type === "licensed" && !(await isCleared(c, { kind: "actor", id: iv.rows[0].actor_id }, now, excludeRightsId))) {
     out.push({ subject: { kind: "actor", id: iv.rows[0].actor_id }, reason: "no_valid_rights" });
   }
   return out;
