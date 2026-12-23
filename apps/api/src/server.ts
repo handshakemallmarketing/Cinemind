@@ -21,6 +21,7 @@ import { registerTimeline } from "./routes/timeline";
 import { registerBoard } from "./routes/board";
 import { registerRender } from "./routes/render";
 import { registerAuth } from "./routes/auth";
+import { registerRightsConsent } from "./routes/rights-consent";
 import { rememberSession } from "./auth";
 import { looksLikeCredential, sessionForCredential } from "./credentials";
 import type { Storage } from "./storage";
@@ -54,6 +55,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerDependencies(app, ctx);
   registerApprovals(app, ctx);
   registerRights(app, ctx);
+  registerRightsConsent(app, ctx);
   registerCast(app, ctx);
   registerProductionContexts(app, ctx);
   registerContextApprovals(app, ctx);

@@ -68,6 +68,10 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       await authorize(req, c, s, ["owner", "director", "editor"]);
       const r = await c.query(
         `SELECT r.id, r.source, r.purposes, r.regions, r.term_start, r.term_end, r.consent_ref,
+           CASE WHEN NOT EXISTS (SELECT 1 FROM rights_evidence ev WHERE ev.rights_id = r.id) THEN 'no_evidence'
+                WHEN (SELECT v.created_at FROM rights_verifications v WHERE v.rights_id = r.id ORDER BY v.seq DESC LIMIT 1) > (SELECT max(ev.created_at) FROM rights_evidence ev WHERE ev.rights_id = r.id)
+                  THEN lower((SELECT v.decision FROM rights_verifications v WHERE v.rights_id = r.id ORDER BY v.seq DESC LIMIT 1))
+                ELSE 'awaiting_verification' END AS consent,
            EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id) AS revoked,
            (r.term_start <= now() AND (r.term_end IS NULL OR r.term_end > now())
              AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id)) AS valid

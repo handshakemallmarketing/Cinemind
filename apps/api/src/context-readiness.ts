@@ -75,6 +75,8 @@ export async function rightsBlockers(c: PoolClient, versionIds: string[], now: D
   if (purpose.length) out.push({ code: "RIGHTS_PURPOSE_NOT_GRANTED", message: `Rights for an input do not allow ${USE_WORDS[cover.use]}`, ids: purpose });
   const territory = ids(["territory_not_granted"]);
   if (territory.length) out.push({ code: "RIGHTS_TERRITORY_NOT_GRANTED", message: `Rights for an input do not cover everywhere this film is meant to be shown (${(cover.territories ?? []).join(", ")})`, ids: territory });
+  const consent = ids(["consent_not_verified"]);
+  if (consent.length) out.push({ code: "RIGHTS_CONSENT_NOT_VERIFIED", message: `Rights for an input name ${USE_WORDS[cover.use]} but no second person has checked the proof of consent`, ids: consent });
   return out;
 }
 

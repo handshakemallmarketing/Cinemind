@@ -45,11 +45,16 @@ export async function isCleared(c: PoolClient, subject: Subject, now: Date, excl
   return r.rowCount === 1;
 }
 // The use is named, and every place is covered (the same record must cover all of them; separate records are not added together).
-const COVERS = `($4::text = ANY(r.purposes) AND ($5::text[] = '{}' OR '${WORLD}' = ANY(r.regions) OR r.regions @> $5::text[]))`;
+const COVERS_PLACES = `($4::text = ANY(r.purposes) AND ($5::text[] = '{}' OR '${WORLD}' = ANY(r.regions) OR r.regions @> $5::text[]))`;
+// A record whose consent has been checked by a second person: the latest check says VERIFIED and no evidence was added after it.
+// Anything that leaves the building needs this; looking at material inside the company does not.
+const CONSENT_VERIFIED = `(SELECT v.decision = 'VERIFIED' AND NOT EXISTS (SELECT 1 FROM rights_evidence ev WHERE ev.tenant_id = r.tenant_id AND ev.rights_id = r.id AND ev.created_at > v.created_at)
+    FROM rights_verifications v WHERE v.tenant_id = r.tenant_id AND v.rights_id = r.id ORDER BY v.seq DESC LIMIT 1)`;
+const COVERS = `(${COVERS_PLACES} AND ($4::text = 'internal_review' OR COALESCE(${CONSENT_VERIFIED}, false)))`;
 
 // Why a subject is not cleared. A lapse (nothing in term, or revoked) is the plainest case. Otherwise a record is in term
 // but does not name the use, or names it without covering every place the film will be shown.
-export async function whyNotCleared(c: PoolClient, subject: Subject, now: Date, excludeRightsId: string | null, cover: Cover): Promise<"no_valid_rights" | "purpose_not_granted" | "territory_not_granted"> {
+export async function whyNotCleared(c: PoolClient, subject: Subject, now: Date, excludeRightsId: string | null, cover: Cover): Promise<"no_valid_rights" | "purpose_not_granted" | "territory_not_granted" | "consent_not_verified"> {
   // An approval needs coverage the whole way through, so it can fail even when the rights are fine right now. That is a lapse.
   if (await isCleared(c, subject, now, excludeRightsId, cover)) return "no_valid_rights";
   const col = subject.kind === "actor" ? "actor_id" : "asset_version_id";
@@ -57,7 +62,19 @@ export async function whyNotCleared(c: PoolClient, subject: Subject, now: Date, 
     `SELECT 1 FROM rights_records r WHERE r.${col} = $1 AND r.created_at <= $2 AND r.term_start <= $2 AND (r.term_end IS NULL OR r.term_end > $2)
        AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id) AND ($3::uuid IS NULL OR r.id <> $3) LIMIT 1`, [subject.id, now, excludeRightsId]);
   if (!inTerm.rowCount) return "no_valid_rights";
-  if (cover.territories?.length && TERRITORIAL.includes(cover.use) && (await isCleared(c, subject, now, excludeRightsId, { use: cover.use, territories: [] }))) return "territory_not_granted";
+  // A record names the use and covers the places but its consent has not been checked (or was checked and then more evidence arrived, or was rejected).
+  const places = await c.query(
+    `SELECT 1 FROM rights_records r WHERE r.${col} = $1 AND r.created_at <= $2 AND r.term_start <= $2 AND (r.term_end IS NULL OR r.term_end > $2)
+       AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id) AND ($3::uuid IS NULL OR r.id <> $3) AND ${COVERS_PLACES} LIMIT 1`,
+    [subject.id, now, excludeRightsId, cover.use, TERRITORIAL.includes(cover.use) ? (cover.territories ?? []) : []]);
+  if (places.rowCount) return "consent_not_verified";
+  if (cover.territories?.length && TERRITORIAL.includes(cover.use)) {
+    const named = await c.query(
+      `SELECT 1 FROM rights_records r WHERE r.${col} = $1 AND r.created_at <= $2 AND r.term_start <= $2 AND (r.term_end IS NULL OR r.term_end > $2)
+         AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id = r.id) AND ($3::uuid IS NULL OR r.id <> $3) AND ${COVERS_PLACES.replaceAll("$5::text[]", "'{}'::text[]")} LIMIT 1`,
+      [subject.id, now, excludeRightsId, cover.use]);
+    if (named.rowCount) return "territory_not_granted";
+  }
   return "purpose_not_granted";
 }
 
@@ -116,7 +133,7 @@ export async function insertRights(c: PoolClient, tenantId: string, principalId:
 // Missing references and unverified media are different problems and are not a loss of rights.
 export const lostCoverage = (u: { reason: string }) => u.reason === "no_valid_rights" || u.reason === "purpose_not_granted";
 
-export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "purpose_not_granted" | "territory_not_granted" | "no_references" | "media_unverified" };
+export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "purpose_not_granted" | "territory_not_granted" | "consent_not_verified" | "no_references" | "media_unverified" };
 
 // What stops an identity version from being approved or counted as approved. Other kinds of version are never held up by rights.
 export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date, excludeRightsId: string | null, approvalId: string | null, cover: Cover): Promise<Uncleared[]> {

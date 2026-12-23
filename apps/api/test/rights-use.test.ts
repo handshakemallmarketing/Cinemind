@@ -9,18 +9,30 @@ import { manifestOf } from "./dna-fixture";
 
 // Rights say what they allow and where. A grant for one use or one place is not a grant for every use and every place.
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string;
+const PD = "00000000-0000-0000-0000-0000000000a3";
 const PA = "00000000-0000-0000-0000-0000000000a1", PE = "00000000-0000-0000-0000-0000000000a2", PB = "00000000-0000-0000-0000-0000000000b1";
 const call = (method: "GET" | "POST", url: string, payload?: object, who = PA, t = () => A) => srv.inject({ method, url, headers: { authorization: `Bearer test:${t()}:${who}` }, payload });
 beforeAll(async () => {
   ({ owner, app } = await freshDb());
   A = (await owner.query("INSERT INTO tenants(name) VALUES ('A') RETURNING id")).rows[0].id;
   B = (await owner.query("INSERT INTO tenants(name) VALUES ('B') RETURNING id")).rows[0].id;
-  await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES ($1,$2,'owner'),($1,$3,'editor'),($4,$5,'owner')", [A, PA, PE, B, PB]);
+  await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES ($1,$2,'owner'),($1,$3,'editor'),($4,$5,'owner'),($1,$6,'director')", [A, PA, PE, B, PB, PD]);
   srv = await buildServer({ pool: app, allowTestSessions: true });
 });
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
 
-const grant = (av: string, extra: object = {}) => call("POST", "/v1/rights", { subject: { kind: "asset_version", id: av }, source: "licence", ...extra });
+// This file is about purposes and places, so a record that names a use that leaves the building has its consent proved and checked
+// by a second person, as it would have to be. rights-consent.test.ts is about that step itself.
+const grant = async (av: string, extra: object = {}) => {
+  const r = await call("POST", "/v1/rights", { subject: { kind: "asset_version", id: av }, source: "licence", ...extra });
+  const purposes = ((extra as { purposes?: string[] }).purposes ?? []);
+  if (r.statusCode === 201 && purposes.some((p) => p !== "internal_review")) {
+    const id = r.json().id as string;
+    await call("POST", `/v1/rights/${id}/evidence`, { kind: "licence_agreement", document_sha256: "a".repeat(64), signatory: "Licensor", signed_on: "2026-01-01" });
+    await call("POST", `/v1/rights/${id}/verifications`, { decision: "VERIFIED" }, PD);
+  }
+  return r;
+};
 
 // A character whose one reference picture is covered by whatever records the test adds, a shot, and a frozen context using them.
 async function film() {

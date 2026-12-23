@@ -119,3 +119,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J88 | AU | Revoke, expire, disable the identity, or deactivate its member | Next request is refused; double revoke keeps the first time | PASS `auth.test.ts` |
 | CM-J89 | AU | A service credential tries to issue credentials, grant rights or approve | Refused by role; nothing written | PASS `auth.test.ts` |
 | CM-J90 | AU | Owner tries to issue a credential for a person; another company's owner tries to use or revoke one | Not found; nothing written | PASS `auth.test.ts` |
+| CM-J91 | RC | Record rights naming generation, attach proof, a different director verifies | Blocked as "consent not verified" until checked, then clear | PASS `rights-consent.test.ts` |
+| CM-J92 | RC | The recorder, or the person who attached proof, tries to verify | Refused: a different person has to check | PASS `rights-consent.test.ts` |
+| CM-J93 | RC | More proof is attached after a check; or the check is a rejection | Back to waiting; rejection needs a reason and takes the record out | PASS `rights-consent.test.ts` |
+| CM-J94 | RC | Internal review of the same material | Never needs the check | PASS `rights-consent.test.ts` |
+| CM-J95 | RC | Editor, another company, ended rights, malformed proof | Refused; nothing written; no edits or deletes in the database | PASS `rights-consent.test.ts` |

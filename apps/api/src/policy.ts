@@ -37,6 +37,7 @@ export const GUIDANCE: Record<string, { party: string; fix: string }> = {
   RIGHTS_NOT_CLEARED: { party: "owner", fix: "Add or renew rights for the listed items, then try again." },
   RIGHTS_PURPOSE_NOT_GRANTED: { party: "owner", fix: "Record rights that name this use for the listed items, then try again. Rights are never edited; add a new record." },
   RIGHTS_TERRITORY_NOT_GRANTED: { party: "owner", fix: "Record rights that cover every place the film will be shown (or WORLD) for the listed items, in one record." },
+  RIGHTS_CONSENT_NOT_VERIFIED: { party: "owner", fix: "Attach the signed release or licence to the rights record, then have a different owner or director verify it." },
   TERRITORIES_NOT_DECLARED: { party: "owner", fix: "Say where this film will be shown in the project's release territories." },
   CONTINUITY_CONFLICT: { party: "director", fix: "Withdraw the conflicting request, or approve an explained replacement of the chronology fact." },
   SPEC_STALE: { party: "editor", fix: "Compile a new shot specification from the current screenplay." },
