@@ -83,4 +83,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J53 | PG | Overlap on one track; layered audio on separate tracks; gaps and overhang | Overlap refused; layering allowed; gaps and overhang warned, not refused | PASS `timeline.test.ts` |
 | CM-J54 | PG | Edit a cut across revisions (trim, move, add, remove, drop a track); save from an old revision; two saves at once | IDs stable; comparison lists exactly those changes; stale save 409; one winner | PASS `timeline.test.ts` |
 | CM-J55 | PG | Ask for a manifest twice, then re-check the media as rejected and save newer revisions | Identical manifest with checksums and verification records; media untouched; new saves refuse the rejected media | PASS `timeline.test.ts` |
+| CM-J56 | PG | Render a saved revision (two picture clips, music with gain, two caption languages) | A real MP4 of the right size, 24 fps, exact frame count and sound; red picture first, green after frame 12; captions as WebVTT; no spend, jobs or provider runs | PASS `render.test.ts` |
+| CM-J57 | PG | Render again | Same request reuses the finished render; a rebuild gives the identical file and records the match | PASS `render.test.ts` |
+| CM-J58 | PG | Render with gaps, empty, oversized, withdrawn or altered media | Black picture warned; empty and oversized refused; withdrawn media 409; altered file recorded as failed and never trusted | PASS `render.test.ts` |
+| CM-J59 | PG | Ask for the film link as another company, another project member, or for a film that failed checks | 404 or 409; allowed only for people on the project, expiring in 5 minutes | PASS `render.test.ts` |
 

@@ -127,7 +127,7 @@ describe("private timeline (CM-002 Phase G)", () => {
     const n = rev; const m1 = (await call("GET", `/v1/projects/${P}/timeline/revisions/${n}/manifest`)).json();
     expect(m1).toMatchObject({ schema: "cm.export-manifest.v1", renderer: null, project_id: P, timeline: { revision_no: n, fps: 24, width: 1920, height: 1080 } });
     expect(m1.manifest_hash).toMatch(/^[0-9a-f]{64}$/); expect(m1.sources.map((s: { sha256: string }) => s.sha256).sort()).toEqual([v1.sha, v2.sha].sort());
-    expect(m1.note).toMatch(/no generated media and needs no generation provider/);
+    expect(m1.note).toMatch(/no generated media/); expect(m1.note).toMatch(/needs no generation provider/);
     // The media is later re-checked and rejected, and a newer revision is saved: the old manifest does not move.
     await owner.query("INSERT INTO media_verifications(tenant_id,asset_version_id,object_key,status,reason) SELECT tenant_id,id,object_key,'rejected','re-checked' FROM asset_versions WHERE id=$1", [v1.id]);
     expect((await save([{ kind: "caption", name: "C", items: [] }], n)).statusCode).toBe(201);

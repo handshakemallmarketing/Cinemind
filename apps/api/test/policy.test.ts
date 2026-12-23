@@ -30,10 +30,10 @@ beforeAll(async () => {
 afterAll(async () => { await srv?.close(); await owner?.end(); await app?.end(); });
 
 describe("unified production policy (CM-002 Phase E)", () => {
-  it("lists the policy version and the seven separate decisions", async () => {
+  it("lists the policy version and the eight separate decisions", async () => {
     const r = (await call("GET", "/v1/policy")).json();
     expect(r.policy_version).toBe(POLICY_VERSION);
-    expect(r.actions.map((a: { action: string }) => a.action)).toEqual(["draft_editing", "creative_approval", "storyboard_approval", "generation_readiness", "take_selection", "timeline_assembly", "private_export"]);
+    expect(r.actions.map((a: { action: string }) => a.action)).toEqual(["draft_editing", "creative_approval", "storyboard_approval", "generation_readiness", "take_selection", "timeline_assembly", "private_render", "private_export"]);
   });
 
   it("answers every question with version, evaluated versions, failures with who and how, and a time", async () => {

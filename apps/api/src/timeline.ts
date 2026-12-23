@@ -183,7 +183,7 @@ export function manifestOf(rev: { revision_no: number; edl: Edl; edl_hash: strin
     sources: rev.sources,
     takes: [...new Set(rev.edl.tracks.flatMap((t) => t.items.flatMap((it) => ("take_id" in it && it.take_id ? [it.take_id] : []))))].sort(),
     renderer: null as null,
-    note: "Not rendered yet. This lists the inputs a render will use; it contains no generated media and needs no generation provider.",
+    note: "This lists the inputs a render uses and contains no generated media. A render is built from it with local tools only and needs no generation provider; renders are recorded separately.",
   };
   return { ...body, manifest_hash: sha(body) };
 }

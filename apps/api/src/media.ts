@@ -51,10 +51,12 @@ export function decoderVersion(): Promise<string> {
 }
 
 // prlimit caps address space and CPU time for the child when it is available.
-async function sandboxed(bin: string, args: string[]) {
-  const limits = [`--as=${LIMITS.addressSpaceBytes}`, `--cpu=${LIMITS.cpuSeconds}`];
-  return run("prlimit", [...limits, "--", bin, ...args], { timeout: LIMITS.timeoutMs, killSignal: "SIGKILL", maxBuffer: LIMITS.maxOutputBytes, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, encoding: "utf8" });
+// The renderer runs longer jobs under the same limits by passing its own time and CPU allowance.
+export async function sandboxed(bin: string, args: string[], over: { timeoutMs?: number; cpuSeconds?: number; maxOutputBytes?: number; cwd?: string; fsizeBytes?: number } = {}) {
+  const limits = [`--as=${LIMITS.addressSpaceBytes}`, `--cpu=${over.cpuSeconds ?? LIMITS.cpuSeconds}`, ...(over.fsizeBytes ? [`--fsize=${over.fsizeBytes}`] : [])];
+  return run("prlimit", [...limits, "--", bin, ...args], { timeout: over.timeoutMs ?? LIMITS.timeoutMs, killSignal: "SIGKILL", maxBuffer: over.maxOutputBytes ?? LIMITS.maxOutputBytes, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, encoding: "utf8", cwd: over.cwd });
 }
+export const demuxerFor = (mime: string) => POLICY[mime as MimeType]?.demuxer;
 const tail = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message || e).trim().split("\n").slice(-3).join(" | ").slice(0, 400);
 
 export async function verifyMedia(path: string, mime: string): Promise<MediaResult> {

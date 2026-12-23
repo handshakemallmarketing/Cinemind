@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, existsSync, statSync, createReadStream, createWriteStream } from "node:fs";
-import { chmod, link, mkdir, open, rm } from "node:fs/promises";
+import { chmod, copyFile, link, mkdir, open, rm } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -14,6 +15,8 @@ export interface Storage {
   remove(key: string): Promise<void>;
   // Hands a verified blob to a local decoder. An object-store adapter must copy it to a private temp file first.
   withLocalFile<T>(key: string, fn: (path: string) => Promise<T>): Promise<T>;
+  // Stores a file this system made itself (a render) in the immutable namespace, named by its checksum.
+  importFile(tenantId: string, localPath: string): Promise<{ key: string; bytes: number; sha256: string }>;
 }
 
 class UploadMismatch extends Error {}
@@ -46,6 +49,22 @@ export class FsStorage implements Storage {
   }
   async withLocalFile<T>(key: string, fn: (path: string) => Promise<T>) { if(!blobPattern.test(key)) throw new Error("not a verified blob key"); return fn(this.path(key)); }
   async remove(key: string) { await rm(this.uploadPath(key), { force: true }); }
+
+  async importFile(tenantId: string, localPath: string) {
+    const hash = createHash("sha256"); let bytes = 0;
+    for await (const chunk of createReadStream(localPath)) { hash.update(chunk as Buffer); bytes += (chunk as Buffer).length; }
+    const sha256 = hash.digest("hex"), key = `tenant/${tenantId}/blobs/${sha256}`;
+    if (bytes <= 0) throw new Error("empty file");
+    const target = this.path(key), dir = dirname(target);
+    await mkdir(dir, { recursive: true });
+    const stage = join(dir, `.quarantine-${randomUUID()}`);
+    try {
+      await copyFile(localPath, stage, fsConstants.COPYFILE_EXCL);
+      await chmod(stage, 0o400);
+      await this.publishVerifiedSnapshot(stage, target, key, { bytes, sha256 });
+    } finally { await rm(stage, { force: true }); }
+    return { key, bytes, sha256 };
+  }
 
   // Hash the private staging snapshot while copying, then atomically link that
   // exact snapshot into the immutable namespace. A concurrent upload rewrite

@@ -15,6 +15,7 @@ export const ACTIONS = {
   generation_readiness: { subject: "production_context", roles: ["owner", "director"], scope: "generation_authorization" },
   take_selection: { subject: "production_context", roles: ["owner", "director"], scope: "take_selection" },
   timeline_assembly: { subject: "project", roles: ["owner", "director", "editor"] },
+  private_render: { subject: "project", roles: ["owner", "director", "editor"] },
   private_export: { subject: "project", roles: ["owner", "director"] },
 } as const;
 export type Action = keyof typeof ACTIONS;
@@ -82,8 +83,9 @@ export async function evaluate(c: PoolClient, a: { action: Action; subjectId: st
     projectId = p.id;
     evaluated.project_id = p.id;
     // Assembling a cut uses only verified media and saved revisions, so it needs nothing beyond the role.
-    // A private export needs a render, which is not built yet.
-    if (a.action === "private_export") failed.push(guide({ code: "NOT_AVAILABLE", message: "Private export is not implemented yet" }));
+    // A private render is a local, internal preview built from saved revisions and verified media, so the role is enough.
+    // A final export is a different, approved release step and is not built yet.
+    if (a.action === "private_export") failed.push(guide({ code: "NOT_AVAILABLE", message: "Final export is not implemented yet; it needs approvals that do not exist" }));
   }
   return { action: a.action, subject_kind: def.subject, subject_id: a.subjectId, project_id: projectId, policy_version: POLICY_VERSION, eligible: failed.length === 0, failed, evaluated, role: a.role, evaluated_at: now.toISOString() };
 }
