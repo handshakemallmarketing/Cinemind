@@ -76,7 +76,9 @@ export async function evaluate(c: PoolClient, a: { action: Action; subjectId: st
     if (!p) throw new Error("subject not found");
     projectId = p.id;
     evaluated.project_id = p.id;
-    if (a.action === "timeline_assembly" || a.action === "private_export") failed.push(guide({ code: "NOT_AVAILABLE", message: a.action === "timeline_assembly" ? "Timeline assembly is not implemented yet" : "Private export is not implemented yet" }));
+    // Assembling a cut uses only verified media and saved revisions, so it needs nothing beyond the role.
+    // A private export needs a render, which is not built yet.
+    if (a.action === "private_export") failed.push(guide({ code: "NOT_AVAILABLE", message: "Private export is not implemented yet" }));
   }
   return { action: a.action, subject_kind: def.subject, subject_id: a.subjectId, project_id: projectId, policy_version: POLICY_VERSION, eligible: failed.length === 0, failed, evaluated, role: a.role, evaluated_at: a.now.toISOString() };
 }

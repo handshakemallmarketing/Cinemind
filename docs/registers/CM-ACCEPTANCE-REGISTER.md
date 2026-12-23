@@ -79,4 +79,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J49 | PH | Stop a worker mid-job; let its lease lapse; run another | Job reclaimed; same provider run reused; exactly one charge and one output | PASS `jobs.test.ts` |
 | CM-J50 | PH | A slow worker returns after its job was taken or cancelled | Its writes are refused and nothing is recorded | PASS `jobs.test.ts` |
 | CM-J51 | PH | Confirmed failure retried; repeated failure; lost result | Retried after a wait with one charge; dead-lettered with money released; unknown outcome holds money until reconciliation settles it | PASS `jobs.test.ts` |
+| CM-J52 | PG | Save a timeline with bad values, unverified, rejected, legacy, still, too-short, wrong-stream or foreign-project media | 422 naming each place; nothing saved | PASS `timeline.test.ts` |
+| CM-J53 | PG | Overlap on one track; layered audio on separate tracks; gaps and overhang | Overlap refused; layering allowed; gaps and overhang warned, not refused | PASS `timeline.test.ts` |
+| CM-J54 | PG | Edit a cut across revisions (trim, move, add, remove, drop a track); save from an old revision; two saves at once | IDs stable; comparison lists exactly those changes; stale save 409; one winner | PASS `timeline.test.ts` |
+| CM-J55 | PG | Ask for a manifest twice, then re-check the media as rejected and save newer revisions | Identical manifest with checksums and verification records; media untouched; new saves refuse the rejected media | PASS `timeline.test.ts` |
 

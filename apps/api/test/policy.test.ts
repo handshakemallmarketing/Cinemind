@@ -68,12 +68,14 @@ describe("unified production policy (CM-002 Phase E)", () => {
     expect((await evalOf("draft_editing", project, OWN)).json().eligible).toBe(true);
   });
 
-  it("never makes generation, storyboard, take selection, timeline or export eligible, each with guidance", async () => {
+  it("never makes generation, storyboard, take selection or export eligible, each with guidance", async () => {
     const gen = (await evalOf("generation_readiness", ctx.id)).json();
     expect(gen.eligible).toBe(false);
     expect(gen.failed.map((f: { code: string }) => f.code)).toEqual(expect.arrayContaining(["SHOT_SPEC_MISSING", "PROVIDER_CAPABILITY_UNAVAILABLE", "STORYBOARD_MISSING", "CONTINUITY_SNAPSHOT_MISSING"]));
     expect(gen.failed.find((f: { code: string }) => f.code === "PROVIDER_CAPABILITY_UNAVAILABLE").responsible_party).toBe("owner");
-    for (const [action, subject] of [["storyboard_approval", ctx.id], ["take_selection", ctx.id], ["timeline_assembly", project], ["private_export", project]] as const) {
+    // Assembling a cut needs only the role (the media is checked when the timeline is saved); export needs a render, which does not exist.
+    expect((await evalOf("timeline_assembly", project)).json().eligible).toBe(true);
+    for (const [action, subject] of [["storyboard_approval", ctx.id], ["take_selection", ctx.id], ["private_export", project]] as const) {
       const e = (await evalOf(action, subject)).json();
       expect(e.eligible, action).toBe(false);
       expect(e.failed.every((f: { responsible_party: string; corrective_action: string }) => f.responsible_party && f.corrective_action && !/No guidance/.test(f.corrective_action)), action).toBe(true);
