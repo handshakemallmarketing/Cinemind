@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { scopeBlockers, type Blocker, type Scope } from "./context-readiness";
+import { decisionTime } from "./rights";
 
 // The one place that says whether an action is allowed. Routes ask it; they do
 // not repeat its rules. Every answer names the policy version, the exact versions
@@ -49,6 +50,7 @@ export const GUIDANCE: Record<string, { party: string; fix: string }> = {
 export const guide = (b: Blocker): Failed => { const g = GUIDANCE[b.code]; return { ...b, responsible_party: g?.party ?? "unknown", corrective_action: g?.fix ?? "No guidance is recorded for this condition." }; };
 
 export async function evaluate(c: PoolClient, a: { action: Action; subjectId: string; role: Role; now: Date }): Promise<Evaluation> {
+  let now = a.now;
   const def = ACTIONS[a.action];
   const failed: Failed[] = [];
   const evaluated: Record<string, unknown> = {};
@@ -64,13 +66,16 @@ export async function evaluate(c: PoolClient, a: { action: Action; subjectId: st
     // Always taken in this order; the writers each take only one of them.
     await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`film:${ctx.project_id}`]);
     await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`screenplay:${ctx.project_id}`]);
+    // Waiting for the locks can take time, and an approval or rights term may lapse meanwhile, so the
+    // moment everything is judged at is taken now, after the wait, and is the moment the answer records.
+    now = await decisionTime(c);
     Object.assign(evaluated, { context_id: ctx.id, context_hash: ctx.context_hash, context_revision: ctx.revision, shot_id: ctx.shot_id, shot_version_id: ctx.shot_version_id, input_version_ids: ctx.input_version_ids });
     const spec = (await c.query("SELECT id, spec_hash, revision FROM shot_specs WHERE shot_id=$1 ORDER BY revision DESC LIMIT 1", [ctx.shot_id])).rows[0];
     const snap = (await c.query("SELECT cs.id, cs.hash FROM continuity_snapshots cs JOIN shots sh ON sh.tenant_id=cs.tenant_id AND sh.scene_id=cs.scene_id WHERE sh.id=$1 ORDER BY cs.created_at DESC, cs.id DESC LIMIT 1", [ctx.shot_id])).rows[0];
     evaluated.shot_spec = spec ? { id: spec.id, hash: spec.spec_hash, revision: spec.revision } : null;
     evaluated.continuity_snapshot = snap ? { id: snap.id, hash: snap.hash } : null;
     if (a.action === "storyboard_approval") failed.push(guide({ code: "STORYBOARD_MISSING", message: "Storyboard artifacts are not implemented yet" }));
-    else failed.push(...(await scopeBlockers(c, a.subjectId, (def as { scope: Scope }).scope, a.now)).map(guide));
+    else failed.push(...(await scopeBlockers(c, a.subjectId, (def as { scope: Scope }).scope, now)).map(guide));
   } else {
     const p = (await c.query("SELECT id FROM projects WHERE id=$1", [a.subjectId])).rows[0];
     if (!p) throw new Error("subject not found");
@@ -80,7 +85,7 @@ export async function evaluate(c: PoolClient, a: { action: Action; subjectId: st
     // A private export needs a render, which is not built yet.
     if (a.action === "private_export") failed.push(guide({ code: "NOT_AVAILABLE", message: "Private export is not implemented yet" }));
   }
-  return { action: a.action, subject_kind: def.subject, subject_id: a.subjectId, project_id: projectId, policy_version: POLICY_VERSION, eligible: failed.length === 0, failed, evaluated, role: a.role, evaluated_at: a.now.toISOString() };
+  return { action: a.action, subject_kind: def.subject, subject_id: a.subjectId, project_id: projectId, policy_version: POLICY_VERSION, eligible: failed.length === 0, failed, evaluated, role: a.role, evaluated_at: now.toISOString() };
 }
 
 export async function record(c: PoolClient, tenantId: string, principal: string, e: Evaluation): Promise<string> {

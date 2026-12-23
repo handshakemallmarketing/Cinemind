@@ -45,17 +45,20 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
         if (Number.isNaN(expiresAt.getTime()) || expiresAt <= now) throw new Problem(422, "INVALID", "expires_at must be a date in the future");
       }
       // The policy layer decides; this route only carries the answer. The database refuses an approval without it.
-      let evaluationId: string | null = null;
+      let evaluationId: string | null = null; let decidedAt = now;
       if (b.decision === "APPROVED") {
         // A final export is decided for a project, not one context, and is not built: say so with guidance.
         if (b.scope === "final_export") throw new Problem(409, "NOT_READY", "This context is not ready for that decision", "Final export decisions are not implemented yet.", { blockers: (await scopeBlockers(c, id, "final_export", now)).map(guide), policy_version: POLICY_VERSION });
         const e = await evaluate(c, { action: SCOPE_ACTION[b.scope as string]!, subjectId: id, role, now });
         if (!e.eligible) throw new Problem(409, "NOT_READY", "This context is not ready for that decision", "Fix the items listed, then decide again.", { blockers: e.failed, policy_version: e.policy_version });
         evaluationId = await record(c, s.tenantId, s.principalId, e);
+        // The approval is made at the instant the checks were made, which is after any wait for locks.
+        decidedAt = new Date(e.evaluated_at);
+        if (expiresAt && expiresAt <= decidedAt) throw new Problem(422, "INVALID", "expires_at must be a date in the future");
       }
       const r = await c.query(
         "INSERT INTO context_approvals(tenant_id,shot_id,context_id,context_hash,scope,decision,approver_id,role,expires_at,created_at,policy_evaluation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
-        [s.tenantId, row.shot_id, id, row.context_hash, b.scope, b.decision, s.principalId, role, expiresAt, now, evaluationId]);
+        [s.tenantId, row.shot_id, id, row.context_hash, b.scope, b.decision, s.principalId, role, expiresAt, decidedAt, evaluationId]);
       if (b.decision !== "APPROVED") {
         await c.query(
           `INSERT INTO context_approval_events(tenant_id,approval_id,kind,reason,created_by)

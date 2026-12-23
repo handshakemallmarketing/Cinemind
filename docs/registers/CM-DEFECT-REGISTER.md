@@ -136,3 +136,11 @@ No production release or provider dispatch is permitted. Neither M2 nor any larg
 
 The private render, technical quality control and the 60-second Elmina fixture are not built; M2 remains NOT CERTIFIED.
 
+### Follow-ups from the Codex review of 54dc936
+
+| ID | Evidence | Correction | Verification |
+|---|---|---|---|
+| CM-SJ-R4 | Cancelling a job whose worker stopped after the provider accepted the work but before the handle was saved skipped the provider and released the reserved money. | Cancel now looks up the run by the job's dispatch identity whether or not a handle is saved, cancels it, and refuses with TOO_LATE if the provider already finished (money stays held for reconciliation). | `jobs.test.ts` (fails without the fix). |
+| CM-SJ-R5 | A worker that was cancelled or had lost its lease could still make the provider start work before the lease check. | Submission now re-checks the lease, fence and status in the same transaction, holding the job row, so a rejected worker starts nothing and a cancel waits for a submission in progress. | `jobs.test.ts` asserts no provider run exists (fails without the fix). |
+| CM-PE-R6 | A policy evaluation that waited for the new locks still judged expiry at the earlier instant. | The decision time is taken after the locks are held and is the time recorded on the evaluation and the approval. | `policy.test.ts` holds a lock until an approval lapses (fails without the fix). |
+

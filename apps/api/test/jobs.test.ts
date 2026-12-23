@@ -255,6 +255,39 @@ describe("durable execution", () => {
     expect((await call("POST", `/v1/jobs/${id}/cancel`, OWN)).json().code).toBe("NOT_CANCELLABLE");
   });
 
+  it("cancels a job whose worker stopped before saving the provider handle, cancelling the provider's run too", async () => {
+    // Codex review of 54dc936: with no handle on record the cancel used to skip the provider and free the money.
+    const { r } = await mk({ sim_cost_micros: 1_000_000 }); const id = r.json().job.id; const t0 = new Date(); const W = only(id);
+    await expect(runOnce(app, A, W("crashy", t0, { crashAfter: "submit" }))).rejects.toThrow(Crash);
+    const dk = (await rows("SELECT dispatch_key FROM gen_jobs WHERE id=$1", [id]))[0].dispatch_key;
+    expect((await rows("SELECT provider_handle FROM gen_jobs WHERE id=$1", [id]))[0].provider_handle).toBeNull();
+    expect((await rows("SELECT state FROM sim_provider_runs WHERE dispatch_key=$1", [dk]))[0].state).toBe("accepted");
+    expect((await call("POST", `/v1/jobs/${id}/cancel`, OWN)).statusCode).toBe(200);
+    expect((await rows("SELECT state FROM sim_provider_runs WHERE dispatch_key=$1", [dk]))[0].state).toBe("cancelled");
+    expect(await rows("SELECT 1 FROM spend_entries WHERE job_id=$1 AND kind='charge' AND amount_micros=0", [id])).toHaveLength(1);
+    // If the provider had already finished, cancelling is refused and the money stays held.
+    const two = await mk({ sim_cost_micros: 1_000_000 }); const id2 = two.r.json().job.id;
+    await expect(runOnce(app, A, only(id2)("crashy", new Date(), { crashAfter: "submit" }))).rejects.toThrow(Crash);
+    await owner.query("UPDATE sim_provider_runs SET state='succeeded', output_hash=repeat('a',64) WHERE dispatch_key=(SELECT dispatch_key FROM gen_jobs WHERE id=$1)", [id2]);
+    const late = await call("POST", `/v1/jobs/${id2}/cancel`, OWN);
+    expect(late.statusCode).toBe(409); expect(late.json().code).toBe("TOO_LATE");
+    expect((await job(id2)).status).toBe("leased");
+    expect(await rows("SELECT 1 FROM spend_entries WHERE job_id=$1 AND kind IN ('charge','release')", [id2])).toHaveLength(0);
+  });
+
+  it("starts no provider work for a worker that was cancelled or lost its lease", async () => {
+    const runsFor = async (id: string) => (await rows("SELECT 1 FROM sim_provider_runs WHERE dispatch_key LIKE (SELECT dispatch_key FROM gen_jobs WHERE id=$1) || '%'", [id])).length;
+    const a1 = await mk(); const id1 = a1.r.json().job.id; const t0 = new Date(); const W1 = only(id1);
+    const held = (await claim(app, A, W1("w", t0)))!;
+    expect((await call("POST", `/v1/jobs/${id1}/cancel`, OWN)).statusCode).toBe(200);
+    await expect(execute(app, A, held, W1("w", at(t0, 1)))).rejects.toThrow(LeaseLost);
+    expect(await runsFor(id1)).toBe(0);
+    const a2 = await mk(); const id2 = a2.r.json().job.id; const W2 = only(id2); const t1 = new Date();
+    const slow = (await claim(app, A, W2("slow", t1)))!; await claim(app, A, W2("fast", at(t1, 40)));
+    await expect(execute(app, A, slow, W2("slow", at(t1, 41)))).rejects.toThrow(LeaseLost);
+    expect(await runsFor(id2)).toBe(0);
+  });
+
   it("enforces legal job states and one charge per job in the database", async () => {
     const done = (await rows("SELECT id, fence FROM gen_jobs WHERE status='succeeded' LIMIT 1"))[0];
     await expect(owner.query("UPDATE gen_jobs SET status='queued' WHERE id=$1", [done.id])).rejects.toThrow(/cannot become/);

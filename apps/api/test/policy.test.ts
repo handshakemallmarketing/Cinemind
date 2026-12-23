@@ -135,6 +135,33 @@ describe("the evidence recorded is the evidence decided on", () => {
   });
 });
 
+describe("the moment of judgment", () => {
+  // Codex review of 54dc936: waiting for the new locks could outlast an approval, and the old instant was still used.
+  it("judges at the time it actually decides, after any wait for locks", async () => {
+    const proj = (await call("POST", "/v1/projects", OWN, { brief: "late" })).json().id as string;
+    await call("POST", `/v1/projects/${proj}/scripts`, OWN, { content: "words", base_revision: 0 });
+    const script = (await owner.query("SELECT id FROM scripts WHERE project_id=$1", [proj])).rows[0].id;
+    const sv = (await owner.query("SELECT id,hash FROM artifact_versions WHERE logical_id=$1 AND version_no=1", [script])).rows[0];
+    const scene = (await call("POST", `/v1/projects/${proj}/scenes`, OWN, { position: 1 })).json().id;
+    const sh = (await call("POST", `/v1/scenes/${scene}/shots`, OWN, { duration_frames: 24 })).json().shot_id;
+    const shV = (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [sh])).rows[0].id;
+    const c2 = (await call("POST", `/v1/shots/${sh}/production-contexts`, OWN, { shot_version_id: shV, input_version_ids: [sv.id], base_revision: 0 })).json();
+    expect((await call("POST", "/v1/approvals", OWN, { subject_version_id: sv.id, hash: sv.hash, decision: "APPROVED", expires_at: new Date(Date.now() + 1500).toISOString() })).statusCode).toBe(201);
+    const open = async () => { const c = await app.connect(); await c.query("BEGIN"); await c.query("SELECT set_config('app.tenant_id', $1, true)", [A]); return c; };
+    const writer = await open(), reader = await open();
+    try {
+      await writer.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`screenplay:${proj}`]);
+      const answer = evaluate(reader, { action: "creative_approval", subjectId: c2.id, role: "owner", now: new Date() });
+      await new Promise((r) => setTimeout(r, 2200));       // the approval lapses while the evaluation waits
+      await writer.query("COMMIT");
+      const e = await answer;
+      expect(e.eligible).toBe(false);
+      expect(e.failed.map((f) => f.code)).toContain("INPUT_NOT_APPROVED");
+      expect(Date.parse(e.evaluated_at)).toBeGreaterThan(Date.now() - 1500);   // recorded as the later instant
+    } finally { await writer.query("ROLLBACK").catch(() => {}); await reader.query("ROLLBACK"); writer.release(); reader.release(); }
+  });
+});
+
 describe("the database refuses an approval the policy layer did not clear", () => {
   const approvalRow = (evalId: string | null, hash = ctx.context_hash, scope = "creative_review", contextId?: string, createdAt = "now()") =>
     owner.query(`INSERT INTO context_approvals(tenant_id,shot_id,context_id,context_hash,scope,decision,approver_id,role,created_at,policy_evaluation_id) VALUES ($1,$2,$3,$4,$5,'APPROVED',$6,'owner',${createdAt},$7)`, [A, shot, contextId ?? ctx.id, hash, scope, OWN, evalId]);

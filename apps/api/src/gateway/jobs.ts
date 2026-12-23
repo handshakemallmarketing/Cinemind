@@ -109,7 +109,12 @@ export async function execute(pool: pg.Pool, tenantId: string, claimed: { job: J
     return "failed";
   }
   // The provider answers in its own transaction, as a separate service would.
+  // The lease is checked in the same transaction, holding the job's row, so a worker that lost its
+  // lease or was cancelled cannot start provider work, and a cancel waits for a submission in progress.
   const run = await withTenant(pool, tenantId, async (c) => {
+    const held = await c.query(
+      "SELECT 1 FROM gen_jobs WHERE id=$1 AND fence=$2 AND lease_owner=$3 AND lease_expires_at > $4 AND status IN ('leased','submitted') FOR UPDATE", [j.id, fence, o.workerId, o.now]);
+    if (!held.rowCount) throw new LeaseLost();
     const k = await latestKey(c, j.dispatch_key);
     return simulated.submit(c, { dispatchKey: k.state === "failed" ? k.next : k.key, specHash: spec.spec_hash, durationFrames, scenario: j.scenario, attempt: j.attempts });
   });
@@ -179,10 +184,13 @@ export async function cancel(c: PoolClient, jobId: string, now: Date) {
   const j = (await c.query("SELECT * FROM gen_jobs WHERE id=$1 FOR UPDATE", [jobId])).rows[0] as Job | undefined;
   if (!j) throw new Problem(404, "NOT_FOUND", "Job not found");
   if (!["queued", "leased", "submitted"].includes(j.status)) throw new Problem(409, "NOT_CANCELLABLE", `A ${j.status} job cannot be cancelled`);
-  if (j.provider_handle) {
-    const run = await simulated.lookup(c, (await latestKey(c, j.dispatch_key)).key);
-    if (run?.state === "succeeded") throw new Problem(409, "TOO_LATE", "The provider already finished this job", "Wait for the result to be recorded.");
-    await simulated.cancel(c, j.provider_handle);
+  // A worker may have stopped after the provider accepted the work but before the handle was saved,
+  // so the provider is asked under the job's dispatch identity whether or not a handle is on record.
+  const latest = await latestKey(c, j.dispatch_key);
+  if (latest.state) {
+    const run = await simulated.lookup(c, latest.key);
+    if (run?.state === "succeeded") throw new Problem(409, "TOO_LATE", "The provider already finished this job", "Wait for the result to be recorded; if that never happens, reconcile it after it is dead-lettered.");
+    await simulated.cancel(c, latest.key);
   }
   // Raising the fence cuts off a worker that is still holding the job.
   await c.query("UPDATE gen_jobs SET status='cancelled', lease_owner=NULL, lease_expires_at=NULL, fence=fence+1, finished_at=$2 WHERE id=$1", [jobId, now]);
