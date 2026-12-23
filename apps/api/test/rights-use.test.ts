@@ -116,6 +116,18 @@ describe("a record covers only the uses it names", () => {
     const list = (await call("GET", `/v1/artifact-versions/${f.dna}/approvals`)).json();
     expect(list.find((a: { id: string }) => a.id === ap).current).toBe(false);
   });
+  it("reports the impact of revoking the review grant even when a grant for another use remains, and marks approvals stale", async () => {
+    const f = await film();
+    const review = (await grant(f.ref, { purposes: ["internal_review"] })).json().id as string;
+    await grant(f.ref, { purposes: ["live_generation"] });
+    const hash = (id: string) => owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [id]).then((r) => r.rows[0].hash);
+    const ap = (await call("POST", "/v1/approvals", { subject_version_id: f.dna, hash: await hash(f.dna), decision: "APPROVED" })).json().id as string;
+    const impact = (await call("GET", `/v1/rights/${review}/impact`)).json();
+    expect(impact.versions.map((v: { versionId: string }) => v.versionId)).toContain(f.dna);
+    expect((await call("POST", `/v1/rights/${review}/revoke`, { reason: "ended" })).statusCode).toBe(200);
+    const events = (await owner.query("SELECT kind FROM approval_events WHERE approval_id=$1", [ap])).rows;
+    expect(events.map((e) => e.kind)).toContain("STALE");
+  });
   it("still treats a lapsed or revoked record as a lapse, whatever it named", async () => {
     const f = await film();
     const g = await grant(f.ref, { purposes: ["internal_review", "live_generation"] });

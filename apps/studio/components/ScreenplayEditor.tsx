@@ -81,6 +81,8 @@ export function ScreenplayEditor({ projectId, initial, onSaved, onCancel }: { pr
   const P = problems;
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); if (anyRemoved && !confirming) setConfirming(true); else save(); }} aria-label="Edit screenplay">
+      {/* While a save is in flight nothing can be changed: the editor closes when it finishes, and a change made after the request was built would be lost. */}
+      <fieldset className="bare" disabled={busy}>
       <p className="lede">Saving makes a new revision. Earlier revisions are kept, and each scene, beat and line keeps its history. Approvals tied to words you change will need to be given again.</p>
       <ProblemSummary problems={P} describe={describe} />
       {conflict && <div className="error" role="alert"><strong>Someone saved a newer revision while you were editing.</strong> Your changes are still here and nothing was lost. Copy what you need, then load the latest version to continue from it. <button type="button" className="quiet" onClick={onCancel}>Load the latest version and discard my changes</button></div>}
@@ -138,6 +140,7 @@ export function ScreenplayEditor({ projectId, initial, onSaved, onCancel }: { pr
         <button type="button" className="quiet" onClick={() => { if (!dirty || window.confirm("Discard your unsaved changes?")) onCancel(); }}>Cancel</button>
         {dirty ? <span className="note">You have unsaved changes.</span> : <span className="note">No changes yet.</span>}
       </Toolbar>
+      </fieldset>
       <p role="status" aria-live="polite">{status}</p>
     </form>
   );

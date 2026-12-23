@@ -40,25 +40,29 @@ export function AddShot({ sceneId, heading, onDone }: { sceneId: string; heading
 
 export function EditShot({ shotId, label, versionNo, frames, onDone }: { shotId: string; label: string; versionNo: number; frames: number | null; onDone: (note: string) => void }) {
   const [open, setOpen] = useState(false), [seconds, setSeconds] = useState(frames ? String(frames / FPS) : "5"), [notes, setNotes] = useState(""), [loaded, setLoaded] = useState(false);
+  // The version this draft was started from. The board can refresh underneath the form, but the draft is still of this one.
+  const [base, setBase] = useState(versionNo);
   const [problems, setProblems] = useState<Problem[]>([]), [busy, setBusy] = useState(false), [fail, setFail] = useState("");
   async function openIt() {
-    setOpen(true); setFail("");
-    try { const v = await api<{ version_no: number; instructions: string }[]>(`/v1/shots/${shotId}/versions`); setNotes(v[v.length - 1]?.instructions ?? ""); setLoaded(true); }
+    setOpen(true); setFail(""); setBase(versionNo);
+    try { const v = await api<{ version_no: number; instructions: string }[]>(`/v1/shots/${shotId}/versions`); const last = v[v.length - 1]; setNotes(last?.instructions ?? ""); if (last) setBase(last.version_no); setLoaded(true); }
     catch (e: any) { setFail(`The shot's instructions could not be loaded. ${e.message}`); }
   }
   if (!open) return <button className="quiet" onClick={openIt} aria-label={`Edit ${label}`}>Edit</button>;
   async function save() {
     const p = check(seconds, `/edit-${shotId}`); setProblems(p); if (p.length) return;
     setBusy(true); setFail("");
-    try { await api(`/v1/shots/${shotId}/versions`, { method: "POST", body: JSON.stringify({ duration_frames: framesOf(seconds), instructions: notes, base_version: versionNo }) }); setOpen(false); onDone(`Saved ${label} as a new version. Approvals given to the earlier version will need to be given again.`); }
+    try { await api(`/v1/shots/${shotId}/versions`, { method: "POST", body: JSON.stringify({ duration_frames: framesOf(seconds), instructions: notes, base_version: base }) }); setOpen(false); onDone(`Saved ${label} as a new version. Approvals given to the earlier version will need to be given again.`); }
     catch (e: any) { setFail(e.code === "REVISION_CONFLICT" ? "Someone changed this shot while you were editing. Close this, reload the shots and try again." : `${e.message}${e.detail ? ` ${e.detail}` : ""}`); } finally { setBusy(false); }
   }
   return (
     <form noValidate className="inline-form" onSubmit={(e) => { e.preventDefault(); save(); }} aria-label={`Edit ${label}`}>
+      <fieldset className="bare" disabled={busy}>
       <Length id={`/edit-${shotId}`} value={seconds} onChange={setSeconds} problems={problems} />
       <TextField label="Instructions" path={`/notes-${shotId}`} value={notes} onChange={setNotes} problems={[]} multiline disabled={!loaded} hint="Saving makes a new version of this shot; the earlier one is kept." />
       {fail && <p className="field-error" role="alert">{fail}</p>}
       <Toolbar label="Edit shot"><button className="act" type="submit" disabled={busy || !loaded}>Save shot</button><button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button></Toolbar>
+      </fieldset>
     </form>
   );
 }

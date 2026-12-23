@@ -117,3 +117,61 @@ test("only the latest timeline revision can be edited", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Edit this timeline" })).toHaveCount(0);
   await expect(page.getByText("Only the latest revision can be edited")).toBeVisible();
 });
+
+test("nothing can be changed while a screenplay save is in flight, so no edit is lost when the editor closes", async ({ page }) => {
+  await page.route("**/api/v1/projects/*/screenplay/revisions", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await open(page, "/screenplay");
+  await page.getByRole("button", { name: "Edit screenplay" }).click();
+  const words = page.getByRole("region", { name: "Scene 2", exact: true }).getByLabel("Words").first();
+  await words.fill("Saved while a second edit is attempted.");
+  await page.getByRole("button", { name: "Save screenplay" }).click();
+  await expect(words).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Add a scene" })).toBeDisabled();
+  await expect(page.locator(".good")).toContainText("Saved");
+  await expect(page.getByRole("article", { name: "Screenplay text" }).getByText("Saved while a second edit is attempted.")).toBeVisible();
+});
+
+test("nothing can be changed while a timeline save is in flight", async ({ page }) => {
+  await page.route("**/api/v1/projects/*/timeline/revisions", async (route) => { if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await open(page, "/timeline");
+  await page.getByRole("button", { name: "Edit this timeline" }).click();
+  const words = page.getByRole("region", { name: "English", exact: true }).getByLabel("Words").first();
+  await words.fill("Saved on a slow connection.");
+  await page.getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(words).toBeDisabled();
+  await expect(page.locator(".good")).toContainText("Saved as revision");
+});
+
+test("a shot edited from a version that has since moved on is refused, not written over", async ({ page }) => {
+  const board = (await get(`/v1/projects/${film.projectId}/shots`)).shots as { shot_id: string; version_no: number; spec: { narrative_purpose?: string } | null }[];
+  const target = board.find((s) => s.spec?.narrative_purpose === "Placeholder purpose 2")!;
+  await open(page, "/shots");
+  const scene = page.getByRole("region", { name: "PLACEHOLDER SCENE 2" });
+  await scene.getByRole("button", { name: /^Edit / }).first().click();
+  await expect(scene.getByLabel("Instructions")).toBeEnabled();
+  // Someone else saves a new version while the form is open, and then the board refreshes (here, because a shot is added elsewhere).
+  const other = await fetch(`${API}/v1/shots/${target.shot_id}/versions`, { method: "POST", headers: { authorization: SESSION, "content-type": "application/json" }, body: JSON.stringify({ duration_frames: 48, instructions: "Someone else's note", base_version: target.version_no }) });
+  expect(other.status).toBe(201);
+  const third = page.getByRole("region", { name: "PLACEHOLDER SCENE 3" });
+  await third.getByRole("button", { name: /Add a shot to/ }).click();
+  await third.getByRole("button", { name: "Add shot" }).click();
+  await expect(page.locator(".good")).toContainText("Added a");
+  await scene.getByLabel("Instructions").fill("My note, written without seeing theirs.");
+  await scene.getByRole("button", { name: "Save shot" }).click();
+  await expect(scene.getByText("Someone changed this shot while you were editing")).toBeVisible();
+  const versions = await get(`/v1/shots/${target.shot_id}/versions`);
+  expect(versions[versions.length - 1].instructions).toBe("Someone else's note");
+});
+
+test("taking a clip out still asks first when a caption is added in the same edit", async ({ page }) => {
+  const list = await get(`/v1/projects/${film.projectId}/timeline/revisions`);
+  await open(page, "/timeline");
+  await page.getByRole("button", { name: "Edit this timeline" }).click();
+  await page.getByRole("button", { name: "Remove PLACEHOLDER picture item 1" }).click();
+  const captions = page.getByRole("region", { name: "English", exact: true });
+  await captions.getByRole("button", { name: "Add a caption" }).click();
+  await captions.getByLabel("Words").last().fill("A caption that must not hide the removal.");
+  await page.getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Confirm removals" })).toContainText("1 item");
+  expect((await get(`/v1/projects/${film.projectId}/timeline/revisions`)).length).toBe(list.length);
+});

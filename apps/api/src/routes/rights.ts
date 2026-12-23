@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { decisionTime, INTERNAL, insertRights, isRegion, type RightsInput, type Subject } from "../rights";
+import { decisionTime, INTERNAL, insertRights, isRegion, lostCoverage, type RightsInput, type Subject } from "../rights";
 import { affectedByRecord, lapsedIdentityVersions, staleForRights, withDownstream } from "../rights-stale";
 import { latestRelyingOn, unclearedApprovalRights, unclearedFor } from "../rights";
 import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
@@ -53,7 +53,7 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       for (const id of await latestRelyingOn(c, subj)) {
         // A shot may have been approved even if its DNA was not itself approved.
         // Preserve that lapse for ALL downstream approvals before adding a grant.
-        if ((await unclearedFor(c, id, now, null, null, INTERNAL)).some((u) => u.reason === "no_valid_rights" && u.subject.kind === subj.kind && u.subject.id === subj.id)) lapsedHolders.push(id);
+        if ((await unclearedFor(c, id, now, null, null, INTERNAL)).some((u) => lostCoverage(u) && u.subject.kind === subj.kind && u.subject.id === subj.id)) lapsedHolders.push(id);
       }
       if (lapsedHolders.length) await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsedHolders, reason: "rights expired" });
       return { id: await insertRights(c, s.tenantId, s.principalId, subj, b, now) };

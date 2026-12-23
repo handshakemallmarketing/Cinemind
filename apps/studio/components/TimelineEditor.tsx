@@ -50,7 +50,11 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
   useEffect(() => { if (!dirty) return; const w = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener("beforeunload", w); return () => window.removeEventListener("beforeunload", w); }, [dirty]);
 
   const edit = (fn: (d: ETrack[]) => void) => { setTracks((s) => { const c = structuredClone(s); fn(c); return c; }); setConfirming(false); };
-  const removed = start.reduce((n, t) => n + t.items.length, 0) - tracks.reduce((n, t) => n + t.items.length, 0);
+  // Counted by identity, not by totals: adding a caption must not hide that a picture clip was taken out.
+  const removed = useMemo(() => {
+    const kept = new Set(tracks.flatMap((t) => t.items.map((i) => i.id)).filter(Boolean));
+    return start.flatMap((t) => t.items).filter((i) => !kept.has(i.id)).length;
+  }, [tracks, start]);
 
   // Checks the browser can make before asking the server, so a typo gets a message beside the box and not a failed save.
   function localProblems(): Problem[] {
@@ -82,6 +86,8 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
   const P = problems;
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); if (removed > 0 && !confirming) setConfirming(true); else save(); }} aria-label="Edit timeline">
+      {/* While a save is in flight nothing can be changed: the editor closes when it finishes, and a change made after the request was built would be lost. */}
+      <fieldset className="bare" disabled={busy}>
       <p className="lede">You are editing revision {rev.revision_no}. Saving makes revision {rev.revision_no + 1} and leaves this one as it is. Times are in seconds; the film runs at {FPS} frames a second, so each time is rounded to a whole frame.</p>
       <ProblemSummary problems={P} describe={describe(tracks)} />
       {blockers.length > 0 && <div className="error" role="alert"><strong>This timeline cannot be saved yet.</strong> {blockers.join(" ")}</div>}
@@ -118,6 +124,7 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
         <button type="button" className="quiet" onClick={() => { if (!dirty || window.confirm("Discard your unsaved changes?")) onCancel(); }}>Cancel</button>
         <span className="note">{dirty ? "You have unsaved changes." : "No changes yet."}</span>
       </Toolbar>
+      </fieldset>
       <p role="status" aria-live="polite">{status}</p>
     </form>
   );

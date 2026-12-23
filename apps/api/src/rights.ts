@@ -112,6 +112,10 @@ export async function insertRights(c: PoolClient, tenantId: string, principalId:
   return r.rows[0].id as string;
 }
 
+// Coverage that was in place and is now gone: the term ended or was revoked, or what is left no longer names the use.
+// Missing references and unverified media are different problems and are not a loss of rights.
+export const lostCoverage = (u: { reason: string }) => u.reason === "no_valid_rights" || u.reason === "purpose_not_granted";
+
 export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "purpose_not_granted" | "territory_not_granted" | "no_references" | "media_unverified" };
 
 // What stops an identity version from being approved or counted as approved. Other kinds of version are never held up by rights.
