@@ -1,0 +1,72 @@
+import type { PoolClient } from "pg";
+import { isCurrentApproval } from "./graph";
+import { unclearedFor, type Uncleared } from "./rights";
+
+export type Blocker = { code: string; message: string; ids?: string[] };
+export type Scope = "creative_review" | "generation_authorization" | "take_selection" | "final_export";
+
+// What still stands between a frozen context and a decision. It looks at the
+// present state every time; nothing here is cached or written.
+export async function creativeBlockers(c: PoolClient, contextId: string, now: Date): Promise<Blocker[]> {
+  const ctx = (await c.query("SELECT shot_id, shot_version_id, revision, input_version_ids FROM production_contexts WHERE id=$1", [contextId])).rows[0];
+  if (!ctx) return [{ code: "CONTEXT_NOT_FOUND", message: "The production context was not found" }];
+  const out: Blocker[] = [];
+  const latest = (await c.query("SELECT max(revision)::int r FROM production_contexts WHERE shot_id=$1", [ctx.shot_id])).rows[0].r;
+  if (latest !== ctx.revision) out.push({ code: "CONTEXT_SUPERSEDED", message: "A newer production context exists for this shot" });
+
+  const ids: string[] = [ctx.shot_version_id, ...ctx.input_version_ids];
+  const versions = (await c.query(
+    `SELECT av.id, av.kind, EXISTS (SELECT 1 FROM artifact_versions n WHERE n.tenant_id=av.tenant_id AND n.logical_id=av.logical_id AND n.version_no>av.version_no) AS replaced
+     FROM artifact_versions av WHERE av.id = ANY($1::uuid[])`, [ids])).rows;
+  const replaced = versions.filter((v) => v.replaced).map((v) => v.id as string);
+  if (replaced.length) out.push({ code: "INPUT_REPLACED", message: "An input has a newer version than the one this context froze", ids: replaced });
+
+  const scripts = versions.filter((v) => v.kind === "script");
+  if (!scripts.length) out.push({ code: "SCRIPT_MISSING", message: "The context has no screenplay version" });
+
+  // Screenplay and character inputs must each carry a current approval of their own.
+  const unapproved: string[] = [];
+  for (const v of versions.filter((x) => x.kind === "script" || x.kind === "character_dna")) {
+    const apps = (await c.query("SELECT id FROM approvals WHERE subject_version_id=$1 AND decision='APPROVED'", [v.id])).rows;
+    let ok = false;
+    for (const a of apps) if (await isCurrentApproval(c, a.id, now)) { ok = true; break; }
+    if (!ok) unapproved.push(v.id);
+  }
+  if (unapproved.length) out.push({ code: "INPUT_NOT_APPROVED", message: "A screenplay or character input has no current approval", ids: unapproved });
+
+  const uncleared: Uncleared[] = [];
+  for (const v of versions) uncleared.push(...(await unclearedFor(c, v.id, now)));
+  if (uncleared.length) out.push({ code: "RIGHTS_NOT_CLEARED", message: "Rights are not cleared for an input", ids: uncleared.map((u) => u.subject.id) });
+  return out;
+}
+
+// Parts of CM-D03's readiness list that have no implementation yet. They are
+// reported as blockers rather than skipped, so a generation decision cannot be
+// granted by accident while the checks it depends on do not exist.
+export const UNBUILT: Blocker[] = [
+  { code: "STORYBOARD_MISSING", message: "Storyboard artifacts are not implemented yet" },
+  { code: "CONTINUITY_SNAPSHOT_MISSING", message: "Continuity snapshots are not implemented yet" },
+  { code: "PROVIDER_CAPABILITY_UNAVAILABLE", message: "Provider capability checks are not implemented, and all providers are disabled" },
+];
+
+export async function scopeBlockers(c: PoolClient, contextId: string, scope: Scope, now: Date): Promise<Blocker[]> {
+  if (scope === "creative_review") return creativeBlockers(c, contextId, now);
+  if (scope === "generation_authorization") {
+    const b = await creativeBlockers(c, contextId, now);
+    if (!(await currentDecision(c, contextId, "creative_review", now))) b.push({ code: "CREATIVE_REVIEW_MISSING", message: "The context has no current creative review approval" });
+    return [...b, ...UNBUILT];
+  }
+  return [{ code: "SCOPE_UNAVAILABLE", message: `${scope} decisions are not implemented yet` }];
+}
+
+// A decision is current if it is an approval that has not been revoked or expired and the context is still ready for its scope.
+export async function currentDecision(c: PoolClient, contextId: string, scope: Scope, now: Date): Promise<string | null> {
+  const rows = (await c.query(
+    `SELECT a.id FROM context_approvals a WHERE a.context_id=$1 AND a.scope=$2 AND a.decision='APPROVED'
+       AND (a.expires_at IS NULL OR a.expires_at > $3) AND NOT EXISTS (SELECT 1 FROM context_approval_events e WHERE e.approval_id=a.id)
+     ORDER BY a.created_at DESC`, [contextId, scope, now])).rows;
+  if (!rows.length) return null;
+  // Scope-specific readiness without recursing into the creative-review lookup.
+  const blockers = scope === "creative_review" ? await creativeBlockers(c, contextId, now) : [];
+  return blockers.length ? null : rows[0].id;
+}
