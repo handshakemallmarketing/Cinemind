@@ -35,3 +35,17 @@ The owner went through CM-002-INC19-01, INC20-01, INC21-01, INC23-01, INC24-01, 
 | CM-002-INC26-01 | Who speaks a line | Yes, as built | A saved character or a typed name, never both; the actor's name and kind are shown beside the role. |
 
 Still open and not decided by this confirmation: who signs in and how, the object store and its credentials, authorised fixture media for the Elmina proof, an independent human reviewer, and whether the system should store consent documents.
+
+## Owner decisions on how people sign in (2026-12-23), CM-002-INC27-01
+
+Chosen by the owner in the session. Nothing is built yet, no account exists with any provider, and no credential, key or spend has been created.
+
+| Question | Owner's choice | What follows from it |
+|---|---|---|
+| Kind of sign-in | A managed identity broker (a hosted service in the class of WorkOS, Auth0 or Clerk) speaking standard OIDC | The code is written against standard OIDC and a configured issuer, so the vendor can be swapped. The vendor is **not chosen yet**. A third party will hold users' emails; cost beyond a free tier is likely. The owner creates the account. |
+| How a person gets in | Invitation, plus anyone may create a new company | Needs an invitation flow (owner picks role and film access) and a self-serve company creation flow with abuse limits. Creating a company is a new route into the system and needs its own threat review. |
+| Second factor | Required for owners and directors | The server must check that an owner or director's sign-in was made with a second factor and refuse the role otherwise. Editors use the provider's normal method. |
+
+Design I will build, once the owner says go (my choices, to confirm): authorization-code sign-in with PKCE; a server-side session in an HttpOnly, Secure, SameSite cookie; a table linking the provider's issuer and user ID to a person ID; sessions revocable by an owner; tested against a local fake provider so no account or network is needed. The test sign-in stays off in production as now.
+
+Open: which vendor, the account and its settings, and the first production credential.
