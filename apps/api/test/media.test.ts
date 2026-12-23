@@ -47,7 +47,7 @@ describe("real media decoding (CM-D08)", () => {
     it(`accepts a real ${f} file and records the decoder and what it actually contains`, async () => {
       const u = await upload(media(f, 10 + n), MIME[f]);
       const c = await complete(u.upload_id);
-      expect(c.statusCode).toBe(201);
+      expect(c.statusCode, c.body).toBe(201);
       const ev = await evidence(u.upload_id);
       expect(ev.map(e => e.status)).toEqual(["quarantined", "verified"]);
       expect(ev[1].decoder).toMatch(/ffmpeg version .*; ffprobe version/);
@@ -130,7 +130,7 @@ describe("real media decoding (CM-D08)", () => {
     const restarted = await buildServer({ pool: app, allowTestSessions: true, storage: store });
     try {
       const c = await complete(u.upload_id, auth(A, PA), restarted);
-      expect(c.statusCode).toBe(201);
+      expect(c.statusCode, c.body).toBe(201);
       expect((await evidence(u.upload_id)).map(e => e.status)).toEqual(["quarantined", "verified"]);
     } finally { await restarted.close(); }
   });
@@ -138,7 +138,7 @@ describe("real media decoding (CM-D08)", () => {
   it("keeps a cleanup debt when the staged upload cannot be removed, then clears it on reconcile", async () => {
     const u = await upload(media("png", 33), "image/png");
     store.failRemove = true;
-    try { expect((await complete(u.upload_id)).statusCode).toBe(201); } finally { store.failRemove = false; }
+    try { expect((await complete(u.upload_id)).statusCode, "completion").toBe(201); } finally { store.failRemove = false; }
     expect(await store.head(u.object_key)).not.toBeNull();
     expect((await owner.query("SELECT count(*)::int n FROM storage_cleanup_debts WHERE object_key=$1 AND resolved_at IS NULL", [u.object_key])).rows[0].n).toBe(1);
     // Another company's reconcile must not touch it.
@@ -155,7 +155,7 @@ describe("real media decoding (CM-D08)", () => {
     const u = await upload(media("png", 34), "image/png");
     store.failRemove = true;
     try {
-      expect((await complete(u.upload_id)).statusCode).toBe(201);
+      expect((await complete(u.upload_id)).statusCode, "completion").toBe(201);
       const r = await srv.inject({ method: "POST", url: "/v1/assets/cleanup/reconcile", headers: auth(A, PA) });
       expect(r.json().still_pending).toBeGreaterThanOrEqual(1);
     } finally { store.failRemove = false; }

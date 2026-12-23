@@ -46,7 +46,7 @@ describe("private assets", () => {
     expect(i.statusCode).toBe(201);
     await store.putBytes(i.json().object_key, data);
     const c = await complete(i.json().upload_id);
-    expect(c.statusCode).toBe(201);
+    expect(c.statusCode, c.body).toBe(201);
     const u = await srv.inject({ method: "GET", url: `/v1/assets/${c.json().asset_id}/url`, headers: auth(A, PA) });
     expect(u.statusCode).toBe(200);
     expect(u.json().url).toContain(`tenant/${A}/`);
@@ -101,7 +101,7 @@ describe("private assets", () => {
     store.beforePublish=async()=>{ await store.putBytes(key,altered); rewritten=true; };
     try {
       const c=await complete(i.json().upload_id);
-      expect(c.statusCode).toBe(201); expect(rewritten).toBe(true);
+      expect(c.statusCode, c.body).toBe(201); expect(rewritten).toBe(true);
       const row=(await owner.query("SELECT object_key,sha256 FROM asset_versions WHERE id=$1",[c.json().asset_version_id])).rows[0];
       expect(await store.readHash(row.object_key)).toBe(sha(data));
       expect(row.sha256).toBe(sha(data));

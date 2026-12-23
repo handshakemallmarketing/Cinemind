@@ -52,7 +52,7 @@ export function decoderVersion(): Promise<string> {
 
 // prlimit caps address space and CPU time for the child when it is available.
 async function sandboxed(bin: string, args: string[]) {
-  const limits = [`--as=${LIMITS.addressSpaceBytes}`, `--cpu=${LIMITS.cpuSeconds}`, "--nproc=64"];
+  const limits = [`--as=${LIMITS.addressSpaceBytes}`, `--cpu=${LIMITS.cpuSeconds}`];
   return run("prlimit", [...limits, "--", bin, ...args], { timeout: LIMITS.timeoutMs, killSignal: "SIGKILL", maxBuffer: LIMITS.maxOutputBytes, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, encoding: "utf8" });
 }
 const tail = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message || e).trim().split("\n").slice(-3).join(" | ").slice(0, 400);
