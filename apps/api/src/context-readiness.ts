@@ -90,6 +90,14 @@ export const UNBUILT: Blocker[] = [
   { code: "PROVIDER_CAPABILITY_UNAVAILABLE", message: "Provider capability checks are not implemented, and all providers are disabled" },
 ];
 
+// What a simulated run needs: everything generation needs except the checks for things that only a live
+// provider could satisfy. A simulated run never counts as generation authorization and never spends.
+export async function simulatedRunBlockers(c: PoolClient, contextId: string, now: Date): Promise<Blocker[]> {
+  const b = await creativeBlockers(c, contextId, now);
+  if (!(await currentDecision(c, contextId, "creative_review", now))) b.push({ code: "CREATIVE_REVIEW_MISSING", message: "The context has no current creative review approval" });
+  return [...b, ...(await specBlockers(c, contextId)), ...(await snapshotBlockers(c, contextId))];
+}
+
 export async function scopeBlockers(c: PoolClient, contextId: string, scope: Scope, now: Date): Promise<Blocker[]> {
   if (scope === "creative_review") return creativeBlockers(c, contextId, now);
   if (scope === "generation_authorization") {

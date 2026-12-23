@@ -74,4 +74,9 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J44 | PE | Ask for creative approval before and after approving the screenplay version | Ineligible with the unapproved version named, who must act and how; then eligible, and the approval stores the evaluation behind it | PASS `policy.test.ts` |
 | CM-J45 | PE | Ask every other decision (generation, storyboard, take selection, timeline, export); try approving them through the route | Always ineligible with plain guidance; route answers 409 with the same failures and policy version | PASS `policy.test.ts` |
 | CM-J46 | PE | Insert an approval directly with no, ineligible, wrong-action, wrong-context, wrong-manifest or old evaluation | Database refuses each | PASS `policy.test.ts` |
+| CM-J47 | PH | Start a simulated job before and after the shot is ready; start twice with one key and with another key | Refused with guided blockers; created once and labelled simulated; same key replays; second job for the take refused | PASS `jobs.test.ts` |
+| CM-J48 | PH | Paid, unknown-cost and nonsense-cost jobs at the default zero ceiling; two concurrent reservations near a ceiling | Refused with the numbers; nothing recorded; only one concurrent reservation fits; the application role cannot raise the ceiling or name a live provider | PASS `jobs.test.ts` |
+| CM-J49 | PH | Stop a worker mid-job; let its lease lapse; run another | Job reclaimed; same provider run reused; exactly one charge and one output | PASS `jobs.test.ts` |
+| CM-J50 | PH | A slow worker returns after its job was taken or cancelled | Its writes are refused and nothing is recorded | PASS `jobs.test.ts` |
+| CM-J51 | PH | Confirmed failure retried; repeated failure; lost result | Retried after a wait with one charge; dead-lettered with money released; unknown outcome holds money until reconciliation settles it | PASS `jobs.test.ts` |
 
