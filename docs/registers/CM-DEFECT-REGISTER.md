@@ -144,3 +144,10 @@ The private render, technical quality control and the 60-second Elmina fixture a
 | CM-SJ-R5 | A worker that was cancelled or had lost its lease could still make the provider start work before the lease check. | Submission now re-checks the lease, fence and status in the same transaction, holding the job row, so a rejected worker starts nothing and a cancel waits for a submission in progress. | `jobs.test.ts` asserts no provider run exists (fails without the fix). |
 | CM-PE-R6 | A policy evaluation that waited for the new locks still judged expiry at the earlier instant. | The decision time is taken after the locks are held and is the time recorded on the evaluation and the approval. | `policy.test.ts` holds a lock until an approval lapses (fails without the fix). |
 
+### Follow-ups from the Codex review of c2e7e07
+
+| ID | Evidence | Correction | Verification |
+|---|---|---|---|
+| CM-PG-R4 | A clip's range was checked against the whole file's length, so a file with one second of picture and ten of sound allowed picture clips out to ten seconds. | Verification now records each stream's own duration. A clip is checked against the stream its track uses; evidence recorded before this change is trusted only for single-stream files, and otherwise the save asks for the media to be checked again. | `timeline.test.ts` (fails without the fix). Media verified earlier with several streams needs re-verifying before it can be cut. |
+| CM-PG-R5 | A revision that changed only the picture size, track order, or a track's kind or name was reported as identical. | Comparison now reports settings (size, frame rate), reordered tracks and changed tracks, and only says "same" when none differ. | `timeline.test.ts` (fails without the fix). |
+

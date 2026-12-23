@@ -68,7 +68,7 @@ const asClip = (it: MediaItem | CaptionItem): Clip => "duration_frames" in it
   ? { assetVersionId: "caption", inFrame: 0, outFrame: it.duration_frames, startFrame: it.start_frame }
   : { assetVersionId: it.asset_version_id, inFrame: it.src_in_frame, outFrame: it.src_out_frame, startFrame: it.start_frame };
 
-export type SourceRecord = { asset_version_id: string; sha256: string; bytes: number; mime: string; verification_id: string; decoder: string; duration_seconds: number | null; streams: { type: string; codec: string; width?: number; height?: number }[]; max_frames: number | null };
+export type SourceRecord = { asset_version_id: string; sha256: string; bytes: number; mime: string; verification_id: string; decoder: string; duration_seconds: number | null; streams: { type: string; codec: string; width?: number; height?: number; durationSeconds?: number | null }[]; max_frames: number | null };
 
 // Builds the stored EDL: checks every clip against verified media and a frame range that exists,
 // gives new tracks and items their IDs, and reports what is worth knowing but not fatal.
@@ -109,8 +109,16 @@ export async function assemble(c: PoolClient, projectId: string, input: Timeline
         if (unverified.has(m.asset_version_id.toLowerCase()) || !s) bad(`${ip}/asset_version_id`, s ? "This media is not verified" : "This media was not found or is not verified");
         else if (s.max_frames === null) bad(`${ip}/asset_version_id`, "Still images cannot be placed on the timeline yet");
         else {
-          if (m.src_out_frame > s.max_frames) bad(`${ip}/src_out_frame`, `The source has only ${s.max_frames} frames`);
-          if (!s.streams.some((x) => x.type === t.kind)) bad(`${ip}/asset_version_id`, `This media has no ${t.kind} stream`);
+          // The range must exist in the stream this track uses: a file's audio can outlast its picture.
+          const mine = s.streams.filter((x) => x.type === t.kind);
+          if (!mine.length) bad(`${ip}/asset_version_id`, `This media has no ${t.kind} stream`);
+          else {
+            const known = mine.map((x) => x.durationSeconds).filter((d): d is number => typeof d === "number");
+            // Older evidence has only the container length, which is trustworthy for a file with one stream.
+            const secs = known.length === mine.length ? Math.max(...known) : s.streams.length === 1 ? s.duration_seconds : null;
+            if (secs === null) bad(`${ip}/asset_version_id`, `The length of this media's ${t.kind} stream was not recorded; check the media again`);
+            else if (m.src_out_frame > Math.floor(secs * FPS + 1e-6)) bad(`${ip}/src_out_frame`, `The ${t.kind} in this source has only ${Math.floor(secs * FPS + 1e-6)} frames`);
+          }
         }
         if (m.take_id && !takesHere.has(m.take_id.toLowerCase())) bad(`${ip}/take_id`, "This take is not in this project");
       }
@@ -140,7 +148,7 @@ export async function assemble(c: PoolClient, projectId: string, input: Timeline
 
 export const edlHash = (e: Edl) => sha(e);
 
-// What changed between two revisions, item by item.
+// What changed between two revisions, item by item, plus the settings and tracks around them.
 export function compare(a: Edl, b: Edl) {
   const flat = (e: Edl) => new Map(e.tracks.flatMap((t) => t.items.map((it) => [it.id, { track_id: t.id, kind: t.kind, it }] as const)));
   const A = flat(a), B = flat(b);
@@ -154,8 +162,15 @@ export function compare(a: Edl, b: Edl) {
     if (o.track_id !== x.track_id) moved_track.push(id);
   }
   for (const id of A.keys()) if (!B.has(id)) removed.push(id);
-  const tracks = { added: b.tracks.filter((t) => !a.tracks.some((u) => u.id === t.id)).map((t) => t.id), removed: a.tracks.filter((t) => !b.tracks.some((u) => u.id === t.id)).map((t) => t.id) };
-  return { items: { added, removed, changed, retimed, moved_track }, tracks, same: [added, removed, changed, retimed, moved_track, tracks.added, tracks.removed].every((l) => l.length === 0) };
+  const tracks = {
+    added: b.tracks.filter((t) => !a.tracks.some((u) => u.id === t.id)).map((t) => t.id),
+    removed: a.tracks.filter((t) => !b.tracks.some((u) => u.id === t.id)).map((t) => t.id),
+    changed: b.tracks.filter((t) => { const o = a.tracks.find((u) => u.id === t.id); return o && (o.kind !== t.kind || o.name !== t.name); }).map((t) => t.id),
+    reordered: JSON.stringify(a.tracks.filter((t) => b.tracks.some((u) => u.id === t.id)).map((t) => t.id)) !== JSON.stringify(b.tracks.filter((t) => a.tracks.some((u) => u.id === t.id)).map((t) => t.id)),
+  };
+  const settings = { fps: a.fps !== b.fps, width: a.width !== b.width, height: a.height !== b.height };
+  const same = [added, removed, changed, retimed, moved_track, tracks.added, tracks.removed, tracks.changed].every((l) => l.length === 0) && !tracks.reordered && !Object.values(settings).some(Boolean);
+  return { items: { added, removed, changed, retimed, moved_track }, tracks, settings, same };
 }
 
 // Everything needed to rebuild this cut from stored facts. It reads only the saved revision.

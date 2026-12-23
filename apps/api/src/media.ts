@@ -14,7 +14,7 @@ export type MimeType = "video/mp4" | "image/png" | "image/jpeg" | "audio/wav" | 
 
 export interface MediaProbe {
   mime: string; demuxer: string; formatName: string; durationSeconds: number | null;
-  streams: { type: string; codec: string; width?: number; height?: number }[];
+  streams: { type: string; codec: string; width?: number; height?: number; durationSeconds?: number | null }[];
 }
 export type MediaResult =
   | { ok: true; decoder: string; probe: MediaProbe }
@@ -71,14 +71,14 @@ export async function verifyMedia(path: string, mime: string): Promise<MediaResu
   // Force the demuxer so the file cannot be re-interpreted as another format,
   // and allow only the plain file protocol so no network or concat input works.
   const common = ["-protocol_whitelist", "file", "-f", policy.demuxer];
-  let probeJson: { format?: { format_name?: string; duration?: string }; streams?: { codec_type: string; codec_name: string; width?: number; height?: number }[] };
+  let probeJson: { format?: { format_name?: string; duration?: string }; streams?: { codec_type: string; codec_name: string; width?: number; height?: number; duration?: string }[] };
   try {
-    const out = await sandboxed("ffprobe", ["-v", "error", ...common, "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height", "-of", "json", `file:${path}`]);
+    const out = await sandboxed("ffprobe", ["-v", "error", ...common, "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,width,height,duration", "-of", "json", `file:${path}`]);
     probeJson = JSON.parse(out.stdout);
   } catch (e) { return { ok: false, decoder, reason: `The file could not be read as ${mime}: ${tail(e)}` }; }
 
   const formatName = probeJson.format?.format_name ?? "";
-  const streams = (probeJson.streams ?? []).map((s) => ({ type: s.codec_type, codec: s.codec_name, width: s.width, height: s.height }));
+  const streams = (probeJson.streams ?? []).map((s) => ({ type: s.codec_type, codec: s.codec_name, width: s.width, height: s.height, durationSeconds: s.duration !== undefined && Number.isFinite(Number(s.duration)) ? Number(s.duration) : null }));
   const durationSeconds = probeJson.format?.duration !== undefined && Number.isFinite(Number(probeJson.format.duration)) ? Number(probeJson.format.duration) : null;
   const probe: MediaProbe = { mime, demuxer: policy.demuxer, formatName, durationSeconds, streams };
 

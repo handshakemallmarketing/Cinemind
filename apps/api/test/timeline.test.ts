@@ -8,13 +8,13 @@ let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, 
 const OWN = "00000000-0000-0000-0000-0000000000a1", ED = "00000000-0000-0000-0000-0000000000a2", LIM = "00000000-0000-0000-0000-0000000000a5", OB = "00000000-0000-0000-0000-0000000000b1";
 const call = (m: "GET" | "POST" | "PUT", url: string, who = OWN, payload?: object, t = A) => srv.inject({ method: m, url, headers: { authorization: `Bearer test:${t}:${who}` }, payload });
 let P: string, rev = 0;
-type Stream = { type: string; codec: string; width?: number; height?: number };
+type Stream = { type: string; codec: string; width?: number; height?: number; durationSeconds?: number };
 // Test-only: a verified media record with the probe facts the decoder would have found. Decoding has its own tests.
 async function media(kind: "video" | "audio", seconds: number, status = "verified", mime = kind === "video" ? "video/mp4" : "audio/wav", streams?: Stream[]) {
   const a = (await owner.query("INSERT INTO assets(tenant_id, kind) VALUES ($1,$2) RETURNING id", [A, kind])).rows[0].id;
   const sha = randomBytes(32).toString("hex");
   const v = (await owner.query("INSERT INTO asset_versions(tenant_id, asset_id, object_key, sha256, bytes, mime) VALUES ($1,$2,$3,$4,4096,$5) RETURNING id", [A, a, `tenant/${A}/blobs/${sha}`, sha, mime])).rows[0].id as string;
-  const probe = { mime, durationSeconds: mime.startsWith("image/") ? null : seconds, streams: streams ?? (kind === "video" ? [{ type: "video", codec: "h264", width: 1920, height: 1080 }] : [{ type: "audio", codec: "pcm_s16le" }]) };
+  const probe = { mime, durationSeconds: mime.startsWith("image/") ? null : seconds, streams: streams ?? (kind === "video" ? [{ type: "video", codec: "h264", width: 1920, height: 1080, durationSeconds: seconds }] : [{ type: "audio", codec: "pcm_s16le", durationSeconds: seconds }]) };
   await owner.query("INSERT INTO media_verifications(tenant_id,asset_version_id,object_key,status,decoder,probe) SELECT tenant_id,id,object_key,$2,'test fixture',$3 FROM asset_versions WHERE id=$1", [v, status, status === "verified" ? probe : null]);
   return { id: v, sha };
 }
@@ -136,6 +136,34 @@ describe("private timeline (CM-002 Phase G)", () => {
     const blocked = await save([{ kind: "video", name: "V", items: [vid(v1)] }], rev);
     expect(blocked.statusCode).toBe(422); expect(blocked.json().problems[0].message).toMatch(/not (found or )?verified/);
     expect((await call("GET", `/v1/projects/${P}/timeline/revisions/99/manifest`)).statusCode).toBe(404);
+  });
+
+  it("checks a clip against the length of the stream it uses, not the whole file", async () => {
+    // Codex review of c2e7e07: one second of picture with ten seconds of sound is not 240 frames of picture.
+    const mixed = await media("video", 10, "verified", "video/mp4", [{ type: "video", codec: "h264", durationSeconds: 1 }, { type: "audio", codec: "aac", durationSeconds: 10 }]);
+    const oldRow = await media("video", 10, "verified", "video/mp4", [{ type: "video", codec: "h264" }, { type: "audio", codec: "aac" }]);
+    const single = await media("video", 2, "verified", "video/mp4", [{ type: "video", codec: "h264" }]);
+    const t = async (items: object[], kind: string, base = 0) => call("POST", `/v1/projects/${P}/timeline/revisions`, OWN, body([{ kind, name: "T", items }], base));
+    const longPicture = await t([vid(mixed, { src_out_frame: 240 })], "video", rev);
+    expect(longPicture.statusCode).toBe(422); expect(longPicture.json().problems[0].message).toMatch(/video in this source has only 24 frames/);
+    expect((await t([vid(mixed, { src_out_frame: 240 })], "audio", rev)).statusCode).toBe(201); rev += 1;
+    expect((await t([vid(oldRow, { src_out_frame: 24 })], "video", rev)).json().problems[0].message).toMatch(/not recorded; check the media again/);
+    expect((await t([vid(single, { src_out_frame: 48 })], "video", rev)).statusCode).toBe(201); rev += 1;   // one stream: the container length is the stream length
+  });
+
+  it("does not call two revisions the same when only the size, track order, or a track's kind or name differs", async () => {
+    expect((await save([{ kind: "caption", name: "One", items: [] }, { kind: "caption", name: "Two", items: [] }])).statusCode).toBe(201);
+    const cur = (await latest()); const first = cur.edl.tracks[0];
+    const save2 = (extra: object, tracks: object[]) => call("POST", `/v1/projects/${P}/timeline/revisions`, OWN, { base_revision: rev, ...extra, tracks });
+    const keep = cur.edl.tracks.map((t: { id: string }) => t);
+    let r = await save2({ width: 1280, height: 720 }, keep); rev = r.json().revision_no;
+    expect(r.json().changes).toMatchObject({ same: false, settings: { width: true, height: true, fps: false } });
+    r = await save2({ width: 1280, height: 720 }, [...keep].reverse()); rev = r.json().revision_no;
+    expect(r.json().changes).toMatchObject({ same: false, tracks: { reordered: true } });
+    r = await save2({ width: 1280, height: 720 }, [...keep].reverse().map((t: { id: string; name: string }) => t.id === first.id ? { ...t, name: "Renamed" } : t)); rev = r.json().revision_no;
+    expect(r.json().changes).toMatchObject({ same: false, tracks: { changed: [first.id] } });
+    r = await save2({ width: 1280, height: 720 }, [...keep].reverse().map((t: { id: string; name: string }) => t.id === first.id ? { ...t, name: "Renamed" } : t)); rev = r.json().revision_no;
+    expect(r.json().changes.same).toBe(true);
   });
 
   it("is decided by the policy engine and recorded", async () => {
