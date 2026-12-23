@@ -4,16 +4,23 @@ Authoritative design: CINEMIND Engineering Master Plan v1.0. Governing remediati
 
 | Gate | Status | Evidence / next blocker |
 |---|---|---|
-| M0/M1 | Merged baseline | Existing foundation; production auth and ingestion incomplete; default branch stale. |
-| M2a | Merged baseline | Version registry, dependency graph, approvals; development links are not immutable production lineage. |
-| M2b-1 | Remediation in review | Rights/approval guarding, actor grant bypass correction; PR #4. |
-| CM-D09 | Partial, tested | Backfill of populated M1 fixture and migration checksums; real backup/recovery and broader schema reconciliation still open. |
-| CM-D10 | Partial, tested | Production test-token rejection and isolated dev reset guard; real human/service authentication outstanding. |
-| M2b-2 | Open | Strict identity manifests, look/voice/world and rights scope/lifecycle. |
-| M2c | Open | Persistent Film Memory, chronology, state approvals, conflict blocking and flashback. |
-| M2 compiler/policy | Open | Structured screenplay, readiness/authorization policy, frozen production context. |
-| 60-second simulation | Open | Local simulated provider, verified media, take/EDL/render/private reproducible export, Elmina fixture. |
+| M0/M1 | Merged baseline | Foundation; production authentication still absent. |
+| M2a | Merged baseline | Version registry, dependency graph, approvals; the development graph is mutable. |
+| M2b-1 | Built, in review (PR #4) | Rights guard, cast, character DNA, project-scoped access. Rights purpose and territory are stored but not enforced (CM-CR-R1). |
+| CM-D09 | Partial, tested | Backfill of populated fixture and migration checksums; real backup and restore rehearsal not done. |
+| CM-D10 | Partial, tested | Production test-token rejection, project-scoped membership; no real sign-in, service identities or revocation. |
+| M2b-2 | Partial | DNA validated; rights purpose, territory and consent lifecycle open. |
+| M2c | Built | Film Memory: chronology, facts, conflicts, flashback. |
+| M2 compiler/policy | Built | Structured screenplay, shot specifications, unified policy `cm.policy.v1`, frozen production context. |
+| Simulated gateway | Built | Zero-spend simulated provider, durable jobs, recovery. |
+| Private render | Built | Timeline, deterministic render, technical checks; cross-FFmpeg reproducibility not claimed. |
+| Studio on persisted data | Partial | Screens and editing for screenplay, shots, timeline captions and timing; no scan for accessibility, no sign-in. |
+| 60-second simulation | Built with placeholders only | Runs end to end with synthetic clips; not the Elmina proof. |
+| Elmina proof | Open | Needs authorized fixture media from the owner. |
+| Release governance | Open (owner's) | Repository public; no protection ruleset. |
 | M3 | Blocked | No live credentials, submissions or paid calls; M2 not certified. |
+
+The gate-by-gate review is in `CM-M2-CERTIFICATION-REPORT.md` ("Certification-gate review — increment 18"). **M2 is NOT CERTIFIED.**
 
 Other registers in this directory govern defects, decisions, risks, acceptance, security, provider, Film Memory, Elmina pilot and certification. Do not convert a local test pass or a merged PR into a milestone certificate.
 

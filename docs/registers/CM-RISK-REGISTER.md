@@ -11,3 +11,4 @@
 | Accidental release | High | No deploy or merge authorization; main branch settings require owner attention. |
 | Misrepresenting reconstruction as historical evidence | High | Elmina workflow must label fixture/reconstruction and preserve only approved references. |
 | Green CI falsely interpreted as film certification | Critical | Mandatory deterministic 60-second private render + reproducibility gate remains unsatisfied. |
+| Rights granted for one purpose or territory are treated as covering all | Critical | Purposes and regions are stored but never checked (CM-CR-R1); only the term is enforced. Must be fixed before real export or any live provider. |

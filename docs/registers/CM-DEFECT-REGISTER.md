@@ -201,3 +201,10 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-PE-R1 | Increment 17 | A number box with a minimum, inside a form, makes the browser block the save and show its own pop-up, so our message beside the box never appeared. | The editing forms turn the browser's own check off and run the checks themselves. | `editing.spec.ts` shot test times out without it (shown). |
 | CM-PE-R2 | Increment 17 | Dropping an element's ID when saving would have made every scene, beat and line look new, losing history and the count of shots a change affects. | The editor sends each element's ID back. | The reword test checks the shots-affected message and fails without it (shown). |
 | CM-PE-R3 | Increment 17 | A problem the server reports about a whole track or scene linked to a box that did not exist. | The sections carry the same IDs, so every item in the problems list can be reached. | Seen in the failing caption save; fixed. |
+
+## Increment 18 — certification-gate review
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-CR-R1 | Rights records store `purposes` and `regions`, but no code in the application reads them. A grant for one purpose or one territory is treated as a grant for every purpose and territory. Only the term, revocation and renewal gaps are enforced. Found by searching the code for every use of both fields. | None yet. Needs a decision on the list of purposes, how a shot declares its intended use and territory, and what an empty list means. | **Open.** No test covers it, because there is nothing to test. Must be fixed before any real export or provider. |
+
