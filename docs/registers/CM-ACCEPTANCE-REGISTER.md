@@ -114,3 +114,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J84 | PR | Ask about an export before the project names where it will be shown | Says the places have not been declared | PASS `rights-use.test.ts` |
 | CM-J85 | PR | Editor changes release territories; another company reads them | Editor refused; other company sees 404; stale base revision refused; history kept; no edit or delete | PASS `rights-use.test.ts` |
 
+| CM-J86 | AU | Owner makes a service identity and a credential | Shown once; only a hash is stored; the identity is an editor with no projects | PASS `auth.test.ts` |
+| CM-J87 | AU | Wrong secret, made-up credential, another company's credential | Same 401 for each | PASS `auth.test.ts` |
+| CM-J88 | AU | Revoke, expire, disable the identity, or deactivate its member | Next request is refused; double revoke keeps the first time | PASS `auth.test.ts` |
+| CM-J89 | AU | A service credential tries to issue credentials, grant rights or approve | Refused by role; nothing written | PASS `auth.test.ts` |
+| CM-J90 | AU | Owner tries to issue a credential for a person; another company's owner tries to use or revoke one | Not found; nothing written | PASS `auth.test.ts` |

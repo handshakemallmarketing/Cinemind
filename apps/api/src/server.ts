@@ -20,12 +20,22 @@ import { registerJobs } from "./routes/jobs";
 import { registerTimeline } from "./routes/timeline";
 import { registerBoard } from "./routes/board";
 import { registerRender } from "./routes/render";
+import { registerAuth } from "./routes/auth";
+import { rememberSession } from "./auth";
+import { looksLikeCredential, sessionForCredential } from "./credentials";
 import type { Storage } from "./storage";
 
 export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
   if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
+  // A service credential is checked before any route runs. One that does not check out leaves the request unauthenticated.
+  app.addHook("onRequest", async (req) => {
+    const h = req.headers.authorization ?? "";
+    if (!looksLikeCredential(h)) return;
+    const s = await sessionForCredential(opts.pool, h);
+    if (s) rememberSession(req, s);
+  });
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err
       : err.code === "23505" ? new Problem(409, /revision|version_no/.test(err.constraint ?? "") ? "REVISION_CONFLICT" : "STATE_CONFLICT", "That change collided with another edit")
@@ -48,6 +58,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerProductionContexts(app, ctx);
   registerContextApprovals(app, ctx);
   registerAccess(app, ctx);
+  registerAuth(app, ctx);
   registerContinuity(app, ctx);
   registerScreenplay(app, ctx);
   registerPolicy(app, ctx);
