@@ -63,4 +63,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J33 | D07 | Picture role on an audio file, voice sample on a picture, file list differing from the manifest | 422, nothing saved | PASS `dna-schema.test.ts` |
 | CM-J34 | D07 | Approve a character with no front view, with unconfirmed AI details, or saved in the old format | 409 `DNA_NOT_READY` naming what to fix; a complete one is approved | PASS `dna-schema.test.ts` |
 | CM-J35 | D07 | Change only a provider binding | Character hash unchanged; changing identity changes it | PASS `dna-schema.test.ts` |
+| CM-J36 | FM | Dry garment at story time 10, wet at 50; flashback scene at story time 10 is the last scene in the edit | Flashback resolves dry; later scenes resolve wet | PASS `film-memory.test.ts` |
+| CM-J37 | FM | Request a wet garment in the flashback scene | Conflict reported; snapshot refused; creative review blocked; clears when withdrawn; approved state never changed | PASS `film-memory.test.ts` |
+| CM-J38 | FM | AI-proposed fact; clashing and replacing approved facts | No effect until approved with a reason; clash 409; replacement needs a reason | PASS `film-memory.test.ts` |
+| CM-J39 | FM | New approved fact after a snapshot; then reject it; move a scene | Only affected snapshot goes stale, stored state unchanged, recovers after rejection, move marks it not current | PASS `film-memory.test.ts` |
 

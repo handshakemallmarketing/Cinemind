@@ -31,7 +31,8 @@ export async function authorize(_req: FastifyRequest, c: PoolClient, s: Session,
 
 export type Target =
   | { project: string } | { script: string } | { scene: string } | { shot: string } | { version: string }
-  | { character: string } | { context: string } | { approval: string } | { contextApproval: string };
+  | { character: string } | { context: string } | { approval: string } | { contextApproval: string }
+  | { fact: string } | { request: string } | { snapshot: string };
 
 const TARGET_SQL: Record<string, string> = {
   project: "SELECT id AS p FROM projects WHERE id=$1",
@@ -42,6 +43,9 @@ const TARGET_SQL: Record<string, string> = {
   character: "SELECT project_id AS p FROM characters WHERE id=$1",
   context: "SELECT project_id AS p FROM production_contexts WHERE id=$1",
   approval: "SELECT cm_artifact_project(av.tenant_id,av.kind,av.logical_id) AS p FROM approvals a JOIN artifact_versions av ON av.tenant_id=a.tenant_id AND av.id=a.subject_version_id WHERE a.id=$1",
+  fact: "SELECT project_id AS p FROM continuity_facts WHERE id=$1",
+  request: "SELECT sc.project_id AS p FROM continuity_requests r JOIN scenes sc ON sc.tenant_id=r.tenant_id AND sc.id=r.scene_id WHERE r.id=$1",
+  snapshot: "SELECT project_id AS p FROM continuity_snapshots WHERE id=$1",
   contextApproval: "SELECT pc.project_id AS p FROM context_approvals ca JOIN production_contexts pc ON pc.tenant_id=ca.tenant_id AND pc.id=ca.context_id WHERE ca.id=$1",
 };
 export async function projectOfTarget(c: PoolClient, t: Target): Promise<string | null> {

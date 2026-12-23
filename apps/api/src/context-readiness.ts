@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { isCurrentApproval } from "./graph";
+import { openConflicts, sceneOfContext, sceneTiming, snapshotStatus } from "./film-memory";
 import { unclearedFor, type Uncleared } from "./rights";
 
 export type Blocker = { code: string; message: string; ids?: string[] };
@@ -37,7 +38,22 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
   const uncleared: Uncleared[] = [];
   for (const v of versions) uncleared.push(...(await unclearedFor(c, v.id, now)));
   if (uncleared.length) out.push({ code: "RIGHTS_NOT_CLEARED", message: "Rights are not cleared for an input", ids: uncleared.map((u) => u.subject.id) });
+  const scene = await sceneOfContext(c, contextId);
+  if (scene) {
+    const conflicts = await openConflicts(c, scene);
+    if (conflicts.length) out.push({ code: "CONTINUITY_CONFLICT", message: "A requested look disagrees with approved chronology for this scene", ids: conflicts.map((x) => x.request_id) });
+  }
   return out;
+}
+
+// The scene's latest snapshot must exist and still match approved chronology.
+async function snapshotBlockers(c: PoolClient, contextId: string): Promise<Blocker[]> {
+  const scene = await sceneOfContext(c, contextId);
+  if (!scene || !(await sceneTiming(c, scene))) return [{ code: "CONTINUITY_SNAPSHOT_MISSING", message: "The scene has no place in story time, so no continuity snapshot can be taken" }];
+  const snap = (await c.query("SELECT project_id, scene_id, story_time, hash, state FROM continuity_snapshots WHERE scene_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1", [scene])).rows[0];
+  if (!snap) return [{ code: "CONTINUITY_SNAPSHOT_MISSING", message: "The scene has no continuity snapshot" }];
+  const st = await snapshotStatus(c, snap);
+  return st.current ? [] : [{ code: "CONTINUITY_SNAPSHOT_STALE", message: "Approved chronology changed since the scene's continuity snapshot was taken", ids: st.changed_keys }];
 }
 
 // Parts of CM-D03's readiness list that have no implementation yet. They are
@@ -45,7 +61,6 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
 // granted by accident while the checks it depends on do not exist.
 export const UNBUILT: Blocker[] = [
   { code: "STORYBOARD_MISSING", message: "Storyboard artifacts are not implemented yet" },
-  { code: "CONTINUITY_SNAPSHOT_MISSING", message: "Continuity snapshots are not implemented yet" },
   { code: "PROVIDER_CAPABILITY_UNAVAILABLE", message: "Provider capability checks are not implemented, and all providers are disabled" },
 ];
 
@@ -54,7 +69,7 @@ export async function scopeBlockers(c: PoolClient, contextId: string, scope: Sco
   if (scope === "generation_authorization") {
     const b = await creativeBlockers(c, contextId, now);
     if (!(await currentDecision(c, contextId, "creative_review", now))) b.push({ code: "CREATIVE_REVIEW_MISSING", message: "The context has no current creative review approval" });
-    return [...b, ...UNBUILT];
+    return [...b, ...(await snapshotBlockers(c, contextId)), ...UNBUILT];
   }
   return [{ code: "SCOPE_UNAVAILABLE", message: `${scope} decisions are not implemented yet` }];
 }
