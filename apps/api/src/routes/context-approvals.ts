@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { decisionTime } from "../rights";
-import { creativeBlockers, scopeBlockers, type Scope } from "../context-readiness";
+import { creativeBlockers, scopeBlockers } from "../context-readiness";
+import { POLICY_VERSION, SCOPE_ACTION, evaluate, guide, record } from "../policy";
 import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 const SCOPES = ["creative_review", "generation_authorization", "take_selection", "final_export"];
@@ -16,11 +17,12 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx); const { id } = req.params as { id: string };
     if (!uuid(id)) throw new Problem(404, "NOT_FOUND", "Production context not found");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorizeProject(req, c, s, ["owner", "director", "editor"], { context: id });
+      const role = await authorizeProject(req, c, s, ["owner", "director", "editor"], { context: id });
       if (!(await c.query("SELECT 1 FROM production_contexts WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Production context not found");
       const now = new Date();
-      const creative = await scopeBlockers(c, id, "creative_review", now), gen = await scopeBlockers(c, id, "generation_authorization", now);
-      return { creative_review: { ready: creative.length === 0, blockers: creative }, generation_authorization: { ready: gen.length === 0, blockers: gen } };
+      const creative = await evaluate(c, { action: "creative_approval", subjectId: id, role, now }), gen = await evaluate(c, { action: "generation_readiness", subjectId: id, role, now });
+      const view = (e: Awaited<ReturnType<typeof evaluate>>) => ({ ready: e.eligible, blockers: e.failed, policy_version: e.policy_version, evaluated_at: e.evaluated_at, evaluated: e.evaluated });
+      return { creative_review: view(creative), generation_authorization: view(gen) };
     });
   });
 
@@ -42,13 +44,18 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
         expiresAt = new Date(b.expires_at);
         if (Number.isNaN(expiresAt.getTime()) || expiresAt <= now) throw new Problem(422, "INVALID", "expires_at must be a date in the future");
       }
+      // The policy layer decides; this route only carries the answer. The database refuses an approval without it.
+      let evaluationId: string | null = null;
       if (b.decision === "APPROVED") {
-        const blockers = await scopeBlockers(c, id, b.scope as Scope, now);
-        if (blockers.length) throw new Problem(409, "NOT_READY", "This context is not ready for that decision", "Fix the items listed, then decide again.", { blockers });
+        // A final export is decided for a project, not one context, and is not built: say so with guidance.
+        if (b.scope === "final_export") throw new Problem(409, "NOT_READY", "This context is not ready for that decision", "Final export decisions are not implemented yet.", { blockers: (await scopeBlockers(c, id, "final_export", now)).map(guide), policy_version: POLICY_VERSION });
+        const e = await evaluate(c, { action: SCOPE_ACTION[b.scope as string]!, subjectId: id, role, now });
+        if (!e.eligible) throw new Problem(409, "NOT_READY", "This context is not ready for that decision", "Fix the items listed, then decide again.", { blockers: e.failed, policy_version: e.policy_version });
+        evaluationId = await record(c, s.tenantId, s.principalId, e);
       }
       const r = await c.query(
-        "INSERT INTO context_approvals(tenant_id,shot_id,context_id,context_hash,scope,decision,approver_id,role,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
-        [s.tenantId, row.shot_id, id, row.context_hash, b.scope, b.decision, s.principalId, role, expiresAt, now]);
+        "INSERT INTO context_approvals(tenant_id,shot_id,context_id,context_hash,scope,decision,approver_id,role,expires_at,created_at,policy_evaluation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
+        [s.tenantId, row.shot_id, id, row.context_hash, b.scope, b.decision, s.principalId, role, expiresAt, now, evaluationId]);
       if (b.decision !== "APPROVED") {
         await c.query(
           `INSERT INTO context_approval_events(tenant_id,approval_id,kind,reason,created_by)
@@ -56,7 +63,7 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
              AND NOT EXISTS (SELECT 1 FROM context_approval_events e WHERE e.approval_id=a.id)`,
           [s.tenantId, id, b.scope, `later decision: ${b.decision}`, s.principalId, r.rows[0].id]);
       }
-      return { id: r.rows[0].id as string };
+      return { id: r.rows[0].id as string, policy_evaluation_id: evaluationId };
     });
     return reply.code(201).send(out);
   });

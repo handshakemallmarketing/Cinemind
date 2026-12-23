@@ -71,4 +71,7 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J41 | PD | Reorder lines; remove a scene; reuse a removed ID; two saves from one base | Moved without invalidating shots; removal kept in history; reuse 422; one 201 and one 409 | PASS `screenplay.test.ts` |
 | CM-J42 | PD | Compile specs with wrong beat, wrong-beat line, unlisted speaker, character missing from the context, unknown fields, unsupported instruction | 422 with paths; unsupported instruction kept and named; valid spec freezes exact versions and context hash | PASS `screenplay.test.ts` |
 | CM-J43 | PD | Plan a take on a stale specification, then a fresh one | 409 `SPEC_STALE`; then take 1 and 2 planned; database refuses any status but planned | PASS `screenplay.test.ts` |
+| CM-J44 | PE | Ask for creative approval before and after approving the screenplay version | Ineligible with the unapproved version named, who must act and how; then eligible, and the approval stores the evaluation behind it | PASS `policy.test.ts` |
+| CM-J45 | PE | Ask every other decision (generation, storyboard, take selection, timeline, export); try approving them through the route | Always ineligible with plain guidance; route answers 409 with the same failures and policy version | PASS `policy.test.ts` |
+| CM-J46 | PE | Insert an approval directly with no, ineligible, wrong-action, wrong-context, wrong-manifest or old evaluation | Database refuses each | PASS `policy.test.ts` |
 
