@@ -59,7 +59,8 @@ export function EditShot({ shotId, label, versionNo, frames, onDone }: { shotId:
   }
   return (
     <form noValidate className="inline-form" onSubmit={(e) => { e.preventDefault(); save(); }} aria-label={`Edit ${label}`}>
-      <fieldset className="bare" disabled={busy}>
+      {/* Locked until the version has loaded: the length and words are filled from it, and anything typed before then would be overwritten. */}
+      <fieldset className="bare" disabled={busy || !loaded}>
       <Length id={`/edit-${shotId}`} value={seconds} onChange={setSeconds} problems={problems} />
       <TextField label="Instructions" path={`/notes-${shotId}`} value={notes} onChange={setNotes} problems={[]} multiline disabled={!loaded} hint="Saving makes a new version of this shot; the earlier one is kept." />
       {fail && <p className="field-error" role="alert">{fail}</p>}

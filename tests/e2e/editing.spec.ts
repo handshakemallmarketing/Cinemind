@@ -200,3 +200,17 @@ test("a shot changed by someone else before the form opens keeps their length wh
   const versions = await get(`/v1/shots/${target.shot_id}/versions`);
   expect(versions[versions.length - 1].duration_frames).toBe(168);
 });
+
+test("the shot form cannot be typed into until its version has loaded, so nothing typed is overwritten", async ({ page }) => {
+  const board = (await get(`/v1/projects/${film.projectId}/shots`)).shots as { shot_id: string; spec: { narrative_purpose?: string } | null }[];
+  const target = board.find((s) => s.spec?.narrative_purpose === "Placeholder purpose 3")!;
+  await page.route(`**/api/v1/shots/${target.shot_id}/versions`, async (route) => { if (route.request().method() === "GET") await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await open(page, "/shots");
+  const scene = page.getByRole("region", { name: "PLACEHOLDER SCENE 3" });
+  await scene.getByRole("button", { name: /^Edit / }).first().click();
+  await expect(scene.getByLabel("Length in seconds")).toBeDisabled();
+  await expect(scene.getByLabel("Length in seconds")).toBeEnabled();
+  await scene.getByLabel("Length in seconds").fill("9");
+  await page.waitForTimeout(300);
+  await expect(scene.getByLabel("Length in seconds")).toHaveValue("9");
+});
