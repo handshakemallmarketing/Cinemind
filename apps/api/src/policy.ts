@@ -59,6 +59,11 @@ export async function evaluate(c: PoolClient, a: { action: Action; subjectId: st
     const ctx = (await c.query("SELECT id, project_id, shot_id, shot_version_id, revision, input_version_ids, context_hash FROM production_contexts WHERE id=$1", [a.subjectId])).rows[0];
     if (!ctx) throw new Error("subject not found");
     projectId = ctx.project_id;
+    // Wait for any recompile or snapshot in flight, and hold them off until this answer (and any approval
+    // built on it) is committed, so the evidence recorded is the evidence the decision was made on.
+    // Always taken in this order; the writers each take only one of them.
+    await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`film:${ctx.project_id}`]);
+    await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`screenplay:${ctx.project_id}`]);
     Object.assign(evaluated, { context_id: ctx.id, context_hash: ctx.context_hash, context_revision: ctx.revision, shot_id: ctx.shot_id, shot_version_id: ctx.shot_version_id, input_version_ids: ctx.input_version_ids });
     const spec = (await c.query("SELECT id, spec_hash, revision FROM shot_specs WHERE shot_id=$1 ORDER BY revision DESC LIMIT 1", [ctx.shot_id])).rows[0];
     const snap = (await c.query("SELECT cs.id, cs.hash FROM continuity_snapshots cs JOIN shots sh ON sh.tenant_id=cs.tenant_id AND sh.scene_id=cs.scene_id WHERE sh.id=$1 ORDER BY cs.created_at DESC, cs.id DESC LIMIT 1", [ctx.shot_id])).rows[0];

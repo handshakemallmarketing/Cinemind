@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
-import { GUIDANCE, POLICY_VERSION } from "../src/policy";
+import { GUIDANCE, POLICY_VERSION, evaluate } from "../src/policy";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string;
 const OWN = "00000000-0000-0000-0000-0000000000a1", ED = "00000000-0000-0000-0000-0000000000a2", LIM = "00000000-0000-0000-0000-0000000000a5", OB = "00000000-0000-0000-0000-0000000000b1";
@@ -110,6 +110,26 @@ describe("unified production policy (CM-002 Phase E)", () => {
     expect((await call("GET", `/v1/policy/evaluations/${kept}`, OB, undefined, B)).statusCode).toBe(404);
     expect((await call("POST", "/v1/policy/evaluations", OWN, { action: "launch_rocket", subject_id: project })).statusCode).toBe(422);
     expect((await evalOf("creative_approval", "00000000-0000-4000-8000-000000000042")).statusCode).toBe(404);
+  });
+});
+
+describe("the evidence recorded is the evidence decided on", () => {
+  // Codex review of 30cb87e: a recompile between reading the specification and running the checks could
+  // leave an evaluation that names one specification and judges another.
+  it("waits for a specification compile or snapshot in flight before it reads anything", async () => {
+    for (const lock of ["screenplay", "film"]) {
+      const open = async () => { const c = await app.connect(); await c.query("BEGIN"); await c.query("SELECT set_config('app.tenant_id', $1, true)", [A]); return c; };
+      const writer = await open(), reader = await open();
+      try {
+        await writer.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${lock}:${project}`]);   // a compile or snapshot, mid-way
+        let done = false;
+        const answer = evaluate(reader, { action: "creative_approval", subjectId: ctx.id, role: "owner", now: new Date() }).finally(() => { done = true; });
+        await new Promise((r) => setTimeout(r, 400));
+        expect(done, lock).toBe(false);
+        await writer.query("COMMIT");
+        expect((await answer).action).toBe("creative_approval");
+      } finally { await writer.query("ROLLBACK").catch(() => {}); await reader.query("ROLLBACK"); writer.release(); reader.release(); }
+    }
   });
 });
 
