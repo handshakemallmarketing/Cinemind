@@ -95,6 +95,21 @@ describe("Film Memory (CM-002 Phase C)", () => {
     expect((await call("POST", `/v1/continuity/facts/${repl}/decisions`, OWN, { decision: "APPROVED", reason: "again" })).statusCode).toBe(409);
   });
 
+  it("refuses to reject a replacement when that would bring back a fact contradicting another approved one", async () => {
+    // Codex review finding: A=dry, B=wet replaces A, independent C=wet; rejecting B would restore A beside C.
+    const a = await fact("weather", "dry", 70);
+    const b = await fact("weather", "wet", 70, { supersedes_fact_id: a });
+    const c = await fact("weather", "wet", 70);
+    const r = await call("POST", `/v1/continuity/facts/${b}/decisions`, OWN, { decision: "REJECTED", reason: "undo" });
+    expect(r.statusCode).toBe(409); expect(r.json().code).toBe("FACT_CONFLICT"); expect(r.json().conflicts_with).toEqual([c]);
+    expect((await state(AFTER)).state.find((x: { attribute: string }) => x.attribute === "weather")).toBeUndefined(); // AFTER is at 60, before 70
+    // Rejecting C first makes the undo safe, and the older fact returns.
+    expect((await call("POST", `/v1/continuity/facts/${c}/decisions`, OWN, { decision: "REJECTED", reason: "dup" })).statusCode).toBe(201);
+    expect((await call("POST", `/v1/continuity/facts/${b}/decisions`, OWN, { decision: "REJECTED", reason: "undo" })).statusCode).toBe(201);
+    const late = await scene(7, 80);
+    expect((await state(late)).state.find((x: { attribute: string; value: string }) => x.attribute === "weather").value).toBe("dry");
+  });
+
   it("freezes snapshots, marks only the affected one stale, and recovers an earlier state", async () => {
     const early = (await call("POST", `/v1/scenes/${S1}/continuity/snapshots`)).json();
     const late = (await call("POST", `/v1/scenes/${AFTER}/continuity/snapshots`)).json();

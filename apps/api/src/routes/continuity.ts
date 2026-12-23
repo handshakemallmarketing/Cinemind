@@ -111,6 +111,24 @@ export function registerContinuity(app: FastifyInstance, ctx: Ctx) {
           [f.project_id, f.subject_kind, f.subject_ref, f.attribute, f.story_time, id, f.supersedes_fact_id, f.value])).rows;
         if (clash.length) throw new Problem(409, "FACT_CONFLICT", "An approved fact already says something different for this moment", "Replace that fact explicitly, or reject this one.", { conflicts_with: clash.map((x) => x.id) });
       }
+      // Taking away an approved replacement can bring the fact it replaced back into force.
+      // That must not leave two different approved facts for one moment either.
+      if (b.decision !== "APPROVED" && last === "APPROVED" && f.supersedes_fact_id) {
+        const p = (await c.query("SELECT * FROM continuity_facts WHERE id=$1", [f.supersedes_fact_id])).rows[0];
+        const stillReplaced = (await c.query(
+          `SELECT 1 FROM continuity_facts h WHERE h.supersedes_fact_id=$1 AND h.id <> $2
+             AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=h.id ORDER BY d.seq DESC LIMIT 1)='APPROVED'`, [p.id, id])).rowCount;
+        if (p && !stillReplaced) {
+          const clash = (await c.query(
+            `SELECT e.id FROM (SELECT g.* FROM continuity_facts g WHERE g.project_id=$1
+                AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=g.id ORDER BY d.seq DESC LIMIT 1)='APPROVED'
+                AND NOT EXISTS (SELECT 1 FROM continuity_facts h WHERE h.supersedes_fact_id=g.id
+                  AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=h.id ORDER BY d.seq DESC LIMIT 1)='APPROVED')) e
+             WHERE e.subject_kind=$2 AND lower(e.subject_ref)=lower($3) AND e.attribute=$4 AND e.story_time=$5 AND e.id NOT IN ($6, $7) AND lower(e.value) <> lower($8)`,
+            [p.project_id, p.subject_kind, p.subject_ref, p.attribute, p.story_time, id, p.id, p.value])).rows;
+          if (clash.length) throw new Problem(409, "FACT_CONFLICT", "Taking this away would bring back an older fact that contradicts another approved fact", "Reject or replace the other approved fact first.", { conflicts_with: clash.map((x) => x.id) });
+        }
+      }
       await c.query("INSERT INTO continuity_fact_decisions(tenant_id, fact_id, decision, reason, decided_by, role) VALUES ($1,$2,$3,$4,$5,$6)", [s.tenantId, id, b.decision, b.reason ?? null, s.principalId, role]);
       return { id, status: b.decision };
     });
