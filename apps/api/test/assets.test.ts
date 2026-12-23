@@ -7,6 +7,7 @@ import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { FsStorage } from "../src/storage";
+import { media } from "./media-fixtures";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, store: RacyStorage;
 let A: string, B: string;
@@ -40,7 +41,7 @@ const complete = (id: string, h = auth(A, PA)) => srv.inject({ method: "POST", u
 
 describe("private assets", () => {
   it("creates an asset when the stored bytes match what was declared", async () => {
-    const data = Buffer.from("frame data");
+    const data = media("png", 1);
     const i = await intent(data);
     expect(i.statusCode).toBe(201);
     await store.putBytes(i.json().object_key, data);
@@ -74,7 +75,7 @@ describe("private assets", () => {
     expect((await complete(i.json().upload_id)).statusCode).toBe(422);
   });
   it("answers 404 when another tenant asks for an asset URL or completes an upload (AT-02)", async () => {
-    const data = Buffer.from("tenant a only");
+    const data = media("png", 5);
     const i = await intent(data);
     await store.putBytes(i.json().object_key, data);
     expect((await complete(i.json().upload_id, auth(B, PB))).statusCode).toBe(404);
@@ -83,7 +84,7 @@ describe("private assets", () => {
     expect(u.statusCode).toBe(404);
   });
   it("keeps the verified bytes even if the upload URL is used again afterwards", async () => {
-    const data = Buffer.from("original");
+    const data = media("png", 2);
     const i = await intent(data);
     await store.putBytes(i.json().object_key, data);
     const c = await complete(i.json().upload_id);
@@ -92,7 +93,7 @@ describe("private assets", () => {
     expect(await store.readHash(row.rows[0].object_key)).toBe(row.rows[0].sha256);
   });
   it("promotes the exact verified snapshot even if the upload changes before publication",async()=>{
-    const data=Buffer.from("snapshot verified bytes"), altered=Buffer.from("snapshot changed bytes");
+    const data=media("png", 3), altered=Buffer.from("snapshot changed bytes");
     const i=await intent(data);
     const key=i.json().object_key;
     await store.putBytes(key,data);
@@ -110,7 +111,7 @@ describe("private assets", () => {
     } finally { store.beforePublish=undefined; }
   });
   it("retains source after failed DB promotion and safely retries without overwriting the verified blob",async()=>{
-    const data=Buffer.from("retry after transaction interruption"), i=await intent(data);
+    const data=media("png", 4), i=await intent(data);
     const upload=i.json().upload_id, key=i.json().object_key;
     const finalKey=`tenant/${A}/blobs/${sha(data)}`;
     await store.putBytes(key,data);
@@ -118,7 +119,8 @@ describe("private assets", () => {
       CREATE TRIGGER cm_test_fail_asset BEFORE INSERT ON assets FOR EACH ROW EXECUTE FUNCTION cm_test_fail_asset();`);
     try {
       expect((await complete(upload)).statusCode).toBe(500);
-      expect((await owner.query("SELECT status FROM upload_intents WHERE id=$1",[upload])).rows[0].status).toBe("pending");
+      // The quarantine state is committed before decoding, so a failure while recording the asset leaves it there.
+      expect((await owner.query("SELECT status FROM upload_intents WHERE id=$1",[upload])).rows[0].status).toBe("quarantined");
       expect((await owner.query("SELECT 1 FROM asset_versions WHERE object_key=$1",[finalKey])).rowCount).toBe(0);
       expect(await store.readHash(key)).toBe(sha(data));
       expect(await store.readHash(finalKey)).toBe(sha(data));

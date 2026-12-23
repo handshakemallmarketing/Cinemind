@@ -10,6 +10,7 @@ import { withTenant } from "../src/withTenant";
 const dir = fileURLToPath(new URL("../migrations/", import.meta.url));
 let owner: pg.Pool, app: pg.Pool;
 let tenants: string[];
+let legacyAssets: Array<{ id: string; tenant_id: string }> = [];
 let expected: Array<{ tenant_id: string; kind: string; logical_id: string; version_no: number; hash: string }> = [];
 
 beforeAll(async () => {
@@ -29,6 +30,10 @@ beforeAll(async () => {
   }
   tenants = (await owner.query("INSERT INTO tenants(name) VALUES ('legacy A'),('legacy B') RETURNING id")).rows.map(r => r.id);
   for (const tenant of tenants) {
+    const asset = (await owner.query("INSERT INTO assets(tenant_id,kind) VALUES($1,'image') RETURNING id", [tenant])).rows[0].id;
+    const sha = createHash("sha256").update(`legacy image ${tenant}`).digest("hex");
+    const v = (await owner.query("INSERT INTO asset_versions(tenant_id,asset_id,object_key,sha256,bytes,mime) VALUES($1,$2,$3,$4,12,'image/png') RETURNING id", [tenant, asset, `tenant/${tenant}/blobs/${sha}`, sha])).rows[0].id;
+    legacyAssets.push({ id: v, tenant_id: tenant });
     const project = (await owner.query("INSERT INTO projects(tenant_id,brief) VALUES($1,'legacy project') RETURNING id", [tenant])).rows[0].id;
     const script = (await owner.query("INSERT INTO scripts(tenant_id,project_id) VALUES($1,$2) RETURNING id", [tenant, project])).rows[0].id;
     const scene = (await owner.query("INSERT INTO scenes(tenant_id,project_id,position) VALUES($1,$2,1) RETURNING id", [tenant, project])).rows[0].id;
@@ -71,5 +76,16 @@ describe("CM-D09: populated M1 upgrade", () => {
     await owner.query("UPDATE schema_migrations SET sha256=repeat('0',64) WHERE name='0001_tenants.sql'");
     try { await expect(migrate(OWNER_URL)).rejects.toThrow(/checksum mismatch: 0001_tenants.sql/); }
     finally { await owner.query("UPDATE schema_migrations SET sha256=$1 WHERE name='0001_tenants.sql'", [createHash("sha256").update(readFileSync(`${dir}/0001_tenants.sql`)).digest("hex")]); }
+  });
+
+  it("flags every pre-existing asset version as unverified without changing it", async () => {
+    await migrate(OWNER_URL);
+    for (const a of legacyAssets) {
+      const rows = (await owner.query("SELECT status, reason FROM media_verifications WHERE asset_version_id=$1", [a.id])).rows;
+      expect(rows.map(r => r.status)).toEqual(["legacy_unverified"]);
+      expect(rows[0].reason).toMatch(/before media decoding/);
+      expect((await owner.query("SELECT id FROM asset_versions WHERE id=$1 AND tenant_id=$2", [a.id, a.tenant_id])).rowCount).toBe(1);
+    }
+    expect((await owner.query("SELECT count(*)::int n FROM media_verifications")).rows[0].n).toBe(legacyAssets.length);
   });
 });

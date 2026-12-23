@@ -1,3 +1,4 @@
+import { unverifiedAmong } from "../media-evidence";
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
@@ -59,6 +60,9 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
       if (cur.rows[0].v !== b.base_version) throw new Problem(409, "REVISION_CONFLICT", "The character changed since you opened it", `Latest version is ${cur.rows[0].v}`);
       const found = refs.length ? await c.query("SELECT id, sha256 FROM asset_versions WHERE id = ANY($1::uuid[])", [refs]) : { rows: [], rowCount: 0 };
       if (found.rowCount !== refs.length) throw new Problem(404, "NOT_FOUND", "A reference image was not found");
+      // A reference that was never decoded may not be a picture at all, so it cannot shape a character.
+      const unverified = await unverifiedAmong(c, refs);
+      if (unverified.length) throw new Problem(422, "MEDIA_UNVERIFIED", "A reference image has not been checked yet", "Re-verify it before using it for a character.", { unverified });
       if (b.parent_version_id) {
         const par = await c.query("SELECT 1 FROM identity_versions WHERE id=$1 AND character_id=$2", [b.parent_version_id, id]);
         if (!par.rowCount) throw new Problem(422, "INVALID", "The parent version belongs to a different character");

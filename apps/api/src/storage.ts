@@ -12,6 +12,8 @@ export interface Storage {
   signGet(key: string): Promise<string>;
   verifyAndPromote(from: string, to: string, expected: { bytes: number; sha256: string }): Promise<boolean>;
   remove(key: string): Promise<void>;
+  // Hands a verified blob to a local decoder. An object-store adapter must copy it to a private temp file first.
+  withLocalFile<T>(key: string, fn: (path: string) => Promise<T>): Promise<T>;
 }
 
 class UploadMismatch extends Error {}
@@ -42,6 +44,7 @@ export class FsStorage implements Storage {
     for await (const chunk of createReadStream(this.path(key))) hash.update(chunk);
     return hash.digest("hex");
   }
+  async withLocalFile<T>(key: string, fn: (path: string) => Promise<T>) { if(!blobPattern.test(key)) throw new Error("not a verified blob key"); return fn(this.path(key)); }
   async remove(key: string) { await rm(this.uploadPath(key), { force: true }); }
 
   // Hash the private staging snapshot while copying, then atomically link that
