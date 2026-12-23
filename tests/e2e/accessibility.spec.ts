@@ -68,6 +68,16 @@ test("the timeline editor, open and with a removal being confirmed", async ({ pa
   await open(page, "/timeline");
   await page.getByRole("button", { name: "Edit this timeline" }).click();
   await scan(page, "The open timeline editor");
+  const sound = page.getByRole("region", { name: "PLACEHOLDER narration", exact: true });
+  await sound.getByRole("button", { name: "Add sound to PLACEHOLDER narration" }).click();
+  await expect(sound.getByLabel("Media to add")).toBeEnabled();
+  await scan(page, "The add-sound form");
+  await sound.getByRole("button", { name: "Add sound", exact: true }).click();
+  await expect(sound.getByRole("alert").filter({ hasText: "Choose a file" })).toBeVisible();
+  await scan(page, "The add-sound form with a mistake shown");
+  await sound.getByLabel("Media to add").selectOption({ index: 1 });
+  await sound.getByRole("button", { name: "Add sound", exact: true }).click();
+  await scan(page, "The timeline editor with a new item added");
   await page.getByRole("button", { name: "Remove PLACEHOLDER picture item 1" }).click();
   await page.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(page.getByRole("alertdialog", { name: "Confirm removals" })).toBeVisible();

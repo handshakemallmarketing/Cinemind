@@ -259,3 +259,11 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-SM-R2 | My first test did not show the target-scene check mattered: a person assigned to one film, moving a shot to a scene in another film, got a "must be the same film" answer, which tells them the scene exists. | Both the shot and the target scene are authorized, so it answers like a missing scene. | The test fails without it (shown). |
 | CM-SM-R3 | I first took a row lock in the specification code too. A specification needs a production context, and a shot with a context cannot move, so the lock protected nothing. | Reverted; the move route's own row lock is enough. | Left as a note, not a test: the in-the-same-instant case is argued, not timed. |
 | CM-SM-F1 | Not built: a position inside the target scene, reordering within a scene, moving a shot that has work. | n/a | Open; moving shots with work needs a decision on marking their specs and takes stale. |
+
+### Adding picture and sound, increment 25
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-TM-R1 | The rule for how many frames of picture or sound a file holds lived inside timeline assembly. A list that offered files would have needed a copy of it and could have drifted from what saving accepts. | One function, `framesAvailable`, is used by both. | A test places a file at the listed length (accepted) and one frame more (refused); it fails if the list used the container length instead (shown). |
+| CM-TM-R2 | A timeline blocked by policy showed only "Fix the items listed", which tells a person nothing; with media now easy to add, blocks from rights are likelier. | The studio now shows each blocker and what to do about it. | Shown when a block occurs; not exercised by a browser test. |
+| CM-TM-F1 | Not built: choosing where on a track to place a file, trimming the front of a file, still images, uploading from the timeline screen, file names. | n/a | Open. A person limited to some films cannot add media (CM-002-INC25-01). |

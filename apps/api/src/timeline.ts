@@ -68,6 +68,16 @@ const asClip = (it: MediaItem | CaptionItem): Clip => "duration_frames" in it
   ? { assetVersionId: "caption", inFrame: 0, outFrame: it.duration_frames, startFrame: it.start_frame }
   : { assetVersionId: it.asset_version_id, inFrame: it.src_in_frame, outFrame: it.src_out_frame, startFrame: it.start_frame };
 
+// How many whole frames of one kind (picture or sound) a verified file really holds, or null when that was not recorded.
+// Older evidence has only the container length, which is trustworthy for a file with one stream.
+export function framesAvailable(s: { streams: { type: string; durationSeconds?: number | null }[]; duration_seconds: number | null }, kind: "video" | "audio"): number | null {
+  const mine = s.streams.filter((x) => x.type === kind);
+  if (!mine.length) return null;
+  const known = mine.map((x) => x.durationSeconds).filter((d): d is number => typeof d === "number");
+  const secs = known.length === mine.length ? Math.max(...known) : s.streams.length === 1 ? s.duration_seconds : null;
+  return secs === null ? null : Math.floor(secs * FPS + 1e-6);
+}
+
 export type SourceRecord = { asset_version_id: string; sha256: string; bytes: number; mime: string; verification_id: string; decoder: string; duration_seconds: number | null; streams: { type: string; codec: string; width?: number; height?: number; durationSeconds?: number | null }[]; max_frames: number | null };
 
 // Builds the stored EDL: checks every clip against verified media and a frame range that exists,
@@ -110,14 +120,11 @@ export async function assemble(c: PoolClient, projectId: string, input: Timeline
         else if (s.max_frames === null) bad(`${ip}/asset_version_id`, "Still images cannot be placed on the timeline yet");
         else {
           // The range must exist in the stream this track uses: a file's audio can outlast its picture.
-          const mine = s.streams.filter((x) => x.type === t.kind);
-          if (!mine.length) bad(`${ip}/asset_version_id`, `This media has no ${t.kind} stream`);
+          if (!s.streams.some((x) => x.type === t.kind)) bad(`${ip}/asset_version_id`, `This media has no ${t.kind} stream`);
           else {
-            const known = mine.map((x) => x.durationSeconds).filter((d): d is number => typeof d === "number");
-            // Older evidence has only the container length, which is trustworthy for a file with one stream.
-            const secs = known.length === mine.length ? Math.max(...known) : s.streams.length === 1 ? s.duration_seconds : null;
-            if (secs === null) bad(`${ip}/asset_version_id`, `The length of this media's ${t.kind} stream was not recorded; check the media again`);
-            else if (m.src_out_frame > Math.floor(secs * FPS + 1e-6)) bad(`${ip}/src_out_frame`, `The ${t.kind} in this source has only ${Math.floor(secs * FPS + 1e-6)} frames`);
+            const have = framesAvailable(s, t.kind);
+            if (have === null) bad(`${ip}/asset_version_id`, `The length of this media's ${t.kind} stream was not recorded; check the media again`);
+            else if (m.src_out_frame > have) bad(`${ip}/src_out_frame`, `The ${t.kind} in this source has only ${have} frames`);
           }
         }
         if (m.take_id && !takesHere.has(m.take_id.toLowerCase())) bad(`${ip}/take_id`, "This take is not in this project");

@@ -188,3 +188,48 @@ describe("private timeline (CM-002 Phase G)", () => {
     } finally { await c.query("ROLLBACK"); c.release(); }
   });
 });
+
+describe("the media a timeline can use", () => {
+  it("lists checked picture and sound with the frames each really holds, and leaves out stills, rejected and unchecked files", async () => {
+    // A still with a stream length recorded, so only the picture-type rule keeps it out.
+    const still = await media("video", 0, "verified", "image/png", [{ type: "video", codec: "png", width: 8, height: 8, durationSeconds: 5 }]);
+    const rejected = await media("video", 5, "rejected");
+    // Checked once, then failed a later check: the newest word wins, so it must not be offered.
+    const failedLater = await media("video", 5);
+    await owner.query("INSERT INTO media_verifications(tenant_id,asset_version_id,object_key,status,reason) SELECT tenant_id,id,object_key,'rejected','failed on a second look' FROM asset_versions WHERE id=$1", [failedLater.id]);
+    // Fresh files: earlier tests in this file re-check and reject the shared ones.
+    const pic = await media("video", 5), snd = await media("audio", 4);
+    const mixed = await media("video", 5, "verified", "video/mp4", [{ type: "video", codec: "h264", width: 1920, height: 1080, durationSeconds: 5 }, { type: "audio", codec: "aac", durationSeconds: 7 }]);
+    const r = await call("GET", "/v1/media");
+    expect(r.statusCode).toBe(200);
+    const ids = r.json().media.map((m: { asset_version_id: string }) => m.asset_version_id);
+    expect(ids).toEqual(expect.arrayContaining([pic.id, snd.id, mixed.id]));
+    expect(ids).not.toContain(still.id);
+    expect(ids).not.toContain(rejected.id); expect(ids).not.toContain(failedLater.id);
+    const m = r.json().media.find((x: { asset_version_id: string }) => x.asset_version_id === mixed.id);
+    expect([m.video_frames, m.audio_frames]).toEqual([120, 168]);   // 5 s of picture and 7 s of sound at 24 frames a second
+    const onlyAudio = (await call("GET", "/v1/media?kind=audio")).json().media.map((x: { asset_version_id: string }) => x.asset_version_id);
+    expect(onlyAudio).toContain(snd.id); expect(onlyAudio).toContain(mixed.id); expect(onlyAudio).not.toContain(pic.id);
+    const onlyVideo = (await call("GET", "/v1/media?kind=video")).json().media.map((x: { asset_version_id: string }) => x.asset_version_id);
+    expect(onlyVideo).toContain(pic.id); expect(onlyVideo).not.toContain(snd.id);
+    expect((await call("GET", "/v1/media?kind=image")).statusCode).toBe(422);
+  });
+  it("offers exactly what the timeline accepts: a file's length here is the most that can be placed", async () => {
+    const mixed = await media("video", 5, "verified", "video/mp4", [{ type: "video", codec: "h264", width: 1920, height: 1080, durationSeconds: 5 }, { type: "audio", codec: "aac", durationSeconds: 7 }]);
+    const m = (await call("GET", "/v1/media")).json().media.find((x: { asset_version_id: string }) => x.asset_version_id === mixed.id);
+    const item = (out: number, extra: object = {}) => ({ asset_version_id: mixed.id, src_in_frame: 0, src_out_frame: out, start_frame: 0, ...extra });
+    expect((await save([{ kind: "video", name: "Picture", items: [item(m.video_frames)] }, { kind: "audio", name: "Sound", items: [item(m.audio_frames)] }])).statusCode).toBe(201);
+    const over = await save([{ kind: "video", name: "Picture", items: [item(m.video_frames + 1)] }]);
+    expect(over.statusCode).toBe(422);
+    expect(over.json().problems[0].message).toMatch(/only 120 frames/);
+  });
+  it("is closed to another company, to a person limited to some films, and to people who are not members", async () => {
+    expect((await call("GET", "/v1/media", OB, undefined, B)).json().media).toEqual([]);   // company B has none of company A's media
+    expect((await call("GET", "/v1/media", "00000000-0000-0000-0000-0000000000ff")).statusCode).toBe(403);
+    await call("PUT", `/v1/members/${ED}/project-access`, OWN, { scope: "assigned", project_ids: [P] });
+    const limited = await call("GET", "/v1/media", ED);
+    expect(limited.statusCode).toBe(403);
+    expect(limited.json().title).toMatch(/all projects/);
+    await call("PUT", `/v1/members/${ED}/project-access`, OWN, { scope: "all", project_ids: [] });
+  });
+});

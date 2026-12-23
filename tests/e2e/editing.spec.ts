@@ -254,3 +254,47 @@ test("choosing no scene is refused beside the box", async ({ page }) => {
   await expect(row.getByRole("alert")).toContainText("Choose the scene to move it to.");
   await expect(row.getByLabel("Move to scene")).toHaveAttribute("aria-invalid", "true");
 });
+
+// Adding picture and sound from the company's checked media.
+test("sound can be added to a track from the checked media, and is saved as the next revision", async ({ page }) => {
+  const rev = async () => { const l = await get(`/v1/projects/${film.projectId}/timeline/revisions`); return l[l.length - 1].revision_no as number; };
+  const before = await rev();
+  const tl = await get(`/v1/projects/${film.projectId}/timeline`);
+  const track = tl.edl.tracks.find((t: any) => t.name === "PLACEHOLDER narration");
+  const lastEnd = Math.max(...track.items.map((i: any) => i.start_frame + (i.src_out_frame - i.src_in_frame)));
+  await open(page, "/timeline");
+  await page.getByRole("button", { name: "Edit this timeline" }).click();
+  const region = page.getByRole("region", { name: "PLACEHOLDER narration", exact: true });
+  await region.getByRole("button", { name: "Add sound to PLACEHOLDER narration" }).click();
+  await expect(region.getByLabel("Media to add")).toBeEnabled();
+  await region.getByLabel("Media to add").selectOption({ index: 1 });
+  await region.getByRole("button", { name: "Add sound", exact: true }).click();
+  // It lands at the end of the track, so it overlaps nothing.
+  const added = region.getByRole("group", { name: `PLACEHOLDER narration, item ${track.items.length + 1}` });
+  await expect(added).toBeVisible();
+  await expect(added.getByLabel("Starts at (seconds)")).toHaveValue(String(lastEnd / 24));
+  await page.getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(page.locator(".good")).toContainText(`Saved as revision ${before + 1}`);
+  const saved = (await get(`/v1/projects/${film.projectId}/timeline`)).edl.tracks.find((t: any) => t.name === "PLACEHOLDER narration");
+  expect(saved.items.length).toBe(track.items.length + 1);
+  expect(Math.max(...saved.items.map((i: any) => i.start_frame))).toBe(lastEnd);
+});
+
+test("picture added past what the file holds is refused beside the box, and choosing nothing is refused", async ({ page }) => {
+  const before = (await get(`/v1/projects/${film.projectId}/timeline/revisions`)).length;
+  await open(page, "/timeline");
+  await page.getByRole("button", { name: "Edit this timeline" }).click();
+  const region = page.getByRole("region", { name: "PLACEHOLDER picture", exact: true });
+  await region.getByRole("button", { name: "Add picture to PLACEHOLDER picture" }).click();
+  await expect(region.getByLabel("Media to add")).toBeEnabled();
+  await region.getByRole("button", { name: "Add picture", exact: true }).click();
+  await expect(region.getByRole("alert")).toContainText("Choose a file to add.");
+  await region.getByLabel("Media to add").selectOption({ index: 1 });
+  await region.getByRole("button", { name: "Add picture", exact: true }).click();
+  const existing = (await get(`/v1/projects/${film.projectId}/timeline`)).edl.tracks.find((t: any) => t.name === "PLACEHOLDER picture").items.length;
+  const added = region.getByRole("group", { name: `PLACEHOLDER picture, item ${existing + 1}` });
+  await added.getByLabel("Length (seconds)").fill("500");
+  await page.getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(page.locator(".error")).toContainText("This file has only");
+  expect((await get(`/v1/projects/${film.projectId}/timeline/revisions`)).length).toBe(before);
+});

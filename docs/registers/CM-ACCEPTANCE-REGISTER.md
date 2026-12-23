@@ -132,3 +132,7 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J101 | SM | Other film, same scene, missing scene, shot with work, another company, unassigned person | Refused in plain words; unassigned person cannot tell a scene exists | PASS `shot-move.test.ts` |
 | CM-J102 | SM | Ask the database directly: other film, shot with work, other columns, delete, edit the move log | Refused whichever route asks | PASS `shot-move.test.ts` |
 | CM-J103 | SM | Move a shot from the studio, move one with a specification, choose no scene | Moves; says why it cannot; refuses beside the box; form passes the accessibility scan | PASS `editing.spec.ts`, `accessibility.spec.ts` |
+| CM-J104 | TM | List media a timeline can use | Checked picture and sound only, with the frames each holds; no stills, no files that failed a later check | PASS `timeline.test.ts` |
+| CM-J105 | TM | Place a file at the length the list gives, and one frame more | Accepted; refused with the real length | PASS `timeline.test.ts` |
+| CM-J106 | TM | Another company, a person limited to some films, a non-member ask for the list | Nothing shown or refused in plain words | PASS `timeline.test.ts` |
+| CM-J107 | TM | Add sound and picture from the studio, choose nothing, enter too long a length | Lands at the end of the track and saves as the next revision; refused beside the box; forms pass the accessibility scan | PASS `editing.spec.ts`, `accessibility.spec.ts` |

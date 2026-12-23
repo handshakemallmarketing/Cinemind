@@ -2,15 +2,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { ProblemSummary, TextField, Toolbar, fieldId, type Problem } from "./form";
-import { FPS, plural, timecode } from "./format";
+import { FPS, plural, short, timecode, when } from "./format";
 
-// The editor changes timing, captions and loudness, and removes things. It never invents media: a clip can only be one
-// the server already knows is verified, so adding picture or sound stays with the shot and media screens.
+// The editor changes timing, captions and loudness, removes things, and adds picture or sound from the company's checked media.
+// It never invents media: the choices come from the server's list of files it has checked, and the server checks the
+// clip again when the timeline is saved.
 type Item = { id: string; label?: string; asset_version_id?: string; src_in_frame?: number; src_out_frame?: number; start_frame: number; take_id?: string; gain_db?: number; text?: string; duration_frames?: number; language?: string };
 type Track = { id: string; kind: "video" | "audio" | "caption"; name: string; items: Item[] };
 export type Rev = { revision_no: number; edl: { fps: number; width: number; height: number; tracks: Track[] } };
 
-type EItem = { key: string; id?: string; kind: Track["kind"]; label: string; asset_version_id?: string; take_id?: string; src_in: number; startSec: string; lenSec: string; gain: string; text: string; language: string };
+type EItem = { key: string; id?: string; avail?: number; kind: Track["kind"]; label: string; asset_version_id?: string; take_id?: string; src_in: number; startSec: string; lenSec: string; gain: string; text: string; language: string };
 type ETrack = { key: string; id: string; kind: Track["kind"]; name: string; items: EItem[] };
 
 let counter = 0; const key = () => `t${++counter}`;
@@ -63,6 +64,7 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
       const p = `/tracks/${i}/items/${j}`, s = framesOf(it.startSec), l = framesOf(it.lenSec);
       if (!Number.isFinite(s) || s < 0) out.push({ path: `${p}/start_frame`, message: "Enter a start time of zero or more seconds." });
       if (!Number.isFinite(l) || l < 1) out.push({ path: `${p}/${t.kind === "caption" ? "duration_frames" : "src_out_frame"}`, message: "Enter a length of at least one frame." });
+      if (it.avail !== undefined && Number.isFinite(l) && l > it.avail) out.push({ path: `${p}/src_out_frame`, message: `This file has only ${plural(it.avail, "frame")} (${timecode(it.avail)}) of ${t.kind === "video" ? "picture" : "sound"}. Enter a shorter length.` });
       if (t.kind === "audio" && it.gain.trim() !== "" && !Number.isFinite(Number(it.gain))) out.push({ path: `${p}/gain_db`, message: "Enter a number of decibels, from -60 to 12." });
     }));
     return out;
@@ -78,7 +80,7 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
     } catch (e: any) {
       if (e.code === "REVISION_CONFLICT") { setConflict(true); setStatus(""); }
       else if (e.problems?.length) { setProblems(e.problems); setStatus(""); }
-      else if (e.code === "NOT_READY") { setBlockers([e.detail ?? "Something this timeline needs is not ready."]); setStatus(""); }
+      else if (e.code === "NOT_READY") { setBlockers(e.blockers?.length ? e.blockers.map((b: { message: string; corrective_action?: string }) => `${b.message}.${b.corrective_action ? ` ${b.corrective_action}` : ""}`) : [e.detail ?? "Something this timeline needs is not ready."]); setStatus(""); }
       else setStatus(`${e.message}${e.detail ? ` ${e.detail}` : ""}`);
     } finally { setBusy(false); }
   }
@@ -90,7 +92,7 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
       <fieldset className="bare" disabled={busy}>
       <p className="lede">You are editing revision {rev.revision_no}. Saving makes revision {rev.revision_no + 1} and leaves this one as it is. Times are in seconds; the film runs at {FPS} frames a second, so each time is rounded to a whole frame.</p>
       <ProblemSummary problems={P} describe={describe(tracks)} />
-      {blockers.length > 0 && <div className="error" role="alert"><strong>This timeline cannot be saved yet.</strong> {blockers.join(" ")}</div>}
+      {blockers.length > 0 && <div className="error" role="alert"><strong>This timeline cannot be saved yet.</strong><ul>{blockers.map((b, k) => <li key={k}>{b}</li>)}</ul></div>}
       {conflict && <div className="error" role="alert"><strong>Someone saved a newer revision while you were editing.</strong> Your changes are still here and nothing was lost. <button type="button" className="quiet" onClick={onCancel}>Load the latest revision and discard my changes</button></div>}
       {tracks.map((t, i) => (
         <section className="edit-scene" key={t.key} aria-label={t.name} id={fieldId(`/tracks/${i}`)}>
@@ -110,6 +112,11 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
               </div>
             );
           })}
+          {t.kind !== "caption" && <AddMedia kind={t.kind} trackName={t.name} onAdd={(m) => edit((d) => {
+            const end = d[i]!.items.reduce((mx, x) => Math.max(mx, (Number.isFinite(framesOf(x.startSec)) ? framesOf(x.startSec) : 0) + (Number.isFinite(framesOf(x.lenSec)) ? framesOf(x.lenSec) : 0)), 0);
+            const have = (t.kind === "video" ? m.video_frames : m.audio_frames) ?? 0;
+            d[i]!.items.push({ key: key(), kind: t.kind, label: "", asset_version_id: m.asset_version_id, avail: have, src_in: 0, startSec: sec(end), lenSec: sec(have), gain: "", text: "", language: "en" });
+          })} />}
           {t.kind === "caption" && <Toolbar label={`${t.name} actions`}><button type="button" className="quiet" onClick={() => edit((d) => { const end = d[i]!.items.reduce((m, x) => Math.max(m, (Number.isFinite(framesOf(x.startSec)) ? framesOf(x.startSec) : 0) + (Number.isFinite(framesOf(x.lenSec)) ? framesOf(x.lenSec) : 0)), 0); d[i]!.items.push({ key: key(), kind: "caption", label: "", src_in: 0, startSec: sec(end), lenSec: "2", gain: "", text: "", language: "en" }); })}>Add a caption</button></Toolbar>}
         </section>
       ))}
@@ -127,5 +134,40 @@ export function TimelineEditor({ projectId, rev, onSaved, onCancel }: { projectI
       </fieldset>
       <p role="status" aria-live="polite">{status}</p>
     </form>
+  );
+}
+
+
+type Media = { asset_version_id: string; mime: string; bytes: number; created_at: string; video_frames: number | null; audio_frames: number | null };
+const KIND_WORD = { video: "picture", audio: "sound" } as const;
+
+// Offers the company's checked files that have the right kind of stream, and adds the one chosen at the end of this track, at its full length.
+function AddMedia({ kind, trackName, onAdd }: { kind: "video" | "audio"; trackName: string; onAdd: (m: Media) => void }) {
+  const [open, setOpen] = useState(false), [list, setList] = useState<Media[] | null>(null), [choice, setChoice] = useState(""), [fail, setFail] = useState(""), [problem, setProblem] = useState("");
+  async function openIt() {
+    setOpen(true); setFail(""); setProblem(""); setChoice(""); setList(null);
+    try { setList((await api<{ media: Media[] }>(`/v1/media?kind=${kind}`)).media); }
+    catch (e: any) { setFail(e.message?.includes("all projects") ? `Choosing media needs access to all projects. Ask a workspace owner to add it, or have them add the ${KIND_WORD[kind]} for you.` : `The media list could not be loaded. ${e.message}`); setList([]); }
+  }
+  if (!open) return <Toolbar label={`${trackName} actions`}><button type="button" className="quiet" onClick={openIt}>Add {KIND_WORD[kind]} to {trackName}</button></Toolbar>;
+  const id = `media-${kind}`;
+  const label = (m: Media) => { const f = (kind === "video" ? m.video_frames : m.audio_frames) ?? 0; return `${timecode(f)} of ${KIND_WORD[kind]}, ${m.mime.split("/")[1]}, added ${when(m.created_at)}, ${short(m.asset_version_id)}`; };
+  return (
+    <div className="inline-form" role="group" aria-label={`Add ${KIND_WORD[kind]} to ${trackName}`}>
+      <div className="field">
+        <label htmlFor={id}>Media to add</label>
+        <select id={id} value={choice} disabled={list === null || list.length === 0} aria-invalid={problem ? true : undefined} aria-describedby={`${id}-hint${problem ? ` ${id}-err` : ""}`} onChange={(e) => { setChoice(e.target.value); setProblem(""); }}>
+          <option value="">{list === null ? "Loading the media" : list.length === 0 ? "No checked media" : "Choose a file"}</option>
+          {(list ?? []).map((m) => <option key={m.asset_version_id} value={m.asset_version_id}>{label(m)}</option>)}
+        </select>
+        <p className="note" id={`${id}-hint`}>Only files that have been checked are listed. It is added at the end of this track at its full length; you can shorten it before saving. Files have no names yet, so each is shown by its length, type, date added and ID.</p>
+        {problem && <p className="field-error" id={`${id}-err`} role="alert">{problem}</p>}
+      </div>
+      {fail && <p className="field-error" role="alert">{fail}</p>}
+      <Toolbar label={`Add ${KIND_WORD[kind]}`}>
+        <button type="button" className="act" disabled={list === null || list.length === 0} onClick={() => { const m = list?.find((x) => x.asset_version_id === choice); if (!m) { setProblem("Choose a file to add."); return; } onAdd(m); setOpen(false); }}>Add {KIND_WORD[kind]}</button>
+        <button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button>
+      </Toolbar>
+    </div>
   );
 }
