@@ -2,7 +2,7 @@
    can be seen at a glance and not only read. Colour on the tracks tells the kinds of material apart; nothing relies on colour alone. */
 :root {
   --paper: #e6e9ed; --panel: #f7f8fa; --ink: #15202b; --ink-2: #4a5866; --rule: #b7c0ca; --blue: #1d4ed8; --blue-ink: #ffffff;
-  --picture: #4a6785; --music: #7a5c8e; --voice: #5e7f5a; --caption: #a8802b; --bad: #a32020; --warn: #8a5a00; --good: #1d6b3a;
+  --picture: #4a6785; --music: #7a5c8e; --voice: #5e7f5a; --caption: #8a6a1a; --bad: #a32020; --warn: #8a5a00; --good: #1d6b3a;
   --hatch: repeating-linear-gradient(135deg, rgba(21, 32, 43, .22) 0 2px, transparent 2px 7px);
 }
 * { box-sizing: border-box; }

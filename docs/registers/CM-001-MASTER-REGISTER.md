@@ -14,7 +14,7 @@ Authoritative design: CINEMIND Engineering Master Plan v1.0. Governing remediati
 | M2 compiler/policy | Built | Structured screenplay, shot specifications, unified policy `cm.policy.v1`, frozen production context. |
 | Simulated gateway | Built | Zero-spend simulated provider, durable jobs, recovery. |
 | Private render | Built | Timeline, deterministic render, technical checks; cross-FFmpeg reproducibility not claimed. |
-| Studio on persisted data | Partial | Screens and editing for screenplay, shots, timeline captions and timing; no scan for accessibility, no sign-in. |
+| Studio on persisted data | Partial | Screens and editing for screenplay, shots, timeline captions and timing; automated accessibility scan passes (not an audit; no screen reader user has tried the tasks); no sign-in for people. |
 | 60-second simulation | Built with placeholders only | Runs end to end with synthetic clips; not the Elmina proof. |
 | Elmina proof | Open | Needs authorized fixture media from the owner. |
 | Release governance | Open (owner's) | Repository public; no protection ruleset. |

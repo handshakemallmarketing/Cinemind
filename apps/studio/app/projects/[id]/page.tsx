@@ -40,7 +40,7 @@ export default function Project({ params }: { params: Promise<{ id: string }> })
       <section aria-label="Script">
         <label>Script text <textarea value={text} disabled={!loaded} onChange={(e) => setText(e.target.value)} rows={10} style={{ width: "100%" }} /></label>
         <button className="act" onClick={save} disabled={!loaded}>Save script</button>
-        <h3>Versions</h3>
+        <h2>Versions</h2>
         <ul>{versions.map((v) => <li key={v.revision}>Version {v.revision} <button className="quiet" onClick={() => restore(v.revision)} aria-label={`Restore version ${v.revision}`}>Restore</button></li>)}</ul>
       </section>
       <p role="status" aria-live="polite">{status}</p>

@@ -124,3 +124,5 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J93 | RC | More proof is attached after a check; or the check is a rejection | Back to waiting; rejection needs a reason and takes the record out | PASS `rights-consent.test.ts` |
 | CM-J94 | RC | Internal review of the same material | Never needs the check | PASS `rights-consent.test.ts` |
 | CM-J95 | RC | Editor, another company, ended rights, malformed proof | Refused; nothing written; no edits or deletes in the database | PASS `rights-consent.test.ts` |
+| CM-J96 | AX | Scan every screen and every editing state against WCAG 2.1 A and AA | No violations | PASS `accessibility.spec.ts` |
+| CM-J97 | AX | Tab from the top of a screen | Skip link first and it works; every control shows a focus ring | PASS `accessibility.spec.ts` |
