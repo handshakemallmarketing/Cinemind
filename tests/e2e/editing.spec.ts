@@ -175,3 +175,28 @@ test("taking a clip out still asks first when a caption is added in the same edi
   await expect(page.getByRole("alertdialog", { name: "Confirm removals" })).toContainText("1 item");
   expect((await get(`/v1/projects/${film.projectId}/timeline/revisions`)).length).toBe(list.length);
 });
+
+test("a shot changed by someone else before the form opens keeps their length when only the words are edited", async ({ page }) => {
+  const board = (await get(`/v1/projects/${film.projectId}/shots`)).shots as { shot_id: string; version_no: number; spec: { narrative_purpose?: string } | null }[];
+  const target = board.find((s) => s.spec?.narrative_purpose === "Placeholder purpose 3")!;
+  await open(page, "/shots");
+  const scene = page.getByRole("region", { name: "PLACEHOLDER SCENE 3" });
+  // The board on screen still shows the old length. Someone else makes the shot 7 seconds long just as this form asks for its versions,
+  // so the form opens on a newer version than the board knows about.
+  let changed = false;
+  await page.route(`**/api/v1/shots/${target.shot_id}/versions`, async (route) => {
+    if (route.request().method() === "GET" && !changed) {
+      changed = true;
+      const other = await fetch(`${API}/v1/shots/${target.shot_id}/versions`, { method: "POST", headers: { authorization: SESSION, "content-type": "application/json" }, body: JSON.stringify({ duration_frames: 168, instructions: "Seven seconds", base_version: target.version_no }) });
+      expect(other.status).toBe(201);
+    }
+    await route.continue();
+  });
+  await scene.getByRole("button", { name: /^Edit / }).first().click();
+  await expect(scene.getByLabel("Instructions")).toHaveValue("Seven seconds");
+  await scene.getByLabel("Instructions").fill("Seven seconds, with a new note.");
+  await scene.getByRole("button", { name: "Save shot" }).click();
+  await expect(page.locator(".good")).toContainText("Saved");
+  const versions = await get(`/v1/shots/${target.shot_id}/versions`);
+  expect(versions[versions.length - 1].duration_frames).toBe(168);
+});

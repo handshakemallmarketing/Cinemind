@@ -45,7 +45,9 @@ export function EditShot({ shotId, label, versionNo, frames, onDone }: { shotId:
   const [problems, setProblems] = useState<Problem[]>([]), [busy, setBusy] = useState(false), [fail, setFail] = useState("");
   async function openIt() {
     setOpen(true); setFail(""); setBase(versionNo);
-    try { const v = await api<{ version_no: number; instructions: string }[]>(`/v1/shots/${shotId}/versions`); const last = v[v.length - 1]; setNotes(last?.instructions ?? ""); if (last) setBase(last.version_no); setLoaded(true); }
+    try { const v = await api<{ version_no: number; duration_frames: number; instructions: string }[]>(`/v1/shots/${shotId}/versions`); const last = v[v.length - 1];
+      // Length, words and base all come from the one version the server just gave, never a mix with what the board showed earlier.
+      setNotes(last?.instructions ?? ""); if (last) { setBase(last.version_no); setSeconds(String(last.duration_frames / FPS)); } setLoaded(true); }
     catch (e: any) { setFail(`The shot's instructions could not be loaded. ${e.message}`); }
   }
   if (!open) return <button className="quiet" onClick={openIt} aria-label={`Edit ${label}`}>Edit</button>;
