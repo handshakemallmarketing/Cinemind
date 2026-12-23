@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
+import { manifestOf } from "./dna-fixture";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string;
 const P = "00000000-0000-0000-0000-0000000000a1", E = "00000000-0000-0000-0000-0000000000a2", Q = "00000000-0000-0000-0000-0000000000b1";
@@ -98,7 +99,7 @@ describe("CM-D04/D03: approvals bound to an exact production context", () => {
     const actor = (await post("/v1/actors", { identity_type: "synthetic", name: "S" })).json().id;
     const ch = (await post(`/v1/projects/${f.project}/characters`, { actor_id: actor, role_name: "Keeper" })).json().id;
     // No references: DNA with nothing behind it cannot be approved, so the context cannot be either.
-    const dna = (await post(`/v1/characters/${ch}/dna-versions`, { base_version: 0, manifest: { hair: "short" }, reference_asset_version_ids: [] })).json();
+    const dna = (await post(`/v1/characters/${ch}/dna-versions`, { base_version: 0, manifest: manifestOf([]), reference_asset_version_ids: [] })).json();
     const c = await saveCtx(f, [f.scriptV.id, dna.version_id]);
     const codes = (await get(`/v1/production-contexts/${c.id}/readiness`)).json().creative_review.blockers.map((b: { code: string }) => b.code);
     expect(codes).toEqual(expect.arrayContaining(["INPUT_NOT_APPROVED", "RIGHTS_NOT_CLEARED"]));

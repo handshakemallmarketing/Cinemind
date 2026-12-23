@@ -3,6 +3,7 @@ import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { assetVersion } from "./helpers-cast";
+import { manifestOf } from "./dna-fixture";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
 let A: string, B: string;
@@ -26,7 +27,7 @@ async function character(h = ha()) {
   return (await srv.inject({ method: "POST", url: `/v1/projects/${p}/characters`, headers: h, payload: { actor_id: actor, role_name: "Keeper" } })).json().id as string;
 }
 const dna = (cid: string, base: number, manifest: object, refs: string[], h = ha(), extra: object = {}) =>
-  srv.inject({ method: "POST", url: `/v1/characters/${cid}/dna-versions`, headers: h, payload: { base_version: base, manifest, reference_asset_version_ids: refs, ...extra } });
+  srv.inject({ method: "POST", url: `/v1/characters/${cid}/dna-versions`, headers: h, payload: { base_version: base, manifest: Array.isArray(manifest) ? manifest : manifestOf(refs, manifest), reference_asset_version_ids: refs, ...extra } });
 
 describe("character DNA versions", () => {
   it("registers a character_dna version whose hash changes with the manifest or a reference", async () => {
@@ -71,7 +72,7 @@ describe("character DNA versions", () => {
     await dna(cid, 1, { a: 2 }, [r]);
     const g = (await srv.inject({ method: "GET", url: `/v1/characters/${cid}`, headers: ha() })).json();
     expect(g.latest.version_no).toBe(2);
-    expect(g.latest.manifest).toEqual({ a: 2 });
+    expect(g.latest.manifest).toEqual(manifestOf([r], { a: 2 }));
     expect(g.latest.references).toEqual([r]);
     expect(g.actor.identity_type).toBe("synthetic");
     expect((await srv.inject({ method: "GET", url: `/v1/characters/${cid}`, headers: hb() })).statusCode).toBe(404);

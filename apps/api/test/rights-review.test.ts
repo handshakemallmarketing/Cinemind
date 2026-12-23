@@ -3,6 +3,7 @@ import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { assetVersion } from "./helpers-cast";
+import { manifestOf } from "./dna-fixture";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
 let A: string;
@@ -31,7 +32,7 @@ async function world() {
   const p = (await post("/v1/projects", { brief: "p" })).json().id;
   const sc = (await post(`/v1/projects/${p}/scenes`, { position: 1 })).json().id;
   const cid = (await post(`/v1/projects/${p}/characters`, { actor_id: actor, role_name: "K" })).json().id as string;
-  const dna = async (refs: string[], base: number) => (await post(`/v1/characters/${cid}/dna-versions`, { base_version: base, manifest: { base }, reference_asset_version_ids: refs })).json().version_id as string;
+  const dna = async (refs: string[], base: number) => (await post(`/v1/characters/${cid}/dna-versions`, { base_version: base, manifest: manifestOf(refs, base), reference_asset_version_ids: refs })).json().version_id as string;
   const shot = async (from?: string) => {
     const s = (await post(`/v1/scenes/${sc}/shots`, { duration_frames: 24 })).json();
     const v = (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1", [s.shot_id])).rows[0].id as string;

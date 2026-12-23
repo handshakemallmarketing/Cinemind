@@ -5,6 +5,8 @@ import { Problem } from "../problem";
 import { insertRights, type RightsInput } from "../rights";
 import { sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
+import { referenceTypeProblems } from "../dna-checks";
+import { validateManifest, identityPart } from "../dna-schema";
 import { authorizeProject, authorize, requireSession, type Ctx } from "./projects";
 
 export function registerCast(app: FastifyInstance, ctx: Ctx) {
@@ -54,6 +56,15 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorizeProject(req, c, s, ["owner", "director", "editor"], { character: id });
       if (!(await c.query("SELECT 1 FROM characters WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Character not found");
+      const checked = validateManifest(b.manifest);
+      if (!checked.ok) throw new Problem(422, "INVALID_MANIFEST", "The character details are not valid", "Fix the listed fields and save again.", { problems: checked.problems });
+      const manifest = checked.value;
+      // The pictures a manifest names are the pictures that shape the character; the list in the request cannot disagree.
+      const named = [...new Set(manifest.references.map((r) => r.asset_version_id.toLowerCase()))].sort();
+      const asked = [...new Set((b.reference_asset_version_ids ?? []).map((x) => String(x).toLowerCase()))].sort();
+      if (JSON.stringify(named) !== JSON.stringify(asked)) throw new Problem(422, "INVALID_MANIFEST", "The character details are not valid", "reference_asset_version_ids must list exactly the files the manifest's references name.", { problems: [{ path: "/references", message: "Does not match reference_asset_version_ids" }] });
+      const badTypes = await referenceTypeProblems(c, manifest);
+      if (badTypes.length) throw new Problem(422, "INVALID_MANIFEST", "The character details are not valid", "A reference has the wrong kind of file for its role.", { problems: badTypes });
       // Same tenant lock as saves and approvals, so the version number and the stale marks cannot interleave.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const cur = await c.query("SELECT COALESCE(max(version_no),0)::int v FROM identity_versions WHERE character_id=$1", [id]);
@@ -68,7 +79,7 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
         if (!par.rowCount) throw new Problem(422, "INVALID", "The parent version belongs to a different character");
       }
       const versionNo = cur.rows[0].v + 1;
-      const hash = sha256(JSON.stringify({ manifest: canonical(b.manifest), refs: found.rows.map((r) => r.sha256 as string).sort() }));
+      const hash = sha256(JSON.stringify({ manifest: canonical(identityPart(manifest)), refs: found.rows.map((r) => r.sha256 as string).sort() }));
       const reg = await registerVersion(c, { tenantId: s.tenantId, principalId: s.principalId, kind: "character_dna", logicalId: id, versionNo, hash });
       const iv = await c.query(
         "INSERT INTO identity_versions(tenant_id, kind, character_id, version_no, parent_version_id, manifest, artifact_version_id, hash, created_by) VALUES ($1,'character_dna',$2,$3,$4,$5,$6,$7,$8) RETURNING id",

@@ -3,6 +3,7 @@ import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { assetVersion } from "./helpers-cast";
+import { manifestOf } from "./dna-fixture";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
 let A: string;
@@ -28,7 +29,7 @@ async function world(actorBody: object = { identity_type: "synthetic", name: "S"
   const p = (await srv.inject({ method: "POST", url: "/v1/projects", headers: h(), payload: { brief: "p" } })).json().id;
   const sc = (await srv.inject({ method: "POST", url: `/v1/projects/${p}/scenes`, headers: h(), payload: { position: 1 } })).json().id;
   const character = async () => (await srv.inject({ method: "POST", url: `/v1/projects/${p}/characters`, headers: h(), payload: { actor_id: actor, role_name: "K" } })).json().id as string;
-  const dna = async (cid: string, refs: string[], base = 0) => (await srv.inject({ method: "POST", url: `/v1/characters/${cid}/dna-versions`, headers: h(), payload: { base_version: base, manifest: { n: base }, reference_asset_version_ids: refs } })).json().version_id as string;
+  const dna = async (cid: string, refs: string[], base = 0) => (await srv.inject({ method: "POST", url: `/v1/characters/${cid}/dna-versions`, headers: h(), payload: { base_version: base, manifest: manifestOf(refs, base), reference_asset_version_ids: refs } })).json().version_id as string;
   const shot = async (dnaVersion?: string) => {
     const s = (await srv.inject({ method: "POST", url: `/v1/scenes/${sc}/shots`, headers: h(), payload: { duration_frames: 24 } })).json();
     const v = (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1", [s.shot_id])).rows[0].id as string;

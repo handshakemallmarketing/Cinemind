@@ -3,6 +3,7 @@ import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { assetVersion } from "./helpers-cast";
+import { manifestOf } from "./dna-fixture";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
 let A: string, B: string;
@@ -32,7 +33,7 @@ async function project(h = ha(), tenant = A) {
   await post("/v1/rights", { subject: { kind: "asset_version", id: ref }, source: "licence" }, h);
   const character = async () => {
     const cid = (await post(`/v1/projects/${p}/characters`, { actor_id: actor, role_name: "K" }, h)).json().id as string;
-    const save = async (base: number) => (await post(`/v1/characters/${cid}/dna-versions`, { base_version: base, manifest: { base }, reference_asset_version_ids: [ref] }, h)).json().version_id as string;
+    const save = async (base: number) => (await post(`/v1/characters/${cid}/dna-versions`, { base_version: base, manifest: manifestOf([ref], base), reference_asset_version_ids: [ref] }, h)).json().version_id as string;
     return { cid, save };
   };
   const shot = async () => {

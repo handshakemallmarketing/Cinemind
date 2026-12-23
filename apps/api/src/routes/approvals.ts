@@ -3,6 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { isCurrentApproval, isOpenApproval } from "../graph";
 import { decisionTime, unclearedApprovalRights } from "../rights";
+import { dnaApprovalBlockers } from "../dna-checks";
 import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
@@ -31,6 +32,8 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       if (b.decision === "APPROVED") {
         const bad = await unclearedApprovalRights(c, b.subject_version_id as string, now);
         if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
+        const dnaBad = await dnaApprovalBlockers(c, b.subject_version_id as string);
+        if (dnaBad.length) throw new Problem(409, "DNA_NOT_READY", "This character is not complete enough to approve", "Fix the listed items and save a new version.", { problems: dnaBad });
       }
       const r = await c.query(
         "INSERT INTO approvals(tenant_id, subject_version_id, hash, decision, reviewer_id, role, scope, expires_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",

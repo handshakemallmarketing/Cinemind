@@ -3,6 +3,7 @@ import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { assetVersion } from "./helpers-cast";
+import { manifestOf } from "./dna-fixture";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
 let A: string;
@@ -24,7 +25,7 @@ async function setup(actorBody: object = { identity_type: "synthetic", name: "S"
   const cid = (await srv.inject({ method: "POST", url: `/v1/projects/${p}/characters`, headers: h(), payload: { actor_id: actor, role_name: "K" } })).json().id;
   return { actor, p, cid };
 }
-const save = async (cid: string, base: number, refs: string[], manifest: object = { n: base }) =>
+const save = async (cid: string, base: number, refs: string[], manifest: object = manifestOf(refs, base)) =>
   (await srv.inject({ method: "POST", url: `/v1/characters/${cid}/dna-versions`, headers: h(), payload: { base_version: base, manifest, reference_asset_version_ids: refs } })).json();
 const approve = async (versionId: string) => {
   const hash = (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [versionId])).rows[0].hash;

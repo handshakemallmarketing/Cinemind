@@ -11,6 +11,7 @@ import { FsStorage } from "../src/storage";
 import { verifyMedia } from "../src/media";
 import { assetVersion } from "./helpers-cast";
 import { media, MIME, type Format } from "./media-fixtures";
+import { manifestOf } from "./dna-fixture";
 
 class FlakyStorage extends FsStorage {
   failRemove = false;
@@ -207,12 +208,12 @@ describe("legacy and unverified media", () => {
     const proj = (await srv.inject({ method: "POST", url: "/v1/projects", headers: { ...auth(A, PA), "idempotency-key": "p-media" }, payload: { brief: "media test" } })).json();
     const actor = (await srv.inject({ method: "POST", url: "/v1/actors", headers: auth(A, PA), payload: { identity_type: "synthetic", name: "S" } })).json().id;
     const ch = await srv.inject({ method: "POST", url: `/v1/projects/${proj.id}/characters`, headers: auth(A, PA), payload: { actor_id: actor, role_name: "Keeper" } });
-    const dna = await srv.inject({ method: "POST", url: `/v1/characters/${ch.json().id}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: { hair: "short" }, reference_asset_version_ids: [l.versionId] } });
+    const dna = await srv.inject({ method: "POST", url: `/v1/characters/${ch.json().id}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: manifestOf([l.versionId]), reference_asset_version_ids: [l.versionId] } });
     expect(dna.statusCode).toBe(422);
     expect(dna.json().code).toBe("MEDIA_UNVERIFIED");
     expect(dna.json().unverified).toEqual([l.versionId]);
     const ok = await assetVersion(owner, A);
-    const good = await srv.inject({ method: "POST", url: `/v1/characters/${ch.json().id}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: { hair: "short" }, reference_asset_version_ids: [ok] } });
+    const good = await srv.inject({ method: "POST", url: `/v1/characters/${ch.json().id}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: manifestOf([ok]), reference_asset_version_ids: [ok] } });
     expect(good.statusCode).toBe(201);
   });
   it("keeps verification evidence invisible to another company", async () => {
@@ -227,7 +228,7 @@ describe("legacy and unverified media", () => {
     const ch = (await srv.inject({ method: "POST", url: `/v1/projects/${proj.id}/characters`, headers: auth(A, PA), payload: { actor_id: actor, role_name: "Keeper" } })).json().id;
     const ref = await assetVersion(owner, A);
     expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: auth(A, PA), payload: { subject: { kind: "asset_version", id: ref }, source: "licence" } })).statusCode).toBe(201);
-    const dna = (await srv.inject({ method: "POST", url: `/v1/characters/${ch}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: { hair: "short" }, reference_asset_version_ids: [ref] } })).json();
+    const dna = (await srv.inject({ method: "POST", url: `/v1/characters/${ch}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: manifestOf([ref]), reference_asset_version_ids: [ref] } })).json();
     const hash = (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [dna.version_id])).rows[0].hash;
     const approve = () => srv.inject({ method: "POST", url: "/v1/approvals", headers: auth(A, PA), payload: { subject_version_id: dna.version_id, hash, decision: "APPROVED" } });
     const first = await approve(); expect(first.statusCode).toBe(201);

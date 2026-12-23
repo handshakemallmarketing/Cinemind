@@ -59,4 +59,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J29 | D10 | Director assigned to project 1 calls 21 routes that touch project 2 | Every one answers 404 as for a missing project; the same calls on project 1 succeed | PASS `project-access.test.ts` |
 | CM-J30 | D10 | Assigned director calls company-wide routes (new project, actors, rights, sweep, uploads, cleanup, media evidence) | 403 on each | PASS `project-access.test.ts` |
 | CM-J31 | D10 | Remove, then re-grant, a project; widen to all; company B tries to manage company A's members | Removal effective on the next request, old record kept with who and when, re-grant is a new record; B gets 404; owners cannot be narrowed (API 422, database constraint) | PASS `project-access.test.ts` |
+| CM-J32 | D07 | Save a manifest with an unknown field, a bad range, a wrong role, a duplicate file | 422 `INVALID_MANIFEST` listing every path; nothing saved | PASS `dna-schema.test.ts` |
+| CM-J33 | D07 | Picture role on an audio file, voice sample on a picture, file list differing from the manifest | 422, nothing saved | PASS `dna-schema.test.ts` |
+| CM-J34 | D07 | Approve a character with no front view, with unconfirmed AI details, or saved in the old format | 409 `DNA_NOT_READY` naming what to fix; a complete one is approved | PASS `dna-schema.test.ts` |
+| CM-J35 | D07 | Change only a provider binding | Character hash unchanged; changing identity changes it | PASS `dna-schema.test.ts` |
 
