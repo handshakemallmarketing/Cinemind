@@ -37,7 +37,8 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
       if (!sc.rows[0]) throw new Problem(404, "NOT_FOUND", "Scene not found");
       // One creation at a time per scene, so the position counted here is not claimed twice.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`scene:${id}`]);
-      const n = await c.query("SELECT count(*)::int AS n FROM shots WHERE scene_id=$1", [id]);
+      // The next position after the highest one, not after the count: a shot moved out of a scene leaves a gap, and counting would reuse a taken position.
+      const n = await c.query("SELECT COALESCE(max(position),0)::int AS n FROM shots WHERE scene_id=$1", [id]);
       const shot = await c.query("INSERT INTO shots(tenant_id, scene_id, position, created_by) VALUES ($1,$2,$3,$4) RETURNING id", [s.tenantId, id, n.rows[0].n + 1, s.principalId]);
       const instructions = b.instructions ?? "";
       await c.query("INSERT INTO shot_versions(tenant_id, shot_id, version_no, duration_frames, instructions, hash, created_by) VALUES ($1,$2,1,$3,$4,$5,$6)",
@@ -71,6 +72,39 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
       return { version_no: next };
     });
     return reply.code(201).send(out);
+  });
+
+  // Moves a shot to the end of another scene of the same film. Only a shot nothing has been built on can move (see migration 0027).
+  app.post("/v1/shots/:id/move", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    const to = (req.body as { to_scene_id?: unknown } | undefined)?.to_scene_id;
+    if (typeof to !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(to)) throw new Problem(422, "INVALID", "to_scene_id is required");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      // Both ends must be this person's to change: a shot they may edit, and a scene in a film they may edit.
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { shot: id }, { scene: to });
+      // FOR UPDATE waits for anyone in the middle of saving a production context on this shot (the insert holds the row), and makes them wait for us. A specification and a take both need a context first, so a shot with no context cannot be gaining either.
+      const sh = (await c.query("SELECT sh.scene_id, sh.position, sc.project_id FROM shots sh JOIN scenes sc ON sc.tenant_id=sh.tenant_id AND sc.id=sh.scene_id WHERE sh.id=$1 FOR UPDATE OF sh", [id])).rows[0];
+      if (!sh) throw new Problem(404, "NOT_FOUND", "Shot not found");
+      const target = (await c.query("SELECT project_id FROM scenes WHERE id=$1", [to])).rows[0];
+      if (!target) throw new Problem(404, "NOT_FOUND", "Scene not found");
+      if (target.project_id !== sh.project_id) throw new Problem(422, "INVALID", "A shot can only move to a scene of the same film");
+      if (sh.scene_id === to) throw new Problem(409, "ALREADY_THERE", "The shot is already in that scene");
+      // One move at a time per shot and per target scene, so the position counted here is not claimed twice.
+      for (const k of [`shot:${id}`, `scene:${to}`].sort()) await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [k]);
+      const work = (await c.query(
+        `SELECT (SELECT count(*) FROM shot_specs WHERE shot_id=$1)::int AS specs, (SELECT count(*) FROM takes WHERE shot_id=$1)::int AS takes,
+                (SELECT count(*) FROM production_contexts WHERE shot_id=$1)::int AS contexts`, [id])).rows[0];
+      if (work.specs || work.takes || work.contexts)
+        throw new Problem(409, "SHOT_HAS_WORK", "This shot cannot move because work has been built on it", "It has a specification, a take or a production context made for its current scene. Add a new shot in the other scene instead.");
+      const now = (await c.query("SELECT scene_id, position FROM shots WHERE id=$1", [id])).rows[0];
+      if (now.scene_id !== sh.scene_id) throw new Problem(409, "REVISION_CONFLICT", "The shot was moved by someone else", "Reload and try again");
+      const pos = (await c.query("SELECT COALESCE(max(position),0)::int + 1 AS p FROM shots WHERE scene_id=$1", [to])).rows[0].p as number;
+      await c.query("UPDATE shots SET scene_id=$2, position=$3 WHERE id=$1", [id, to, pos]);
+      await c.query("INSERT INTO shot_moves(tenant_id, shot_id, from_scene_id, to_scene_id, from_position, to_position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        [s.tenantId, id, sh.scene_id, to, sh.position, pos, s.principalId]);
+      return { shot_id: id, scene_id: to, position: pos };
+    });
   });
 
   app.get("/v1/shots/:id/versions", async (req) => {

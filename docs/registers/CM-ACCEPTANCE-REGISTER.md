@@ -128,3 +128,7 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J97 | AX | Tab from the top of a screen | Skip link first and it works; every control shows a focus ring | PASS `accessibility.spec.ts` |
 | CM-J98 | OS | Promote an upload, import a render, read a blob, sign links, remove an upload, against the local folder and the object-store adapter | Identical results from both | PASS `storage-contract.test.ts` |
 | CM-J99 | OS | Rewrite an upload just after it is read; a permanent name already holds other bytes; the store returns the wrong bytes | Permanent copy is the checked bytes; integrity alarm; decoder refuses | PASS `storage-contract.test.ts` |
+| CM-J100 | SM | Move a shot to another scene; the others; two at once | End of target scene; positions stay unique; new shots never reuse a taken position | PASS `shot-move.test.ts` |
+| CM-J101 | SM | Other film, same scene, missing scene, shot with work, another company, unassigned person | Refused in plain words; unassigned person cannot tell a scene exists | PASS `shot-move.test.ts` |
+| CM-J102 | SM | Ask the database directly: other film, shot with work, other columns, delete, edit the move log | Refused whichever route asks | PASS `shot-move.test.ts` |
+| CM-J103 | SM | Move a shot from the studio, move one with a specification, choose no scene | Moves; says why it cannot; refuses beside the box; form passes the accessibility scan | PASS `editing.spec.ts`, `accessibility.spec.ts` |

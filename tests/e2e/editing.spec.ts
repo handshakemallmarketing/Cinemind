@@ -214,3 +214,43 @@ test("the shot form cannot be typed into until its version has loaded, so nothin
   await page.waitForTimeout(300);
   await expect(scene.getByLabel("Length in seconds")).toHaveValue("9");
 });
+
+// Moving a shot. The seeded shots all have specifications, so these use shots added here that nothing has been built on.
+test("a new shot can be moved to another scene, and the board shows it at the end of that scene", async ({ page }) => {
+  const board = async () => (await get(`/v1/projects/${film.projectId}/shots`)).shots as { shot_id: string; scene_id: string; position: number }[];
+  const [first, second] = [...new Set((await board()).map((s) => s.scene_id))];
+  const added = (await (await fetch(`${API}/v1/scenes/${first}/shots`, { method: "POST", headers: { authorization: SESSION, "content-type": "application/json" }, body: JSON.stringify({ duration_frames: 36 }) })).json()).shot_id as string;
+  await open(page, "/shots");
+  const mover = page.getByRole("button", { name: /^Move .* to another scene$/ });
+  await expect(mover.first()).toBeVisible();
+  const row = page.locator("tr", { hasText: added.slice(0, 8) });
+  await row.getByRole("button", { name: /to another scene$/ }).click();
+  await row.getByLabel("Move to scene").selectOption(second!);
+  await row.getByRole("button", { name: "Move shot" }).click();
+  await expect(page.locator(".good")).toContainText("Moved");
+  const after = (await board()).find((s) => s.shot_id === added)!;
+  expect(after.scene_id).toBe(second);
+  expect(after.position).toBe(Math.max(...(await board()).filter((s) => s.scene_id === second).map((s) => s.position)));
+});
+
+test("a shot with a specification says it cannot move, in words, and stays where it is", async ({ page }) => {
+  const shots = (await get(`/v1/projects/${film.projectId}/shots`)).shots as { shot_id: string; scene_id: string; spec: unknown }[];
+  const specified = shots.find((s) => s.spec)!;
+  await open(page, "/shots");
+  const row = page.locator("tr", { hasText: specified.shot_id.slice(0, 8) });
+  await row.getByRole("button", { name: /to another scene$/ }).click();
+  await row.getByLabel("Move to scene").selectOption({ index: 1 });
+  await row.getByRole("button", { name: "Move shot" }).click();
+  await expect(row.getByRole("alert")).toContainText("cannot move, because work has been built on it");
+  expect((await get(`/v1/projects/${film.projectId}/shots`)).shots.find((s: any) => s.shot_id === specified.shot_id).scene_id).toBe(specified.scene_id);
+});
+
+test("choosing no scene is refused beside the box", async ({ page }) => {
+  const any = ((await get(`/v1/projects/${film.projectId}/shots`)).shots as { shot_id: string }[])[0]!;
+  await open(page, "/shots");
+  const row = page.locator("tr", { hasText: any.shot_id.slice(0, 8) });   // pinned by the shot, because the button this row was found by goes away once it is clicked
+  await row.getByRole("button", { name: /to another scene$/ }).click();
+  await row.getByRole("button", { name: "Move shot" }).click();
+  await expect(row.getByRole("alert")).toContainText("Choose the scene to move it to.");
+  await expect(row.getByLabel("Move to scene")).toHaveAttribute("aria-invalid", "true");
+});

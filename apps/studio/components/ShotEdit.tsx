@@ -69,3 +69,36 @@ export function EditShot({ shotId, label, versionNo, frames, onDone }: { shotId:
     </form>
   );
 }
+
+// Moves a shot to the end of another scene. Only a shot nothing has been built on can move; the server says so in words if not.
+export function MoveShot({ shotId, label, sceneId, scenes, onDone }: { shotId: string; label: string; sceneId: string; scenes: { key: string; heading: string }[]; onDone: (note: string) => void }) {
+  const others = scenes.filter((s) => s.key && s.key !== sceneId);
+  const [open, setOpen] = useState(false), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [fail, setFail] = useState(""), [problems, setProblems] = useState<Problem[]>([]);
+  if (others.length === 0) return null;
+  if (!open) return <button className="quiet" onClick={() => { setOpen(true); setTo(""); setFail(""); setProblems([]); }} aria-label={`Move ${label} to another scene`}>Move</button>;
+  const id = `move-${shotId}`;
+  async function move() {
+    if (!to) { setProblems([{ path: `/${id}`, message: "Choose the scene to move it to." }]); return; }
+    setProblems([]); setBusy(true); setFail("");
+    try { await api(`/v1/shots/${shotId}/move`, { method: "POST", body: JSON.stringify({ to_scene_id: to }) }); setOpen(false); onDone(`Moved ${label} to the end of ${others.find((s) => s.key === to)?.heading ?? "the other scene"}.`); }
+    catch (e: any) { setFail(e.code === "SHOT_HAS_WORK" ? `This shot cannot move, because work has been built on it. ${e.detail}` : e.code === "ALREADY_THERE" || e.code === "REVISION_CONFLICT" ? "This shot has just been moved by someone else. Reload the shots and try again." : `${e.message}${e.detail ? ` ${e.detail}` : ""}`); }
+    finally { setBusy(false); }
+  }
+  return (
+    <form noValidate className="inline-form" onSubmit={(e) => { e.preventDefault(); move(); }} aria-label={`Move ${label}`}>
+      <fieldset className="bare" disabled={busy}>
+        <div className="field">
+          <label htmlFor={id}>Move to scene</label>
+          <select id={id} value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={problems.length > 0 || undefined} aria-describedby={`${id}-hint${problems.length ? ` ${id}-err` : ""}`}>
+            <option value="">Choose a scene</option>
+            {others.map((s) => <option key={s.key} value={s.key}>{s.heading}</option>)}
+          </select>
+          <p className="note" id={`${id}-hint`}>It goes to the end of that scene. A shot that has a specification, a take or a production context cannot move.</p>
+          {problems.length > 0 && <p className="field-error" id={`${id}-err`} role="alert">{problems[0]!.message}</p>}
+        </div>
+        {fail && <p className="field-error" role="alert">{fail}</p>}
+        <Toolbar label="Move shot"><button className="act" type="submit" disabled={busy}>Move shot</button><button type="button" className="quiet" onClick={() => setOpen(false)}>Cancel</button></Toolbar>
+      </fieldset>
+    </form>
+  );
+}

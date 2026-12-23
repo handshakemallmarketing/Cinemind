@@ -93,8 +93,8 @@ video { max-width: 100%; background: #000; border: 1px solid var(--ink); }
 .field { display: flex; flex-direction: column; gap: 2px; margin: 0 0 8px; max-width: 64ch; }
 .field.narrow { max-width: 14ch; }
 .field label { font-size: .85rem; color: var(--ink-2); }
-.field input, .field textarea { border: 1px solid var(--ink-2); border-radius: 3px; padding: 5px 8px; background: #fff; color: var(--ink); }
-.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--bad); border-width: 2px; }
+.field input, .field textarea, .field select { border: 1px solid var(--ink-2); border-radius: 3px; padding: 5px 8px; background: #fff; color: var(--ink); }
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"], .field select[aria-invalid="true"] { border-color: var(--bad); border-width: 2px; }
 .field-error { color: var(--bad); font-size: .85rem; }
 .error ul { margin: 6px 0 0; padding-left: 18px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }

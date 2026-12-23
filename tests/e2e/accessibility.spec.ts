@@ -54,6 +54,12 @@ test("the shot forms, open and with a mistake shown", async ({ page }) => {
   await expect(scene.getByText("Enter a length above zero.")).toBeVisible();
   await scan(page, "The shot form with a mistake shown");
   await scene.getByRole("button", { name: "Cancel" }).click();
+  await scene.getByRole("button", { name: /to another scene$/ }).first().click();
+  await scan(page, "The move-a-shot form");
+  await scene.getByRole("button", { name: "Move shot" }).click();
+  await expect(scene.getByRole("alert").filter({ hasText: "Choose the scene" })).toBeVisible();
+  await scan(page, "The move-a-shot form with a mistake shown");
+  await scene.getByRole("button", { name: "Cancel" }).click();
   await scene.getByRole("button", { name: /Add a shot to/ }).click();
   await scan(page, "The add-a-shot form");
 });

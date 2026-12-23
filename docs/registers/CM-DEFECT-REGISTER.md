@@ -250,3 +250,12 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-AX-R1 | Caption clips on the timeline: white on `#a8802b`, contrast 3.6 to 1 against a 4.5 to 1 minimum. | Caption colour `#8a6a1a` (5.1 to 1). | The scan fails with the old colour (shown). |
 | CM-AX-R2 | The project overview went from a level 1 heading straight to level 3. | Level 2. | The scan fails with the old heading (shown). |
 | CM-AX-O1 | My first scan flagged a button at blended contrast while it was fading between ready and busy: a false alarm from timing, not a real colour. | Scans run with reduced motion, which switches the fade off. Not a rule being switched off. | Three runs in a row pass. A real contrast failure is still caught (CM-AX-R1). |
+
+### Moving shots, increment 24
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-SM-R1 | A shot gets the next position by counting the shots in its scene. That is only right while positions have no gaps; moving a shot out leaves one, and the next new shot would take a position still in use and be refused by the unique index. | New shots take the position after the highest, not after the count. | A test fails with the old counting (shown). |
+| CM-SM-R2 | My first test did not show the target-scene check mattered: a person assigned to one film, moving a shot to a scene in another film, got a "must be the same film" answer, which tells them the scene exists. | Both the shot and the target scene are authorized, so it answers like a missing scene. | The test fails without it (shown). |
+| CM-SM-R3 | I first took a row lock in the specification code too. A specification needs a production context, and a shot with a context cannot move, so the lock protected nothing. | Reverted; the move route's own row lock is enough. | Left as a note, not a test: the in-the-same-instant case is argued, not timed. |
+| CM-SM-F1 | Not built: a position inside the target scene, reordering within a scene, moving a shot that has work. | n/a | Open; moving shots with work needs a decision on marking their specs and takes stale. |
