@@ -126,3 +126,5 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J95 | RC | Editor, another company, ended rights, malformed proof | Refused; nothing written; no edits or deletes in the database | PASS `rights-consent.test.ts` |
 | CM-J96 | AX | Scan every screen and every editing state against WCAG 2.1 A and AA | No violations | PASS `accessibility.spec.ts` |
 | CM-J97 | AX | Tab from the top of a screen | Skip link first and it works; every control shows a focus ring | PASS `accessibility.spec.ts` |
+| CM-J98 | OS | Promote an upload, import a render, read a blob, sign links, remove an upload, against the local folder and the object-store adapter | Identical results from both | PASS `storage-contract.test.ts` |
+| CM-J99 | OS | Rewrite an upload just after it is read; a permanent name already holds other bytes; the store returns the wrong bytes | Permanent copy is the checked bytes; integrity alarm; decoder refuses | PASS `storage-contract.test.ts` |

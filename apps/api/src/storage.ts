@@ -22,8 +22,8 @@ export interface Storage {
 class UploadMismatch extends Error {}
 const isErrorCode = (err: unknown, code: string) => (err as NodeJS.ErrnoException)?.code === code;
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const uploadPattern = new RegExp(`^tenant/(${uuid})/${uuid}$`);
-const blobPattern = new RegExp(`^tenant/(${uuid})/blobs/([0-9a-f]{64})$`);
+export const uploadPattern = new RegExp(`^tenant/(${uuid})/${uuid}$`);
+export const blobPattern = new RegExp(`^tenant/(${uuid})/blobs/([0-9a-f]{64})$`);
 
 // Local stand-in for the private bucket; used by tests and local development.
 // A future deployed object-store adapter must satisfy the same snapshot and
