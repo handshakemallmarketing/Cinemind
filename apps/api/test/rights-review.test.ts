@@ -18,7 +18,7 @@ beforeAll(async () => {
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
 
 const post = (url: string, payload: object = {}) => srv.inject({ method: "POST", url, headers: h(), payload });
-const grant = async (av: string) => (await post("/v1/rights", { subject: { kind: "asset_version", id: av }, source: "licence" })).json().id as string;
+const grant = async (av: string) => (await post("/v1/rights", { subject: { kind: "asset_version", id: av }, source: "licence", purposes: ["internal_review", "live_generation"] })).json().id as string;
 const lapse = (rid: string) => owner.query("UPDATE rights_records SET term_start = now() - interval '2 days', term_end = now() - interval '1 second' WHERE id=$1", [rid]);
 const approve = async (v: string) => (await post("/v1/approvals", { subject_version_id: v, hash: (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [v])).rows[0].hash, decision: "APPROVED" }));
 const events = async (ap: string) => (await owner.query("SELECT kind, reason FROM approval_events WHERE approval_id=$1", [ap])).rows;
@@ -94,7 +94,7 @@ describe("review fixes for rights", () => {
   });
   it("a past term_end with no start is 422, not 500", async () => {
     const x = await assetVersion(owner, A);
-    const r = await post("/v1/rights", { subject: { kind: "asset_version", id: x }, source: "l", term_end: "2000-01-01T00:00:00Z" });
+    const r = await post("/v1/rights", { subject: { kind: "asset_version", id: x }, source: "l", purposes: ["internal_review", "live_generation"], term_end: "2000-01-01T00:00:00Z" });
     expect(r.statusCode).toBe(422);
   });
   it("approves a shot on cleared replacement DNA after the superseded reference loses rights", async () => {
@@ -162,7 +162,7 @@ describe("review fixes for rights", () => {
     const w=await world(); const x=await assetVersion(owner,A); const prior=await grant(x);
     const d=await w.dna([x],0), s=await w.shot(d);
     const approved=await approve(s); expect(approved.statusCode).toBe(201); const ap=approved.json().id;
-    const renewal=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"scheduled renewal",term_start:new Date(Date.now()+86400000).toISOString()});
+    const renewal=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"scheduled renewal", purposes: ["internal_review", "live_generation"],term_start:new Date(Date.now()+86400000).toISOString()});
     expect(renewal.statusCode).toBe(201); expect(await events(ap)).toEqual([]);
     // Age only isolated fixture records to represent passage of time without a sweep.
     await owner.query("UPDATE rights_records SET created_at=now()-interval '3 days',term_start=now()-interval '3 days',term_end=now()-interval '1 day' WHERE id=$1",[prior]);
@@ -179,7 +179,7 @@ describe("review fixes for rights", () => {
     const w=await world(); const x=await assetVersion(owner,A); const prior=await grant(x);
     const d=await w.dna([x],0), s=await w.shot(d);
     const approved=await approve(s); expect(approved.statusCode).toBe(201); const ap=approved.json().id;
-    const renewal=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"scheduled renewal",term_start:new Date(Date.now()+86400000).toISOString()}); expect(renewal.statusCode).toBe(201);
+    const renewal=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"scheduled renewal", purposes: ["internal_review", "live_generation"],term_start:new Date(Date.now()+86400000).toISOString()}); expect(renewal.statusCode).toBe(201);
     await owner.query("UPDATE rights_records SET created_at=now()-interval '3 days',term_start=now()-interval '3 days',term_end=now()-interval '1 day' WHERE id=$1",[prior]);
     await owner.query("UPDATE approvals SET created_at=now()-interval '2 days' WHERE id=$1",[ap]);
     await owner.query("UPDATE rights_records SET created_at=now()-interval '2 days',term_start=(SELECT term_end FROM rights_records WHERE id=$2) WHERE id=$1",[renewal.json().id,prior]);
@@ -200,7 +200,7 @@ describe("review fixes for rights", () => {
   it("timestamps approval at locked decision time when a rights term begins during contention",async()=>{
     const w=await world(), x=await assetVersion(owner,A), d=await w.dna([x],0), s=await w.shot(d);
     const start=(await owner.query("SELECT date_trunc('milliseconds',clock_timestamp())+interval '2 seconds' AS at")).rows[0].at as Date;
-    const g=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"future licence",term_start:start.toISOString()});
+    const g=await post("/v1/rights",{subject:{kind:"asset_version",id:x},source:"future licence", purposes: ["internal_review", "live_generation"],term_start:start.toISOString()});
     expect(g.statusCode).toBe(201);
     const blocker=await owner.connect(); let pending:ReturnType<typeof approve>|undefined;
     try {

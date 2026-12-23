@@ -18,7 +18,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
 
-const grant = (av: string, extra: object = {}) => srv.inject({ method: "POST", url: "/v1/rights", headers: h(), payload: { subject: { kind: "asset_version", id: av }, source: "licence", ...extra } });
+const grant = (av: string, extra: object = {}) => srv.inject({ method: "POST", url: "/v1/rights", headers: h(), payload: { subject: { kind: "asset_version", id: av }, source: "licence", purposes: ["internal_review", "live_generation"], ...extra } });
 async function setup(actorBody: object = { identity_type: "synthetic", name: "S" }) {
   const actor = (await srv.inject({ method: "POST", url: "/v1/actors", headers: h(), payload: actorBody })).json().id;
   const p = (await srv.inject({ method: "POST", url: "/v1/projects", headers: h(), payload: { brief: "p" } })).json().id;
@@ -59,7 +59,7 @@ describe("rights are enforced on approval", () => {
     expect(res.json().uncleared[0].reason).toBe("no_references");
   });
   it("a licensed actor without valid rights blocks approval; a synthetic actor does not", async () => {
-    const lic = await setup({ identity_type: "licensed", name: "L", rights: { source: "contract" } });
+    const lic = await setup({ identity_type: "licensed", name: "L", rights: { source: "contract", purposes: ["internal_review", "live_generation"] } });
     const r = await assetVersion(owner, A); await grant(r);
     const v = await save(lic.cid, 0, [r]);
     expect((await approve(v.version_id)).statusCode).toBe(201);

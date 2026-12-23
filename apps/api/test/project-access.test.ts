@@ -112,7 +112,7 @@ describe("CM-D10: project-scoped authorization", () => {
   it("refuses an assigned member everything that is not inside one project", async () => {
     const tenantWide: [string, string, object?][] = [
       ["POST", "/v1/projects", { brief: "new" }], ["POST", "/v1/actors", { identity_type: "synthetic", name: "S" }],
-      ["POST", "/v1/rights", { subject: { kind: "actor", id: "00000000-0000-0000-0000-000000000000" }, source: "x" }],
+      ["POST", "/v1/rights", { subject: { kind: "actor", id: "00000000-0000-0000-0000-000000000000" }, source: "x", purposes: ["internal_review", "live_generation"] }],
       ["POST", "/v1/rights/sweep", {}], ["POST", "/v1/assets/cleanup/reconcile", {}],
       ["POST", "/v1/assets/uploads", { mime: "image/png", bytes: 10, sha256: "0".repeat(64) }],
       ["GET", `/v1/asset-versions/${P1.scriptV.id}/verification`],

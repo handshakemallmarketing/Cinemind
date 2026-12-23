@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { evaluateImpactRows, impactOf, staleApprovalsOf, type ImpactRow } from "./graph";
-import { isCleared, latestRelyingOn, unclearedFor, type Subject } from "./rights";
+import { INTERNAL, isCleared, latestRelyingOn, unclearedFor, type Subject } from "./rights";
 
 // Latest identity versions that rely on a rights record and would not be cleared without it.
 export async function affectedByRecord(c: PoolClient, rightsId: string, now: Date): Promise<string[]> {
@@ -10,8 +10,8 @@ export async function affectedByRecord(c: PoolClient, rightsId: string, now: Dat
   const out: string[] = [];
   for (const id of await latestRelyingOn(c, subject)) {
     // Only count this record's own loss: another valid record for the same subject keeps the version cleared.
-    if (!(await isCleared(c, subject, now, rightsId))) {
-      if ((await unclearedFor(c, id, now, rightsId)).some((u) => u.reason === "no_valid_rights" && u.subject.id === subject.id)) out.push(id);
+    if (!(await isCleared(c, subject, now, rightsId, INTERNAL))) {
+      if ((await unclearedFor(c, id, now, rightsId, null, INTERNAL)).some((u) => u.reason === "no_valid_rights" && u.subject.id === subject.id)) out.push(id);
     }
   }
   return out;
@@ -23,7 +23,7 @@ export async function lapsedIdentityVersions(c: PoolClient, now: Date): Promise<
     `SELECT v.artifact_version_id AS id FROM identity_versions v
      WHERE v.version_no = (SELECT max(version_no) FROM identity_versions m WHERE m.character_id = v.character_id)`);
   const out: string[] = [];
-  for (const r of latest.rows) if ((await unclearedFor(c, r.id, now)).some((u) => u.reason === "no_valid_rights")) out.push(r.id);
+  for (const r of latest.rows) if ((await unclearedFor(c, r.id, now, null, null, INTERNAL)).some((u) => u.reason === "no_valid_rights")) out.push(r.id);
   return out;
 }
 

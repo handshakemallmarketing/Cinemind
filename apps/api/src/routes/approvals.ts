@@ -31,7 +31,7 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       if (expiresAt && new Date(expiresAt) <= now) throw new Problem(422, "INVALID", "expires_at must be later than the effective decision time");
       if (b.decision === "APPROVED") {
         const bad = await unclearedApprovalRights(c, b.subject_version_id as string, now);
-        if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
+        if (bad.length) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights are not cleared for this version", bad.some((u) => u.reason === "purpose_not_granted") ? "Rights exist for some items but do not allow internal review. Add a rights record that names it, then approve again." : "Add or renew rights for the items listed, then approve again.", { uncleared: bad });
         const dnaBad = await dnaApprovalBlockers(c, b.subject_version_id as string);
         if (dnaBad.length) throw new Problem(409, "DNA_NOT_READY", "This character is not complete enough to approve", "Fix the listed items and save a new version.", { problems: dnaBad });
       }

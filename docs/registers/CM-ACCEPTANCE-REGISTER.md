@@ -106,4 +106,11 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J76 | PE | Reword a caption, add one, save | A new timeline revision; the new caption starts where the last ends; one with no words refused before saving | PASS `editing.spec.ts` |
 | CM-J77 | PE | Give a clip a length of zero | Refused beside the box; nothing saved | PASS `editing.spec.ts` |
 | CM-J78 | PE | Open an older timeline revision | Cannot be edited; says so | PASS `editing.spec.ts` |
+| CM-J79 | PR | Record rights that name no use, an unknown use, or a place that is not a country code | Refused with a plain reason; nothing saved | PASS `rights-use.test.ts` |
+| CM-J80 | PR | Rights name internal review only; ask whether the material may be sent to a provider | Not cleared: names the use that is missing and the items | PASS `rights-use.test.ts` |
+| CM-J81 | PR | Rights name only generation; approve the character | Refused: rights exist but do not allow internal review | PASS `rights-use.test.ts` |
+| CM-J82 | PR | A renewal that names another use follows a record that ends | The approval does not survive the gap | PASS `rights-use.test.ts` |
+| CM-J83 | PR | Declare where the film will be shown; rights cover only some places, or two records cover one each | Territory not granted; fixed by one record covering all, or WORLD | PASS `rights-use.test.ts` |
+| CM-J84 | PR | Ask about an export before the project names where it will be shown | Says the places have not been declared | PASS `rights-use.test.ts` |
+| CM-J85 | PR | Editor changes release territories; another company reads them | Editor refused; other company sees 404; stale base revision refused; history kept; no edit or delete | PASS `rights-use.test.ts` |
 

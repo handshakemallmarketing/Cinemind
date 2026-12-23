@@ -30,7 +30,7 @@ async function project(h = ha(), tenant = A) {
   const p = (await post("/v1/projects", { brief: "p" }, h)).json().id;
   const sc = (await post(`/v1/projects/${p}/scenes`, { position: 1 }, h)).json().id;
   const ref = await assetVersion(owner, tenant);
-  await post("/v1/rights", { subject: { kind: "asset_version", id: ref }, source: "licence" }, h);
+  await post("/v1/rights", { subject: { kind: "asset_version", id: ref }, source: "licence", purposes: ["internal_review", "live_generation"] }, h);
   const character = async () => {
     const cid = (await post(`/v1/projects/${p}/characters`, { actor_id: actor, role_name: "K" }, h)).json().id as string;
     const save = async (base: number) => (await post(`/v1/characters/${cid}/dna-versions`, { base_version: base, manifest: manifestOf([ref], base), reference_asset_version_ids: [ref] }, h)).json().version_id as string;

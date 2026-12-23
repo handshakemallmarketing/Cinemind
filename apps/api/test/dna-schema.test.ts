@@ -130,7 +130,7 @@ describe("character manifest through the API", () => {
   it("blocks approval of a character with no front view, and of unconfirmed AI details; allows a complete one", async () => {
     const r = await assetVersion(owner, A);
     const approve = (v: { version_id: string }) => owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [v.version_id]).then((q) => post("/v1/approvals", { subject_version_id: v.version_id, hash: q.rows[0].hash, decision: "APPROVED" }));
-    const grant = await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence" });
+    const grant = await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence", purposes: ["internal_review", "live_generation"] });
     expect(grant.statusCode).toBe(201);
     const side = (await save(4, { ...manifestOf([r]), references: [{ asset_version_id: r, role: "profile_left" }] }, [r])).json();
     const a1 = await approve(side);
@@ -144,7 +144,7 @@ describe("character manifest through the API", () => {
   it("tells the owner when an older, free-form version cannot be approved", async () => {
     // A version written before the schema existed, inserted the way an old row would be.
     const r = await assetVersion(owner, A);
-    expect((await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence" })).statusCode).toBe(201);
+    expect((await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence", purposes: ["internal_review", "live_generation"] })).statusCode).toBe(201);
     const cur = (await owner.query("SELECT COALESCE(max(version_no),0)::int v FROM identity_versions WHERE character_id=$1", [cid])).rows[0].v;
     const c = await owner.connect();
     let versionId = "", hash = "";
@@ -165,7 +165,7 @@ describe("character manifest through the API", () => {
 
   it("does not let an approval from before the schema vouch for a legacy character in a context", async () => {
     const r = await assetVersion(owner, A);
-    expect((await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence" })).statusCode).toBe(201);
+    expect((await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence", purposes: ["internal_review", "live_generation"] })).statusCode).toBe(201);
     const cur = (await owner.query("SELECT COALESCE(max(version_no),0)::int v FROM identity_versions WHERE character_id=$1", [cid])).rows[0].v;
     const c = await owner.connect();
     let dnaV = "";

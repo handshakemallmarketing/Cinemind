@@ -1,12 +1,44 @@
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { decisionTime, insertRights, type RightsInput, type Subject } from "../rights";
+import { decisionTime, INTERNAL, insertRights, isRegion, type RightsInput, type Subject } from "../rights";
 import { affectedByRecord, lapsedIdentityVersions, staleForRights, withDownstream } from "../rights-stale";
 import { latestRelyingOn, unclearedApprovalRights, unclearedFor } from "../rights";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
+
+const isUuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
 export function registerRights(app: FastifyInstance, ctx: Ctx) {
+  // Where the finished film is meant to be shown. Only owners and directors say so; anyone on the project can read it.
+  app.get("/v1/projects/:id/release-territories", async (req) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      const rows = (await c.query("SELECT revision_no, regions, created_at FROM project_release_territories WHERE project_id=$1 ORDER BY revision_no DESC", [id])).rows;
+      return { regions: rows[0]?.regions ?? null, revision: rows[0]?.revision_no ?? 0, history: rows };
+    });
+  });
+  app.post("/v1/projects/:id/release-territories", async (req, reply) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
+    const b = (req.body ?? {}) as { regions?: unknown; base_revision?: unknown };
+    if (!Array.isArray(b.regions) || b.regions.length === 0 || b.regions.length > 250 || !b.regions.every(isRegion)) throw new Problem(422, "INVALID", "Name where the film will be shown", "Give two-letter country codes in capitals, such as GH or GB, or WORLD.");
+    if (!Number.isInteger(b.base_revision) || (b.base_revision as number) < 0) throw new Problem(422, "INVALID", "base_revision is required", "Use 0 the first time.");
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, ["owner", "director"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`territories:${id}`]);
+      const cur = (await c.query("SELECT COALESCE(max(revision_no),0)::int n FROM project_release_territories WHERE project_id=$1", [id])).rows[0].n as number;
+      if (cur !== b.base_revision) throw new Problem(409, "REVISION_CONFLICT", "The release territories changed since you opened them", `Latest revision is ${cur}`);
+      const regions = [...new Set(b.regions as string[])].sort();
+      await c.query("INSERT INTO project_release_territories(tenant_id, project_id, revision_no, regions, created_by) VALUES ($1,$2,$3,$4,$5)", [s.tenantId, id, cur + 1, regions, s.principalId]);
+      return { revision: cur + 1, regions };
+    });
+    return reply.code(201).send(out);
+  });
+
   app.post("/v1/rights", async (req, reply) => {
     const s = requireSession(req, ctx);
     const b = (req.body ?? {}) as RightsInput & { subject?: { kind?: string; id?: string } };
@@ -21,7 +53,7 @@ export function registerRights(app: FastifyInstance, ctx: Ctx) {
       for (const id of await latestRelyingOn(c, subj)) {
         // A shot may have been approved even if its DNA was not itself approved.
         // Preserve that lapse for ALL downstream approvals before adding a grant.
-        if ((await unclearedFor(c, id, now)).some((u) => u.reason === "no_valid_rights" && u.subject.kind === subj.kind && u.subject.id === subj.id)) lapsedHolders.push(id);
+        if ((await unclearedFor(c, id, now, null, null, INTERNAL)).some((u) => u.reason === "no_valid_rights" && u.subject.kind === subj.kind && u.subject.id === subj.id)) lapsedHolders.push(id);
       }
       if (lapsedHolders.length) await staleForRights(c, { tenantId: s.tenantId, principalId: s.principalId, versionIds: lapsedHolders, reason: "rights expired" });
       return { id: await insertRights(c, s.tenantId, s.principalId, subj, b, now) };

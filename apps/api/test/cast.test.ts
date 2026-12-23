@@ -26,7 +26,7 @@ const project = async (h = ha()) => (await srv.inject({ method: "POST", url: "/v
 describe("actors and characters", () => {
   it("a licensed actor needs a rights record at creation", async () => {
     expect((await actor({ identity_type: "licensed", name: "L" })).statusCode).toBe(422);
-    const r = await actor({ identity_type: "licensed", name: "L", rights: { source: "agency contract" } });
+    const r = await actor({ identity_type: "licensed", name: "L", rights: { source: "agency contract", purposes: ["internal_review", "live_generation"] } });
     expect(r.statusCode).toBe(201);
     expect((await owner.query("SELECT count(*)::int n FROM rights_records WHERE actor_id=$1", [r.json().id])).rows[0].n).toBe(1);
   });
@@ -48,14 +48,14 @@ describe("actors and characters", () => {
   it("an editor cannot bypass rights-grant authorization through actor creation", async () => {
     const before = (await owner.query("SELECT count(*)::int n FROM rights_records WHERE tenant_id=$1", [A])).rows[0].n;
     for (const identity_type of ["licensed", "synthetic"]) {
-      const denied = await actor({ identity_type, name: "Unauthorized rights grant", rights: { source: "claimed licence" } }, he());
+      const denied = await actor({ identity_type, name: "Unauthorized rights grant", rights: { source: "claimed licence", purposes: ["internal_review", "live_generation"] } }, he());
       expect(denied.statusCode).toBe(403);
     }
     expect((await owner.query("SELECT count(*)::int n FROM actors WHERE tenant_id=$1 AND name='Unauthorized rights grant'", [A])).rows[0].n).toBe(0);
     expect((await owner.query("SELECT count(*)::int n FROM rights_records WHERE tenant_id=$1", [A])).rows[0].n).toBe(before);
   });
   it("a director retains the same rights-grant authority during actor creation", async () => {
-    const granted = await actor({ identity_type: "licensed", name: "Director licensed actor", rights: { source: "agency contract" } }, hd());
+    const granted = await actor({ identity_type: "licensed", name: "Director licensed actor", rights: { source: "agency contract", purposes: ["internal_review", "live_generation"] } }, hd());
     expect(granted.statusCode).toBe(201);
     expect((await owner.query("SELECT count(*)::int n FROM rights_records WHERE actor_id=$1 AND created_by=$2", [granted.json().id, PD])).rows[0].n).toBe(1);
   });

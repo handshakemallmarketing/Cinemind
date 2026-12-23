@@ -6,10 +6,10 @@ Authoritative design: CINEMIND Engineering Master Plan v1.0. Governing remediati
 |---|---|---|
 | M0/M1 | Merged baseline | Foundation; production authentication still absent. |
 | M2a | Merged baseline | Version registry, dependency graph, approvals; the development graph is mutable. |
-| M2b-1 | Built, in review (PR #4) | Rights guard, cast, character DNA, project-scoped access. Rights purpose and territory are stored but not enforced (CM-CR-R1). |
+| M2b-1 | Built, in review (PR #4) | Rights guard, cast, character DNA, project-scoped access. Rights purpose and territory are enforced from increment 19 (CM-CR-R1). |
 | CM-D09 | Partial, tested | Backfill of populated fixture and migration checksums; real backup and restore rehearsal not done. |
 | CM-D10 | Partial, tested | Production test-token rejection, project-scoped membership; no real sign-in, service identities or revocation. |
-| M2b-2 | Partial | DNA validated; rights purpose, territory and consent lifecycle open. |
+| M2b-2 | Partial | DNA validated; rights purpose and territory enforced; consent proof and rights verification workflow open. |
 | M2c | Built | Film Memory: chronology, facts, conflicts, flashback. |
 | M2 compiler/policy | Built | Structured screenplay, shot specifications, unified policy `cm.policy.v1`, frozen production context. |
 | Simulated gateway | Built | Zero-spend simulated provider, durable jobs, recovery. |

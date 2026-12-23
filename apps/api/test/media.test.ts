@@ -227,7 +227,7 @@ describe("legacy and unverified media", () => {
     const actor = (await srv.inject({ method: "POST", url: "/v1/actors", headers: auth(A, PA), payload: { identity_type: "synthetic", name: "S" } })).json().id;
     const ch = (await srv.inject({ method: "POST", url: `/v1/projects/${proj.id}/characters`, headers: auth(A, PA), payload: { actor_id: actor, role_name: "Keeper" } })).json().id;
     const ref = await assetVersion(owner, A);
-    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: auth(A, PA), payload: { subject: { kind: "asset_version", id: ref }, source: "licence" } })).statusCode).toBe(201);
+    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: auth(A, PA), payload: { subject: { kind: "asset_version", id: ref }, source: "licence", purposes: ["internal_review", "live_generation"] } })).statusCode).toBe(201);
     const dna = (await srv.inject({ method: "POST", url: `/v1/characters/${ch}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: manifestOf([ref]), reference_asset_version_ids: [ref] } })).json();
     const hash = (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [dna.version_id])).rows[0].hash;
     const approve = () => srv.inject({ method: "POST", url: "/v1/approvals", headers: auth(A, PA), payload: { subject_version_id: dna.version_id, hash, decision: "APPROVED" } });

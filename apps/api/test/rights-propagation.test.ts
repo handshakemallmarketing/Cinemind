@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
 
-const grant = async (av: string) => (await srv.inject({ method: "POST", url: "/v1/rights", headers: h(), payload: { subject: { kind: "asset_version", id: av }, source: "licence" } })).json().id as string;
+const grant = async (av: string) => (await srv.inject({ method: "POST", url: "/v1/rights", headers: h(), payload: { subject: { kind: "asset_version", id: av }, source: "licence", purposes: ["internal_review", "live_generation"] } })).json().id as string;
 const hashOf = async (v: string) => (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [v])).rows[0].hash;
 const approve = async (v: string) => (await srv.inject({ method: "POST", url: "/v1/approvals", headers: h(), payload: { subject_version_id: v, hash: await hashOf(v), decision: "APPROVED" } })).json().id as string;
 const events = async (ap: string) => (await owner.query("SELECT kind, reason FROM approval_events WHERE approval_id=$1", [ap])).rows;
@@ -67,7 +67,7 @@ describe("rights revocation reaches the work built on it", () => {
     expect(await events(ap)).toEqual([]);
   });
   it("revoking an actor's rights reaches every character and version of that actor", async () => {
-    const w = await world({ identity_type: "licensed", name: "L", rights: { source: "contract" } });
+    const w = await world({ identity_type: "licensed", name: "L", rights: { source: "contract", purposes: ["internal_review", "live_generation"] } });
     const r = await assetVersion(owner, A); await grant(r);
     const dnaA = await w.dna(await w.character(), [r]), dnaB = await w.dna(await w.character(), [r]);
     const sh = await w.shot(dnaA);

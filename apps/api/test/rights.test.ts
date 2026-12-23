@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import pg from "pg";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
-import { isCleared } from "../src/rights";
+import { INTERNAL, isCleared } from "../src/rights";
 import { withTenant } from "../../../packages/db/src/withTenant";
 import { assetVersion } from "./helpers-cast";
 
@@ -22,8 +22,8 @@ beforeAll(async () => {
 });
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
 
-const grant = (av: string, extra: object = {}, h = ha()) => srv.inject({ method: "POST", url: "/v1/rights", headers: h, payload: { subject: { kind: "asset_version", id: av }, source: "test licence", ...extra } });
-const cleared = (av: string, now: Date) => withTenant(app, A, (c) => isCleared(c, { kind: "asset_version", id: av }, now));
+const grant = (av: string, extra: object = {}, h = ha()) => srv.inject({ method: "POST", url: "/v1/rights", headers: h, payload: { subject: { kind: "asset_version", id: av }, source: "test licence", purposes: ["internal_review", "live_generation"], ...extra } });
+const cleared = (av: string, now: Date) => withTenant(app, A, (c) => isCleared(c, { kind: "asset_version", id: av }, now, null, INTERNAL));
 
 describe("rights records", () => {
   it("a record is valid from its start and not at its end", async () => {
@@ -48,8 +48,8 @@ describe("rights records", () => {
   });
   it("a record naming both or neither subject is refused with 422", async () => {
     const av = await assetVersion(owner, A);
-    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: ha(), payload: { source: "x" } })).statusCode).toBe(422);
-    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: ha(), payload: { source: "x", subject: { kind: "nope", id: av } } })).statusCode).toBe(422);
+    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: ha(), payload: { source: "x", purposes: ["internal_review", "live_generation"] } })).statusCode).toBe(422);
+    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: ha(), payload: { source: "x", purposes: ["internal_review", "live_generation"], subject: { kind: "nope", id: av } } })).statusCode).toBe(422);
   });
   it("term_end before term_start is refused with 422", async () => {
     const av = await assetVersion(owner, A);

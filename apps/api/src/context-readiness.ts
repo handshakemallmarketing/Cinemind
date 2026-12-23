@@ -3,7 +3,7 @@ import { isCurrentApproval } from "./graph";
 import { dnaApprovalBlockers } from "./dna-checks";
 import { openConflicts, sceneOfContext, sceneTiming, snapshotStatus } from "./film-memory";
 import { specStatus } from "./shot-spec";
-import { unclearedFor, type Uncleared } from "./rights";
+import { declaredTerritories, INTERNAL, TERRITORIAL, unclearedFor, type Cover, type Purpose, type Uncleared } from "./rights";
 
 export type Blocker = { code: string; message: string; ids?: string[] };
 export type Scope = "creative_review" | "generation_authorization" | "take_selection" | "final_export";
@@ -43,9 +43,7 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
   for (const v of versions.filter((x) => x.kind === "character_dna")) if ((await dnaApprovalBlockers(c, v.id)).length) notReady.push(v.id);
   if (notReady.length) out.push({ code: "INPUT_NOT_READY", message: "A character input no longer meets the character requirements; save a new version", ids: notReady });
 
-  const uncleared: Uncleared[] = [];
-  for (const v of versions) uncleared.push(...(await unclearedFor(c, v.id, now)));
-  if (uncleared.length) out.push({ code: "RIGHTS_NOT_CLEARED", message: "Rights are not cleared for an input", ids: uncleared.map((u) => u.subject.id) });
+  out.push(...(await rightsBlockers(c, versions.map((v) => v.id as string), now, INTERNAL)));
   const scene = await sceneOfContext(c, contextId);
   if (scene) {
     const conflicts = await openConflicts(c, scene);
@@ -60,6 +58,40 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
     if (st.reasons.some((r) => r.code === "CONTINUITY_CHANGED")) out.push({ code: "SPEC_STALE", message: "Approved chronology changed after this shot's specification was compiled" });
   }
   return out;
+}
+
+const USE_WORDS: Record<Purpose, string> = { internal_review: "internal review", live_generation: "sending to a generation provider", private_export: "a private export", public_release: "public release" };
+
+// Whether rights for each input allow the given use. A record that has not lapsed but does not name the use,
+// or does not cover where the film will be shown, is reported as exactly that, so the owner knows what to add.
+export async function rightsBlockers(c: PoolClient, versionIds: string[], now: Date, cover: Cover): Promise<Blocker[]> {
+  const out: Blocker[] = [];
+  const uncleared: Uncleared[] = [];
+  for (const id of versionIds) uncleared.push(...(await unclearedFor(c, id, now, null, null, cover)));
+  const ids = (reasons: Uncleared["reason"][]) => [...new Set(uncleared.filter((u) => reasons.includes(u.reason)).map((u) => u.subject.id))];
+  const plain = ids(["no_valid_rights", "no_references", "media_unverified"]);
+  if (plain.length) out.push({ code: "RIGHTS_NOT_CLEARED", message: "Rights are not cleared for an input", ids: plain });
+  const purpose = ids(["purpose_not_granted"]);
+  if (purpose.length) out.push({ code: "RIGHTS_PURPOSE_NOT_GRANTED", message: `Rights for an input do not allow ${USE_WORDS[cover.use]}`, ids: purpose });
+  const territory = ids(["territory_not_granted"]);
+  if (territory.length) out.push({ code: "RIGHTS_TERRITORY_NOT_GRANTED", message: `Rights for an input do not cover everywhere this film is meant to be shown (${(cover.territories ?? []).join(", ")})`, ids: territory });
+  return out;
+}
+
+// For uses that leave the building: the project must say where the film will be shown, and every input's rights must cover those places.
+export async function useBlockers(c: PoolClient, contextId: string, use: Purpose, now: Date): Promise<Blocker[]> {
+  const ctx = (await c.query("SELECT project_id, shot_version_id, input_version_ids FROM production_contexts WHERE id=$1", [contextId])).rows[0];
+  if (!ctx) return [{ code: "CONTEXT_NOT_FOUND", message: "The production context was not found" }];
+  const ids: string[] = [ctx.shot_version_id, ...ctx.input_version_ids];
+  const out: Blocker[] = [];
+  let cover: Cover = { use };
+  if (TERRITORIAL.includes(use)) {
+    const places = await declaredTerritories(c, ctx.project_id);
+    if (!places) out.push({ code: "TERRITORIES_NOT_DECLARED", message: "The project has not said where this film will be shown, so no rights can be matched to it" });
+    else cover = { use, territories: places };
+  }
+  // With no declared places the territory test cannot run, so the use is judged on its own and the missing declaration stays a blocker.
+  return [...out, ...(await rightsBlockers(c, ids, now, cover))];
 }
 
 // What generation needs on top: a current specification for this very context, with nothing a provider cannot honour.
@@ -103,8 +135,11 @@ export async function scopeBlockers(c: PoolClient, contextId: string, scope: Sco
   if (scope === "generation_authorization") {
     const b = await creativeBlockers(c, contextId, now);
     if (!(await currentDecision(c, contextId, "creative_review", now))) b.push({ code: "CREATIVE_REVIEW_MISSING", message: "The context has no current creative review approval" });
-    return [...b, ...(await specBlockers(c, contextId)), ...(await snapshotBlockers(c, contextId)), ...UNBUILT];
+    // Sending anything to a live provider is a use of its own, and the rights must name it.
+    return [...b, ...(await useBlockers(c, contextId, "live_generation", now)), ...(await specBlockers(c, contextId)), ...(await snapshotBlockers(c, contextId)), ...UNBUILT];
   }
+  // A final export is not built, but what the owner would have to fix first is already worth saying.
+  if (scope === "final_export") return [{ code: "SCOPE_UNAVAILABLE", message: `${scope} decisions are not implemented yet` }, ...(await useBlockers(c, contextId, "private_export", now))];
   return [{ code: "SCOPE_UNAVAILABLE", message: `${scope} decisions are not implemented yet` }];
 }
 
