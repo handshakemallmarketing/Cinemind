@@ -67,4 +67,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J37 | FM | Request a wet garment in the flashback scene | Conflict reported; snapshot refused; creative review blocked; clears when withdrawn; approved state never changed | PASS `film-memory.test.ts` |
 | CM-J38 | FM | AI-proposed fact; clashing and replacing approved facts | No effect until approved with a reason; clash 409; replacement needs a reason | PASS `film-memory.test.ts` |
 | CM-J39 | FM | New approved fact after a snapshot; then reject it; move a scene | Only affected snapshot goes stale, stored state unchanged, recovers after rejection, move marks it not current | PASS `film-memory.test.ts` |
+| CM-J40 | PD | Edit one dialogue line after two shots cited it and a third in the same scene cited another line | Exactly those two shots reported and marked stale; third shot, other scene and all other elements untouched | PASS `screenplay.test.ts` |
+| CM-J41 | PD | Reorder lines; remove a scene; reuse a removed ID; two saves from one base | Moved without invalidating shots; removal kept in history; reuse 422; one 201 and one 409 | PASS `screenplay.test.ts` |
+| CM-J42 | PD | Compile specs with wrong beat, wrong-beat line, unlisted speaker, character missing from the context, unknown fields, unsupported instruction | 422 with paths; unsupported instruction kept and named; valid spec freezes exact versions and context hash | PASS `screenplay.test.ts` |
+| CM-J43 | PD | Plan a take on a stale specification, then a fresh one | 409 `SPEC_STALE`; then take 1 and 2 planned; database refuses any status but planned | PASS `screenplay.test.ts` |
 

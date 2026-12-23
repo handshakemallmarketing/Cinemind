@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { isCurrentApproval } from "./graph";
 import { dnaApprovalBlockers } from "./dna-checks";
 import { openConflicts, sceneOfContext, sceneTiming, snapshotStatus } from "./film-memory";
+import { specStatus } from "./shot-spec";
 import { unclearedFor, type Uncleared } from "./rights";
 
 export type Blocker = { code: string; message: string; ids?: string[] };
@@ -50,6 +51,23 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
     const conflicts = await openConflicts(c, scene);
     if (conflicts.length) out.push({ code: "CONTINUITY_CONFLICT", message: "A requested look disagrees with approved chronology for this scene", ids: conflicts.map((x) => x.request_id) });
   }
+  // A compiled shot specification must still match the screenplay it was written from.
+  const spec = (await c.query("SELECT id, shot_id, context_id, revision, source_element_version_ids FROM shot_specs WHERE shot_id=$1 ORDER BY revision DESC LIMIT 1", [ctx.shot_id])).rows[0];
+  if (spec) {
+    const st = await specStatus(c, spec);
+    const src = st.reasons.find((r) => r.code === "SOURCE_CHANGED");
+    if (src) out.push({ code: "SPEC_STALE", message: "The screenplay changed after this shot's specification was compiled", ids: src.ids });
+  }
+  return out;
+}
+
+// What generation needs on top: a current specification for this very context, with nothing a provider cannot honour.
+async function specBlockers(c: PoolClient, contextId: string): Promise<Blocker[]> {
+  const ctx = (await c.query("SELECT shot_id FROM production_contexts WHERE id=$1", [contextId])).rows[0];
+  const spec = ctx && (await c.query("SELECT id, shot_id, context_id, revision, unsupported, source_element_version_ids FROM shot_specs WHERE shot_id=$1 ORDER BY revision DESC LIMIT 1", [ctx.shot_id])).rows[0];
+  if (!spec || spec.context_id !== contextId) return [{ code: "SHOT_SPEC_MISSING", message: "No shot specification has been compiled against this production context" }];
+  const out: Blocker[] = [];
+  if (spec.unsupported.length) out.push({ code: "UNSUPPORTED_INSTRUCTIONS", message: "The specification contains instructions no provider can honour", ids: spec.unsupported.map((u: { key: string }) => u.key) });
   return out;
 }
 
@@ -76,7 +94,7 @@ export async function scopeBlockers(c: PoolClient, contextId: string, scope: Sco
   if (scope === "generation_authorization") {
     const b = await creativeBlockers(c, contextId, now);
     if (!(await currentDecision(c, contextId, "creative_review", now))) b.push({ code: "CREATIVE_REVIEW_MISSING", message: "The context has no current creative review approval" });
-    return [...b, ...(await snapshotBlockers(c, contextId)), ...UNBUILT];
+    return [...b, ...(await specBlockers(c, contextId)), ...(await snapshotBlockers(c, contextId)), ...UNBUILT];
   }
   return [{ code: "SCOPE_UNAVAILABLE", message: `${scope} decisions are not implemented yet` }];
 }
