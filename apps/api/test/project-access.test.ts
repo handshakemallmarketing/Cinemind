@@ -85,6 +85,13 @@ describe("CM-D10: project-scoped authorization", () => {
     expect((await call("GET", `/v1/projects/${P2.id}`, DIR)).json().code).toBe("NOT_FOUND");
   });
 
+  it("answers a hidden input version exactly as a missing one when freezing a context", async () => {
+    const mk = (input: string) => call("POST", `/v1/shots/${P1.shot}/production-contexts`, DIR, { shot_version_id: P1.shotV.id, input_version_ids: [input], base_revision: 1 });
+    const hidden = await mk(P2.scriptV.id), missing = await mk("00000000-0000-4000-8000-000000000042");
+    expect(hidden.statusCode).toBe(404); expect(missing.statusCode).toBe(404);
+    expect(hidden.json().code).toBe(missing.json().code); expect(hidden.json().title).toBe(missing.json().title);
+  });
+
   it("shows only assigned projects in lists and in version lookups", async () => {
     expect((await call("GET", "/v1/projects", DIR)).json().map((p: { id: string }) => p.id)).toEqual([P1.id]);
     expect((await call("GET", "/v1/projects", ED)).json()).toEqual([]);

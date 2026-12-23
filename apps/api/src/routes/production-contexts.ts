@@ -16,7 +16,9 @@ export function registerProductionContexts(app: FastifyInstance, ctx: Ctx) {
         new Set(b.input_version_ids.map(v=>v.toLowerCase())).size !== b.input_version_ids.length || b.input_version_ids.some(v=>v.toLowerCase() === String(b.shot_version_id).toLowerCase()) ||
         !Number.isSafeInteger(b.base_revision) || (b.base_revision as number)<0) throw new Problem(422,"INVALID","A shot version, unique input version IDs and a nonnegative base context revision are required");
     const out = await withTenant(ctx.pool, s.tenantId, async c => {
-      await authorizeProject(req, c, s, ["owner","director","editor"], { shot: id });
+      // Every input is authorized like the shot, so a version in a project the caller cannot reach
+      // answers exactly as a version that does not exist.
+      await authorizeProject(req, c, s, ["owner","director","editor"], { shot: id }, ...(b.input_version_ids as string[]).map(v => ({ version: v })));
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`production-context:${s.tenantId}:${id.toLowerCase()}`]);
       const shot = (await c.query(`SELECT av.id, cm_artifact_project(av.tenant_id,av.kind,av.logical_id) AS project_id
         FROM artifact_versions av WHERE av.id=$1 AND av.kind='shot' AND av.logical_id=$2`,[b.shot_version_id,id])).rows[0];

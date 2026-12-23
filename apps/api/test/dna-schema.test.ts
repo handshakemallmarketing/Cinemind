@@ -162,4 +162,35 @@ describe("character manifest through the API", () => {
     expect(res.json().code).toBe("DNA_NOT_READY");
     expect(res.json().problems[0].message).toMatch(/predate/);
   });
+
+  it("does not let an approval from before the schema vouch for a legacy character in a context", async () => {
+    const r = await assetVersion(owner, A);
+    expect((await post("/v1/rights", { subject: { kind: "asset_version", id: r }, source: "licence" })).statusCode).toBe(201);
+    const cur = (await owner.query("SELECT COALESCE(max(version_no),0)::int v FROM identity_versions WHERE character_id=$1", [cid])).rows[0].v;
+    const c = await owner.connect();
+    let dnaV = "";
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT set_config('app.tenant_id', $1, true)", [A]);
+      const reg = await registerVersion(c, { tenantId: A, principalId: PA, kind: "character_dna", logicalId: cid, versionNo: cur + 1, hash: "legacy-2" });
+      const iv = await c.query("INSERT INTO identity_versions(tenant_id, kind, character_id, version_no, manifest, artifact_version_id, hash, created_by) VALUES ($1,'character_dna',$2,$3,$4,$5,'legacy-2',$6) RETURNING id", [A, cid, cur + 1, { hair: "short" }, reg.id, PA]);
+      await c.query("INSERT INTO identity_version_refs(tenant_id, identity_version_id, asset_version_id) VALUES ($1,$2,$3)", [A, iv.rows[0].id, r]);
+      // An approval granted before the schema existed.
+      await c.query("INSERT INTO approvals(tenant_id, subject_version_id, hash, decision, reviewer_id, role) VALUES ($1,$2,'legacy-2','APPROVED',$3,'owner')", [A, reg.id, PA]);
+      await c.query("COMMIT");
+      dnaV = reg.id;
+    } finally { c.release(); }
+    const proj = (await owner.query("SELECT project_id FROM characters WHERE id=$1", [cid])).rows[0].project_id as string;
+    await post(`/v1/projects/${proj}/scripts`, { content: "words", base_revision: 0 });
+    const sc = (await post(`/v1/projects/${proj}/scenes`, { position: 1 })).json().id as string;
+    const shot = (await post(`/v1/scenes/${sc}/shots`, { duration_frames: 24 })).json().shot_id as string;
+    const shotV = (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1 AND version_no=1", [shot])).rows[0].id as string;
+    const ctx = await post(`/v1/shots/${shot}/production-contexts`, { shot_version_id: shotV, input_version_ids: [dnaV], base_revision: 0 });
+    expect(ctx.statusCode).toBe(201);
+    const ready = (await srv.inject({ method: "GET", url: `/v1/production-contexts/${ctx.json().id}/readiness`, headers: h() })).json();
+    const codes = ready.creative_review.blockers.map((b: { code: string }) => b.code);
+    expect(codes).toContain("INPUT_NOT_READY");
+    expect(codes).not.toContain("INPUT_NOT_APPROVED"); // the old approval is still there; it just no longer counts for this
+    expect(ready.creative_review.ready).toBe(false);
+  });
 });

@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { isCurrentApproval } from "./graph";
+import { dnaApprovalBlockers } from "./dna-checks";
 import { openConflicts, sceneOfContext, sceneTiming, snapshotStatus } from "./film-memory";
 import { unclearedFor, type Uncleared } from "./rights";
 
@@ -34,6 +35,12 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
     if (!ok) unapproved.push(v.id);
   }
   if (unapproved.length) out.push({ code: "INPUT_NOT_APPROVED", message: "A screenplay or character input has no current approval", ids: unapproved });
+
+  // An approval granted before the character schema existed (or before its rules tightened)
+  // does not vouch for a character that would fail them today.
+  const notReady: string[] = [];
+  for (const v of versions.filter((x) => x.kind === "character_dna")) if ((await dnaApprovalBlockers(c, v.id)).length) notReady.push(v.id);
+  if (notReady.length) out.push({ code: "INPUT_NOT_READY", message: "A character input no longer meets the character requirements; save a new version", ids: notReady });
 
   const uncleared: Uncleared[] = [];
   for (const v of versions) uncleared.push(...(await unclearedFor(c, v.id, now)));
