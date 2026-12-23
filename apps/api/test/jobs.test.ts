@@ -88,6 +88,20 @@ describe("simulated gateway: nothing live, nothing paid", () => {
     expect(await rows("SELECT 1 FROM gen_jobs WHERE take_id=$1", [x.take])).toHaveLength(1);
   });
 
+  it("lists every shot of the project with its newest specification and each take's job state, for the studio board", async () => {
+    const x = await readyTake(); const j = (await call("POST", `/v1/takes/${x.take}/jobs`, OWN, { idempotency_key: key() })).json().job;
+    await runOnce(app, A, only(j.id)("board", new Date()));
+    const board = (await call("GET", `/v1/projects/${P}/shots`)).json();
+    const mine = board.shots.find((s: { shot_id: string }) => s.shot_id === x.shot);
+    expect(mine).toMatchObject({ scene_id: scene, duration_frames: 48, spec: { revision: 1, narrative_purpose: "x" } });
+    expect(mine.takes).toEqual([{ id: x.take, take_no: 1, status: "planned", job: { id: j.id, status: "succeeded", attempts: 1, max_attempts: 3, simulated: true, last_error: null } }]);
+    const bare = (await call("POST", `/v1/scenes/${scene}/shots`, OWN, { duration_frames: 24 })).json().shot_id;
+    expect(board.shots.length).toBeGreaterThan(0);
+    expect((await call("GET", `/v1/projects/${P}/shots`)).json().shots.find((s: { shot_id: string }) => s.shot_id === bare)).toMatchObject({ spec: null, takes: [] });
+    expect((await call("GET", `/v1/projects/${P}/shots`, OB, undefined, B)).statusCode).toBe(404);
+    expect((await call("GET", `/v1/projects/${P}/shots`, "00000000-0000-0000-0000-0000000000ff")).statusCode).toBe(403);
+  });
+
   it("runs a job to a labelled simulated output with one settled record and a visible history", async () => {
     const { r } = await mk(); const id = r.json().job.id; const t0 = new Date(); const W = only(id);
     expect(await runOnce(app, A, W("w1", t0))).toEqual({ job_id: id, result: "succeeded" });

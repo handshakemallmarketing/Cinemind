@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
@@ -137,5 +139,20 @@ export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage)
     if (r.status !== "succeeded") throw new Problem(409, "RENDER_FAILED", "This render did not produce a film", String(r.failure ?? ""));
     if (r.qc_status === "fail") throw new Problem(409, "QC_FAILED", "This film failed its technical checks", "Open the render to see which checks failed, then fix the timeline and render again.");
     return { url: await storage.signGet(r.output_key as string), expires_in: 300 };
+  });
+
+  // The film itself, for the studio's preview. It is read through the same project check as everything else,
+  // refused when the film failed its checks, and compared with its recorded checksum before a byte is sent.
+  // Large films are not previewed this way; a storage adapter with browser links is the way to watch those.
+  const PREVIEW_MAX_BYTES = 64 * 1024 * 1024;
+  app.get("/v1/projects/:id/renders/:rid/film", async (req, reply) => {
+    const s = requireSession(req, ctx); const { id, rid } = req.params as { id: string; rid: string };
+    const r = await withTenant(ctx.pool, s.tenantId, async (c) => { await project(req, c, s, id); return one(c, id, rid); });
+    if (r.status !== "succeeded") throw new Problem(409, "RENDER_FAILED", "This render did not produce a film", String(r.failure ?? ""));
+    if (r.qc_status === "fail") throw new Problem(409, "QC_FAILED", "This film failed its technical checks", "Open the render to see which checks failed, then fix the timeline and render again.");
+    if (Number(r.output_bytes) > PREVIEW_MAX_BYTES) throw new Problem(413, "PREVIEW_TOO_LARGE", "This film is too large to preview here", "Download it through a private link instead.");
+    const bytes = await storage.withLocalFile(r.output_key as string, (p) => readFile(p));
+    if (createHash("sha256").update(bytes).digest("hex") !== r.output_sha256) throw new Problem(409, "FILM_CHANGED", "The stored film does not match its record", "It has not been shown. Render the timeline again.");
+    return reply.header("content-type", "video/mp4").header("cache-control", "private, no-store").header("x-content-type-options", "nosniff").send(bytes);
   });
 }

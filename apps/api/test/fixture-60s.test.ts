@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
@@ -9,6 +9,7 @@ import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 import { FsStorage } from "../src/storage";
 import { runOnce } from "../src/gateway/jobs";
+import { music, pictureFor, voiceFor } from "./placeholder-media";
 
 // The 60-second pilot fixture (CM-002 Phase I), built only from synthetic placeholder media made here
 // with FFmpeg test sources. It carries no historical content, no real people and no evidence. Its job is to
@@ -22,17 +23,6 @@ const call = (m: "GET" | "POST" | "PUT", url: string, payload?: object) => srv.i
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const rows = async (sql: string, p: unknown[] = []) => (await owner.query(sql, p)).rows;
 const ver = async (lid: string) => (await rows("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [lid]))[0].id as string;
-
-// Synthetic placeholder media. Bit-exact flags keep the bytes steady for one FFmpeg build.
-const base = ["-v", "error", "-y", "-bitexact", "-fflags", "+bitexact"];
-function make(name: string, args: string[]): Buffer {
-  const dir = mkdtempSync(join(tmpdir(), "cm-fixture-"));
-  try { const out = join(dir, name); execFileSync("ffmpeg", [...base, ...args, out], { stdio: "pipe" }); return readFileSync(out); } finally { rmSync(dir, { recursive: true, force: true }); }
-}
-const COLOURS = ["red", "lime", "blue", "yellow", "cyan", "magenta"];
-const pictureFor = (k: number) => make("p.mp4", ["-f", "lavfi", "-i", `color=c=${COLOURS[k - 1]}:s=320x180:r=24:d=10.5,drawgrid=w=40:h=40:t=2:c=white@0.35,noise=alls=10:allf=t:all_seed=${k}`, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "24", "-flags:v", "+bitexact"]);
-const music = () => make("m.mp3", ["-f", "lavfi", "-i", "sine=f=220:d=62:r=44100", "-c:a", "libmp3lame", "-b:a", "64k"]);
-const voiceFor = (k: number) => make("v.wav", ["-f", "lavfi", "-i", `sine=f=${400 + k * 40}:d=3.5:r=16000`, "-c:a", "pcm_s16le"]);
 
 async function upload(bytes: Buffer, mime: string) {
   const i = await call("POST", "/v1/assets/uploads", { mime, bytes: bytes.length, sha256: sha256(bytes) });

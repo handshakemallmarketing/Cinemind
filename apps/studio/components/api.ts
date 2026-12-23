@@ -8,3 +8,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!r.ok) throw Object.assign(new Error((body as any).title ?? "Request failed"), { code: (body as any).code, detail: (body as any).detail });
   return body as T;
 }
+
+// A file from the API, such as a finished film. It carries the same session as every other call.
+export async function apiBlob(path: string): Promise<Blob> {
+  const r = await fetch(`/api${path}`, { headers: process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_DEV_SESSION ? { authorization: `Bearer ${process.env.NEXT_PUBLIC_DEV_SESSION}` } : {} });
+  if (!r.ok) { const body = await r.json().catch(() => ({})) as { title?: string; detail?: string }; throw new Error([body.title ?? "The file could not be loaded.", body.detail].filter(Boolean).join(" ")); }
+  return r.blob();
+}

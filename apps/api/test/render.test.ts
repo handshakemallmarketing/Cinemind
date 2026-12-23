@@ -239,6 +239,37 @@ describe("private render (CM-002 Phase G)", { timeout: 120_000 }, () => {
     await owner.query("UPDATE renders SET qc_status=$2 WHERE id=$1", [first.id, first.qc_status]);
   });
 
+  it("serves the finished film to people on the project, byte for byte, and to nobody else", async () => {
+    const film = await call("GET", `/v1/projects/${P}/renders/${first.id}/film`);
+    expect(film.statusCode).toBe(200);
+    expect(film.headers["content-type"]).toBe("video/mp4"); expect(film.headers["cache-control"]).toBe("private, no-store"); expect(film.headers["x-content-type-options"]).toBe("nosniff");
+    expect(sha256(film.rawPayload)).toBe(first.output_sha256); expect(film.rawPayload.length).toBe(first.output_bytes);
+    expect((await call("GET", `/v1/projects/${P}/renders/${first.id}/film`, OB, undefined, B)).statusCode).toBe(404);
+    expect((await call("GET", `/v1/projects/${P}/renders/${first.id}/film`, "00000000-0000-0000-0000-0000000000ff")).statusCode).toBe(403);
+  });
+
+  it("does not show a film that failed its checks, never made one, or no longer matches its record", async () => {
+    await owner.query("UPDATE renders SET qc_status='fail' WHERE id=$1", [first.id]);
+    expect((await call("GET", `/v1/projects/${P}/renders/${first.id}/film`)).json().code).toBe("QC_FAILED");
+    await owner.query("UPDATE renders SET qc_status=$2 WHERE id=$1", [first.id, first.qc_status]);
+
+    const n = await saveTimeline([{ kind: "video", name: "V", items: [clip(red)] }]);
+    store.failImport = true; const failed = (await render(n)).json(); store.failImport = false;
+    expect(failed.status).toBe("failed");
+    expect((await call("GET", `/v1/projects/${P}/renders/${failed.id}/film`)).json().code).toBe("RENDER_FAILED");
+
+    const key = (await rows("SELECT output_key FROM renders WHERE id=$1", [first.id]))[0].output_key as string;
+    await store.withLocalFile(key, async (path) => {
+      const original = readFileSync(path); chmodSync(path, 0o600);
+      writeFileSync(path, Buffer.concat([original.subarray(0, original.length - 4), Buffer.from("oops")]));
+      try {
+        const r = await call("GET", `/v1/projects/${P}/renders/${first.id}/film`);
+        expect(r.statusCode).toBe(409); expect(r.json().code).toBe("FILM_CHANGED"); expect(r.rawPayload.length).toBeLessThan(2000);   // no film bytes in the refusal
+      } finally { writeFileSync(path, original); chmodSync(path, 0o444); }
+    });
+    expect((await call("GET", `/v1/projects/${P}/renders/${first.id}/film`)).statusCode).toBe(200);
+  });
+
   it("respects roles and company boundaries, is decided by the policy engine, and cannot be edited afterwards", async () => {
     expect((await render(n1, ED, { rebuild: false })).statusCode).toBe(200);   // editors may render (reuse here)
     await call("PUT", `/v1/members/${LIM}/project-access`, OWN, { scope: "assigned", project_ids: [] });

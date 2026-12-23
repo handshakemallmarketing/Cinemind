@@ -18,6 +18,7 @@ import { registerScreenplay } from "./routes/screenplay";
 import { registerPolicy } from "./routes/policy";
 import { registerJobs } from "./routes/jobs";
 import { registerTimeline } from "./routes/timeline";
+import { registerBoard } from "./routes/board";
 import { registerRender } from "./routes/render";
 import type { Storage } from "./storage";
 
@@ -52,6 +53,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerPolicy(app, ctx);
   registerJobs(app, ctx);
   registerTimeline(app, ctx);
+  registerBoard(app, ctx);
   if (opts.storage) registerAssets(app, ctx, opts.storage);
   if (opts.storage) registerRender(app, ctx, opts.storage);
   await app.ready();

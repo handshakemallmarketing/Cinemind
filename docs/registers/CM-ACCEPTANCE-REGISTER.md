@@ -91,4 +91,11 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J61 | PI | Assemble and render one minute from placeholder media | 1,440 frames, 24 fps, sound of the right length, each scene its own colour in order, every technical check passes | PASS `fixture-60s.test.ts` |
 | CM-J62 | PI | Rebuild the minute from saved inputs | Identical file; manifest lists six clips, seven sound sources and six takes | PASS `fixture-60s.test.ts` |
 | CM-J63 | PG | Clips at frames 0, 60, 130 and 200 in one render | Each clip appears at its own time; black between clips | PASS `render.test.ts` |
+| CM-J64 | PF | Open Shots for a project with simulated takes | Each shot by scene with purpose, framing and a labelled "Simulated: Finished" take | PASS `studio.spec.ts` |
+| CM-J65 | PF | Open Timeline | Lanes drawn to scale from the saved revision; simulated clips marked; picture problems and ordinary gaps listed apart, each naming track and position | PASS `studio.spec.ts` |
+| CM-J66 | PF | Select a clip with the keyboard | Position, length and take shown | PASS `studio.spec.ts` |
+| CM-J67 | PF | Render from the timeline, open Renders | Film shown, every technical check passed, captions readable, rebuild reported identical | PASS `studio.spec.ts` |
+| CM-J68 | PF | Open a screen with nothing saved, or a project that is not there | Plain statement of what is missing; project not shown | PASS `studio.spec.ts` |
+| CM-J69 | PF | Open every screen at phone width | No sideways scrolling of the page | PASS `studio.spec.ts` |
+| CM-J70 | PF | Ask for a film that failed, never rendered, belongs to another company or no longer matches its record | Refused with a plain reason; no film bytes sent | PASS `render.test.ts` |
 
