@@ -15,9 +15,11 @@ export default function ShotsPage({ params }: { params: Promise<{ id: string }> 
     board: await api<{ shots: Shot[] }>(`/v1/projects/${id}/shots`),
     play: await api<Screenplay>(`/v1/projects/${id}/screenplay`),
   }), [id]);
-  // While any job is still waiting or running, look again every two seconds so its label changes without a reload.
+  // While any job is still waiting or running, look again two seconds after each load so its label changes without a reload.
   const running = !!data?.board.shots.some((s) => s.takes.some((t) => t.job && ["queued", "leased", "submitted"].includes(t.job.status)));
-  useEffect(() => { if (!running) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [running, reload]);
+  // The next look is scheduled only after the current one has finished. A timer that fired regardless would cancel a slow load
+  // before its answer arrived, and on a slow connection the board would never update.
+  useEffect(() => { if (!running || loading) return; const t = setTimeout(reload, 2000); return () => clearTimeout(t); }, [running, loading, reload]);
   const scenes = data ? [...data.play.scenes.map((s) => ({ key: s.scene_id ?? s.id, heading: s.heading })), ...(data.board.shots.some((s) => !data.play.scenes.some((p) => p.scene_id === s.scene_id)) ? [{ key: "", heading: "Shots not in the screenplay" }] : [])] : [];
   const inScene = (key: string) => data!.board.shots.filter((s) => (key ? s.scene_id === key : !data!.play.scenes.some((p) => p.scene_id === s.scene_id)));
   return (

@@ -49,6 +49,19 @@ test("a shot board opened while a job is running updates by itself when the job 
   await expect(page.getByText("Some jobs are still running")).toHaveCount(0);
 });
 
+test("a slow connection still sees the board update: each look finishes before the next is scheduled", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/projects/*/shots", async (route) => {
+    const real = await (await route.fetch()).json();
+    const status = ++calls < 3 ? "queued" : "succeeded";
+    for (const s of real.shots) for (const t of s.takes) t.job = { ...t.job, status };
+    await new Promise((r) => setTimeout(r, 2600));   // slower than the two-second wait between looks
+    await route.fulfill({ json: real });
+  });
+  await open(page, "/shots");
+  await expect(page.getByText("Simulated: Finished")).toHaveCount(film.scenes, { timeout: 30_000 });
+});
+
 test("the caption transcript shows the characters that were typed, not their WebVTT escapes", async ({ page }) => {
   const base = { id: "11111111-1111-4111-8111-111111111111", revision_no: 1, status: "succeeded", failure: null, qc: [], qc_status: "pass", output_sha256: "ab".repeat(32), output_bytes: 10, original_render_id: null, matches_original: null, created_at: "2026-12-23T10:00:00Z", renderer: null };
   const vtt = "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\nTom &amp; Jerry &lt;3 &gt; 2 &amp;lt; stays\n";
