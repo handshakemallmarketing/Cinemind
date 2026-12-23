@@ -3,7 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { isCurrentApproval, isOpenApproval } from "../graph";
 import { decisionTime, unclearedApprovalRights } from "../rights";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/approvals", async (req, reply) => {
@@ -17,7 +17,7 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
       expiresAt = t.toISOString();
     }
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      const role = await authorize(req, c, s, ["owner", "director"]);
+      const role = await authorizeProject(req, c, s, ["owner", "director"], { version: b.subject_version_id as string });
       const v = await c.query("SELECT hash, tenant_id, logical_id, version_no FROM artifact_versions WHERE id=$1", [b.subject_version_id]);
       if (!v.rows[0]) throw new Problem(404, "NOT_FOUND", "Version not found");
       // Same lock as saving a new version, so an approval cannot land between a change and its stale marks.
@@ -55,7 +55,7 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
     const reason = ((req.body ?? {}) as { reason?: string }).reason;
     if (!reason) throw new Problem(422, "INVALID", "A reason is required");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director"]);
+      await authorizeProject(req, c, s, ["owner", "director"], { approval: id });
       // Same tenant lock as saves and decisions, so only one of them can end an approval.
       const a = await c.query("SELECT id FROM approvals WHERE id=$1", [id]);
       if (!a.rows[0]) throw new Problem(404, "NOT_FOUND", "Approval not found");
@@ -70,7 +70,7 @@ export function registerApprovals(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { version: id });
       const rows = (await c.query("SELECT id, decision, reviewer_id, role, scope, expires_at, created_at FROM approvals WHERE subject_version_id=$1 ORDER BY created_at", [id])).rows;
       const now = new Date();
       return Promise.all(rows.map(async (r) => ({ ...r, current: await isCurrentApproval(c, r.id, now) })));

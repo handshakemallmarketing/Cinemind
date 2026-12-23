@@ -3,7 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { decisionTime } from "../rights";
 import { creativeBlockers, scopeBlockers, type Scope } from "../context-readiness";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 const SCOPES = ["creative_review", "generation_authorization", "take_selection", "final_export"];
 const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -16,7 +16,7 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx); const { id } = req.params as { id: string };
     if (!uuid(id)) throw new Problem(404, "NOT_FOUND", "Production context not found");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { context: id });
       if (!(await c.query("SELECT 1 FROM production_contexts WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Production context not found");
       const now = new Date();
       const creative = await scopeBlockers(c, id, "creative_review", now), gen = await scopeBlockers(c, id, "generation_authorization", now);
@@ -30,7 +30,7 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
     if (!uuid(id) || !SCOPES.includes(b.scope ?? "") || !["APPROVED", "REJECTED", "HELD"].includes(b.decision ?? "") || !/^[0-9a-f]{64}$/.test(b.context_hash ?? ""))
       throw new Problem(422, "INVALID", "scope, decision and the context_hash being decided on are required");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      const role = await authorize(req, c, s, ["owner", "director"]);
+      const role = await authorizeProject(req, c, s, ["owner", "director"], { context: id });
       // The tenant lock that saves and approvals use, so an input cannot change between the checks and the write.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const row = (await c.query("SELECT shot_id, context_hash FROM production_contexts WHERE id=$1", [id])).rows[0];
@@ -65,7 +65,7 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx); const { id } = req.params as { id: string };
     if (!uuid(id)) throw new Problem(404, "NOT_FOUND", "Production context not found");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { context: id });
       if (!(await c.query("SELECT 1 FROM production_contexts WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Production context not found");
       const now = new Date();
       const blockers = await creativeBlockers(c, id, now);
@@ -88,7 +88,7 @@ export function registerContextApprovals(app: FastifyInstance, ctx: Ctx) {
     if (!uuid(id)) throw new Problem(404, "NOT_FOUND", "Approval not found");
     if (!reason) throw new Problem(422, "INVALID", "A reason is required");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director"]);
+      await authorizeProject(req, c, s, ["owner", "director"], { contextApproval: id });
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
       const a = (await c.query("SELECT decision FROM context_approvals WHERE id=$1", [id])).rows[0];
       if (!a) throw new Problem(404, "NOT_FOUND", "Approval not found");

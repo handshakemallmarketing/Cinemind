@@ -5,7 +5,7 @@ import { Problem } from "../problem";
 import { insertRights, type RightsInput } from "../rights";
 import { sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorizeProject, authorize, requireSession, type Ctx } from "./projects";
 
 export function registerCast(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/actors", async (req, reply) => {
@@ -33,7 +33,7 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
     const b = (req.body ?? {}) as { actor_id?: string; role_name?: string; motivation?: string; narrative_age?: string; constraints?: object };
     if (!b.actor_id || !b.role_name || !b.role_name.trim()) throw new Problem(422, "INVALID", "actor_id and role_name are required");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
       if (!(await c.query("SELECT 1 FROM actors WHERE id=$1", [b.actor_id])).rowCount) throw new Problem(404, "NOT_FOUND", "Actor not found");
       const r = await c.query(
@@ -52,7 +52,7 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
     if (!b.manifest || typeof b.manifest !== "object" || Array.isArray(b.manifest)) throw new Problem(422, "INVALID", "manifest must be an object");
     const refs = [...new Set(b.reference_asset_version_ids ?? [])];
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { character: id });
       if (!(await c.query("SELECT 1 FROM characters WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Character not found");
       // Same tenant lock as saves and approvals, so the version number and the stale marks cannot interleave.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`deps:${s.tenantId}`]);
@@ -83,7 +83,7 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { character: id });
       const ch = await c.query("SELECT c.id, c.project_id, c.role_name, c.motivation, c.narrative_age, a.id AS actor_id, a.name AS actor_name, a.identity_type FROM characters c JOIN actors a ON a.id = c.actor_id WHERE c.id=$1", [id]);
       if (!ch.rows[0]) throw new Problem(404, "NOT_FOUND", "Character not found");
       const v = await c.query("SELECT id, artifact_version_id, version_no, manifest, hash FROM identity_versions WHERE character_id=$1 ORDER BY version_no DESC LIMIT 1", [id]);

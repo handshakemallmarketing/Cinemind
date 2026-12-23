@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const projection = "id, project_id, shot_id, shot_version_id, revision, parent_context_id, manifest, context_hash, created_at, created_by";
@@ -16,7 +16,7 @@ export function registerProductionContexts(app: FastifyInstance, ctx: Ctx) {
         new Set(b.input_version_ids.map(v=>v.toLowerCase())).size !== b.input_version_ids.length || b.input_version_ids.some(v=>v.toLowerCase() === String(b.shot_version_id).toLowerCase()) ||
         !Number.isSafeInteger(b.base_revision) || (b.base_revision as number)<0) throw new Problem(422,"INVALID","A shot version, unique input version IDs and a nonnegative base context revision are required");
     const out = await withTenant(ctx.pool, s.tenantId, async c => {
-      await authorize(req,c,s,["owner","director","editor"]);
+      await authorizeProject(req, c, s, ["owner","director","editor"], { shot: id });
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`production-context:${s.tenantId}:${id.toLowerCase()}`]);
       const shot = (await c.query(`SELECT av.id, cm_artifact_project(av.tenant_id,av.kind,av.logical_id) AS project_id
         FROM artifact_versions av WHERE av.id=$1 AND av.kind='shot' AND av.logical_id=$2`,[b.shot_version_id,id])).rows[0];
@@ -37,7 +37,7 @@ export function registerProductionContexts(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req,ctx); const {id}=req.params as {id:string};
     if (!uuid(id)) throw new Problem(404,"NOT_FOUND","Production context not found");
     return withTenant(ctx.pool,s.tenantId,async c => {
-      await authorize(req,c,s,["owner","director","editor"]);
+      await authorizeProject(req, c, s, ["owner","director","editor"], { context: id });
       const row=(await c.query(`SELECT ${projection} FROM production_contexts WHERE id=$1`,[id])).rows[0];
       if (!row) throw new Problem(404,"NOT_FOUND","Production context not found");
       return {...row,state:"DRAFT_ONLY",generation_ready:false};

@@ -3,7 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 function frames(v: unknown): number {
   if (!Number.isInteger(v) || (v as number) <= 0) throw new Problem(422, "INVALID", "duration_frames must be a whole number of frames above zero");
@@ -17,7 +17,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
     const position = (req.body as { position?: number } | undefined)?.position;
     if (!Number.isInteger(position)) throw new Problem(422, "INVALID", "position is required");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       const p = await c.query("SELECT id FROM projects WHERE id=$1", [id]);
       if (!p.rows[0]) throw new Problem(404, "NOT_FOUND", "Project not found");
       const r = await c.query("INSERT INTO scenes(tenant_id, project_id, position, created_by) VALUES ($1,$2,$3,$4) RETURNING id", [s.tenantId, id, position, s.principalId]);
@@ -32,7 +32,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
     const b = (req.body ?? {}) as { duration_frames?: unknown; instructions?: string };
     const d = frames(b.duration_frames);
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { scene: id });
       const sc = await c.query("SELECT id FROM scenes WHERE id=$1", [id]);
       if (!sc.rows[0]) throw new Problem(404, "NOT_FOUND", "Scene not found");
       // One creation at a time per scene, so the position counted here is not claimed twice.
@@ -56,7 +56,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
     const d = frames(b.duration_frames);
     if (!Number.isInteger(b.base_version)) throw new Problem(422, "INVALID", "base_version is required");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { shot: id });
       // The app role cannot UPDATE shots (they are append-only), so serialise edits with an advisory lock instead of FOR UPDATE.
       await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [id]);
       const sh = await c.query("SELECT id FROM shots WHERE id=$1", [id]);
@@ -77,7 +77,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { shot: id });
       const r = await c.query("SELECT version_no, duration_frames, instructions FROM shot_versions WHERE shot_id=$1 ORDER BY version_no", [id]);
       if (!r.rows.length) throw new Problem(404, "NOT_FOUND", "Shot not found");
       return r.rows;
