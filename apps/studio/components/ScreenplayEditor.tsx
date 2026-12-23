@@ -6,7 +6,7 @@ import { plural, short } from "./format";
 import type { Screenplay } from "./types";
 
 // Editing keeps each element's own identity (its id) so history and approvals stay attached to the right line,
-// and keeps any field this screen does not show, such as a line tied to a saved character.
+// and lets a line be spoken by one of the film's saved characters or by a name that is not saved.
 type ELine = { key: string; id?: string; speaker: string; character_id?: string; text: string; parenthetical: string };
 type EBeat = { key: string; id?: string; purpose: string; action: string; dialogue: ELine[] };
 type EScene = { key: string; id?: string; heading: string; summary: string; beats: EBeat[] };
@@ -41,11 +41,17 @@ function describe(path: string): string {
   return [m.join(", ") || "Screenplay", /^[a-z_]+$/.test(field) && !["scenes", "beats", "dialogue"].includes(field) ? field.replace(/_/g, " ") : ""].filter(Boolean).join(", ");
 }
 
+type Cast = { id: string; role_name: string; actor_name: string; identity_type: string };
+const KIND_WORD: Record<string, string> = { synthetic: "synthetic", licensed: "licensed", real: "real person" };
+
 export function ScreenplayEditor({ projectId, initial, onSaved, onCancel }: { projectId: string; initial: Screenplay; onSaved: (note: string) => void; onCancel: () => void }) {
   const start = useMemo(() => fromSaved(initial), [initial]);
   const [scenes, setScenes] = useState<EScene[]>(start);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [status, setStatus] = useState(""), [busy, setBusy] = useState(false), [conflict, setConflict] = useState(false), [confirming, setConfirming] = useState(false);
+  // The film's saved characters, for choosing who speaks a line. Until they arrive, a line's speaker cannot be changed.
+  const [cast, setCast] = useState<Cast[] | null>(null), [castFail, setCastFail] = useState("");
+  useEffect(() => { let live = true; api<{ characters: Cast[] }>(`/v1/projects/${projectId}/characters`).then((r) => { if (live) setCast(r.characters); }).catch((e) => { if (live) { setCastFail(`The film's saved characters could not be loaded, so speakers cannot be changed here. ${e.message}`); setCast([]); } }); return () => { live = false; }; }, [projectId]);
   const snapshot = (s: EScene[]) => JSON.stringify(toDoc(s, 0));
   const startSnap = useMemo(() => snapshot(start), [start]);
   const dirty = snapshot(scenes) !== startSnap;
@@ -85,6 +91,7 @@ export function ScreenplayEditor({ projectId, initial, onSaved, onCancel }: { pr
       <fieldset className="bare" disabled={busy}>
       <p className="lede">Saving makes a new revision. Earlier revisions are kept, and each scene, beat and line keeps its history. Approvals tied to words you change will need to be given again.</p>
       <ProblemSummary problems={P} describe={describe} />
+      {castFail && <p className="field-error" role="alert">{castFail}</p>}
       {conflict && <div className="error" role="alert"><strong>Someone saved a newer revision while you were editing.</strong> Your changes are still here and nothing was lost. Copy what you need, then load the latest version to continue from it. <button type="button" className="quiet" onClick={onCancel}>Load the latest version and discard my changes</button></div>}
       {scenes.map((sc, i) => (
         <section className="edit-scene" key={sc.key} aria-label={`Scene ${i + 1}`} id={fieldId(`/scenes/${i}`)}>
@@ -100,8 +107,17 @@ export function ScreenplayEditor({ projectId, initial, onSaved, onCancel }: { pr
                 <div className="edit-line" key={l.key} role="group" aria-label={`Scene ${i + 1}, beat ${j + 1}, line ${k + 1}`} id={fieldId(`/scenes/${i}/beats/${j}/dialogue/${k}`)}>
                   <h4>Line {k + 1}</h4>
                   {P.filter((x) => x.path === `/scenes/${i}/beats/${j}/dialogue/${k}`).map((x, n) => <p className="field-error" key={n}>{x.message}</p>)}
-                  {l.character_id ? <p className="note">Spoken by a saved character ({short(l.character_id)}).</p>
-                    : <TextField label="Speaker" path={`/scenes/${i}/beats/${j}/dialogue/${k}/speaker`} value={l.speaker} problems={P} onChange={(v) => edit((d) => { d[i]!.beats[j]!.dialogue[k]!.speaker = v; })} />}
+                  {(cast === null || cast.length > 0 || l.character_id) && (
+                    <div className="field">
+                      <label htmlFor={`who-${l.key}`}>Spoken by</label>
+                      <select id={`who-${l.key}`} value={l.character_id ?? ""} disabled={cast === null} onChange={(e) => edit((d) => { const t = d[i]!.beats[j]!.dialogue[k]!; if (e.target.value) { t.character_id = e.target.value; t.speaker = ""; } else delete t.character_id; })}>
+                        <option value="">Someone who is not a saved character</option>
+                        {(cast ?? []).map((c) => <option key={c.id} value={c.id}>{c.role_name} (played by {c.actor_name}, {KIND_WORD[c.identity_type] ?? c.identity_type})</option>)}
+                        {l.character_id && !(cast ?? []).some((c) => c.id === l.character_id) && <option value={l.character_id}>{cast === null ? "A saved character" : "A saved character that is not in this film's cast"} ({short(l.character_id)})</option>}
+                      </select>
+                    </div>
+                  )}
+                  {!l.character_id && <TextField label="Speaker" path={`/scenes/${i}/beats/${j}/dialogue/${k}/speaker`} value={l.speaker} problems={P} onChange={(v) => edit((d) => { d[i]!.beats[j]!.dialogue[k]!.speaker = v; })} />}
                   <TextField label="Words" path={`/scenes/${i}/beats/${j}/dialogue/${k}/text`} value={l.text} problems={P} multiline onChange={(v) => edit((d) => { d[i]!.beats[j]!.dialogue[k]!.text = v; })} />
                   <TextField label="Direction (optional)" path={`/scenes/${i}/beats/${j}/dialogue/${k}/parenthetical`} value={l.parenthetical} problems={P} onChange={(v) => edit((d) => { d[i]!.beats[j]!.dialogue[k]!.parenthetical = v; })} />
                   <Toolbar label={`Line ${k + 1} actions`}>

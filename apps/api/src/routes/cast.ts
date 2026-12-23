@@ -46,6 +46,19 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
     return reply.code(201).send(out);
   });
 
+  // The cast of one film, for choosing who speaks a line. Same exposure as reading one character: role, and the actor's name and kind.
+  app.get("/v1/projects/:id/characters", async (req) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      const r = await c.query("SELECT c.id, c.role_name, a.name AS actor_name, a.identity_type FROM characters c JOIN actors a ON a.tenant_id=c.tenant_id AND a.id=c.actor_id WHERE c.project_id=$1 ORDER BY c.role_name, c.created_at, c.id", [id]);
+      return { characters: r.rows as { id: string; role_name: string; actor_name: string; identity_type: string }[] };
+    });
+  });
+
   app.post("/v1/characters/:id/dna-versions", async (req, reply) => {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };

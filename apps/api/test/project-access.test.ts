@@ -71,7 +71,7 @@ describe("CM-D10: project-scoped authorization", () => {
       ["GET", `/v1/production-contexts/${P2.ctx.id}`], ["GET", `/v1/production-contexts/${P2.ctx.id}/readiness`], ["GET", `/v1/production-contexts/${P2.ctx.id}/approvals`],
       ["POST", `/v1/production-contexts/${P2.ctx.id}/approvals`, { scope: "creative_review", decision: "APPROVED", context_hash: P2.ctx.context_hash }],
       ["POST", `/v1/projects/${P2.id}/characters`, { actor_id: "00000000-0000-0000-0000-000000000000", role_name: "x" }],
-      ["GET", `/v1/characters/${P2.character}`], ["POST", `/v1/characters/${P2.character}/dna-versions`, { base_version: 0, manifest: {}, reference_asset_version_ids: [] }],
+      ["GET", `/v1/projects/${P2.id}/characters`], ["GET", `/v1/characters/${P2.character}`], ["POST", `/v1/characters/${P2.character}/dna-versions`, { base_version: 0, manifest: {}, reference_asset_version_ids: [] }],
       ["GET", `/v1/artifact-versions/${P2.scriptV.id}/approvals`], ["GET", `/v1/artifact-versions/${P2.scriptV.id}/impact`],
       ["POST", "/v1/approvals", { subject_version_id: P2.scriptV.id, hash: P2.scriptV.hash, decision: "APPROVED" }],
       ["POST", `/v1/approvals/${P2.approval}/revoke`, { reason: "x" }],

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { seedPlaceholderFilm } from "./seed-film";
+import { API, SESSION, seedPlaceholderFilm } from "./seed-film";
 
 // An automated scan of every screen, and of the editing states, against WCAG 2.1 A and AA. It finds what a machine can find
 // (names, contrast, structure, labels); it cannot judge reading order, plain wording or whether a screen reader user can finish a task.
@@ -29,8 +29,13 @@ test("the renders", async ({ page }) => { await open(page, "/renders"); await ex
 
 // The states people reach by doing something: editors open, a mistake shown, a question asked before something is removed.
 test("the screenplay editor, with a mistake shown and with a removal being confirmed", async ({ page }) => {
+  // A saved character, so the "Spoken by" choice is on the page and gets scanned too.
+  const post = async (path: string, body: object) => (await (await fetch(`${API}${path}`, { method: "POST", headers: { authorization: SESSION, "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+  const actor = await post("/v1/actors", { identity_type: "synthetic", name: "Placeholder Actor" });
+  await post(`/v1/projects/${film.projectId}/characters`, { actor_id: actor.id, role_name: "Placeholder Keeper" });
   await open(page, "/screenplay");
   await page.getByRole("button", { name: "Edit screenplay" }).click();
+  await expect(page.getByLabel("Spoken by").first()).toBeEnabled();
   await scan(page, "The open screenplay editor");
   await page.getByRole("region", { name: "Scene 2", exact: true }).getByLabel("Scene heading").fill("");
   await page.getByRole("button", { name: "Save screenplay" }).click();

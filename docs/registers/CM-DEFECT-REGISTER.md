@@ -267,3 +267,11 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-TM-R1 | The rule for how many frames of picture or sound a file holds lived inside timeline assembly. A list that offered files would have needed a copy of it and could have drifted from what saving accepts. | One function, `framesAvailable`, is used by both. | A test places a file at the listed length (accepted) and one frame more (refused); it fails if the list used the container length instead (shown). |
 | CM-TM-R2 | A timeline blocked by policy showed only "Fix the items listed", which tells a person nothing; with media now easy to add, blocks from rights are likelier. | The studio now shows each blocker and what to do about it. | Shown when a block occurs; not exercised by a browser test. |
 | CM-TM-F1 | Not built: choosing where on a track to place a file, trimming the front of a file, still images, uploading from the timeline screen, file names. | n/a | Open. A person limited to some films cannot add media (CM-002-INC25-01). |
+
+### Choosing who speaks a line, increment 26
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-SC-R1 | A line tied to a saved character showed "Spoken by a saved character (abcd1234)" with no way to change it or to give a line to a character at all; the editor could only carry such a line through unchanged. | A "Spoken by" choice on every line, filled from the film's cast. | Three browser tests, each failing without its piece (shown). |
+| CM-SC-O1 | A line could be given to a character while still holding a typed speaker name, so it would have two answers to who speaks. | Choosing a character clears the typed name. | The test fails if the name is kept (shown). |
+| CM-SC-F1 | Not built: creating a character from this screen; showing a character's rights state beside the name; a check in the browser that a line has a speaker before saving (the server's message appears beside the line instead). | n/a | Open. |

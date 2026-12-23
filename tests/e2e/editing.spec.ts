@@ -298,3 +298,57 @@ test("picture added past what the file holds is refused beside the box, and choo
   await expect(page.locator(".error")).toContainText("This file has only");
   expect((await get(`/v1/projects/${film.projectId}/timeline/revisions`)).length).toBe(before);
 });
+
+// Choosing who speaks a line.
+const line1 = (page: Page) => page.getByRole("group", { name: "Scene 1, beat 1, line 1", exact: true });
+const firstLine = async () => (await get(`/v1/projects/${film.projectId}/screenplay`)).scenes[0].beats[0].dialogue[0] as { character_id?: string; speaker?: string; text: string };
+let keeper = "";
+
+test("a line can be given to one of the film's saved characters, and the typed speaker goes", async ({ page }) => {
+  const post = async (path: string, body: object) => (await (await fetch(`${API}${path}`, { method: "POST", headers: { authorization: SESSION, "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+  const actor = await post("/v1/actors", { identity_type: "synthetic", name: "Placeholder Actor" });
+  keeper = (await post(`/v1/projects/${film.projectId}/characters`, { actor_id: actor.id, role_name: "Placeholder Keeper" })).id;
+  expect((await firstLine()).speaker).toBe("Narrator");
+  await open(page, "/screenplay");
+  await page.getByRole("button", { name: "Edit screenplay" }).click();
+  const who = line1(page).getByLabel("Spoken by");
+  await expect(who).toBeEnabled();
+  await expect(line1(page).getByLabel("Speaker", { exact: true })).toHaveValue("Narrator");
+  await who.selectOption(keeper);
+  await expect(who.locator("option:checked")).toHaveText("Placeholder Keeper (played by Placeholder Actor, synthetic)");
+  await expect(line1(page).getByLabel("Speaker", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Save screenplay" }).click();
+  await expect(page.locator(".good")).toBeVisible();
+  const saved = await firstLine();
+  expect(saved.character_id).toBe(keeper);
+  expect(saved.speaker).toBeUndefined();
+});
+
+test("a line spoken by a saved character can go back to a name, and a line with neither is refused beside the line", async ({ page }) => {
+  const before = (await get(`/v1/projects/${film.projectId}/screenplay`)).revision;
+  await open(page, "/screenplay");
+  await page.getByRole("button", { name: "Edit screenplay" }).click();
+  const who = line1(page).getByLabel("Spoken by");
+  await expect(who).toBeEnabled();
+  await expect(who).toHaveValue(keeper);
+  await who.selectOption("");
+  await expect(line1(page).getByLabel("Speaker", { exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: "Save screenplay" }).click();
+  await expect(page.locator(".error")).toContainText("Scene 1, beat 1, line 1");
+  expect((await get(`/v1/projects/${film.projectId}/screenplay`)).revision).toBe(before);
+  await line1(page).getByLabel("Speaker", { exact: true }).fill("Narrator");
+  await page.getByRole("button", { name: "Save screenplay" }).click();
+  await expect(page.locator(".good")).toBeVisible();
+  const saved = await firstLine();
+  expect([saved.character_id, saved.speaker]).toEqual([undefined, "Narrator"]);
+});
+
+test("the speaker cannot be changed until the film's characters have loaded", async ({ page }) => {
+  let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+  await page.route("**/api/v1/projects/*/characters", async (route) => { await gate; await route.continue(); });
+  await open(page, "/screenplay");
+  await page.getByRole("button", { name: "Edit screenplay" }).click();
+  await expect(line1(page).getByLabel("Spoken by")).toBeDisabled();
+  release();
+  await expect(line1(page).getByLabel("Spoken by")).toBeEnabled();
+});

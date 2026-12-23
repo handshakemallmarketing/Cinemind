@@ -72,3 +72,26 @@ describe("actors and characters", () => {
     expect((await srv.inject({ method: "POST", url: `/v1/projects/${p}/characters`, headers: ha(), payload: { actor_id: a } })).statusCode).toBe(422);
   });
 });
+
+describe("the cast of a film", () => {
+  const list = (id: string, h = ha()) => srv.inject({ method: "GET", url: `/v1/projects/${id}/characters`, headers: h });
+  it("lists this film's characters with the actor, and only this film's", async () => {
+    const p1 = await project(), p2 = await project();
+    const a1 = (await actor({ identity_type: "synthetic", name: "Mara" })).json().id, a2 = (await actor({ identity_type: "synthetic", name: "Other Actor" })).json().id;
+    const mk = (p: string, a: string, role: string) => srv.inject({ method: "POST", url: `/v1/projects/${p}/characters`, headers: ha(), payload: { actor_id: a, role_name: role } });
+    const keeper = (await mk(p1, a1, "Keeper")).json().id, baker = (await mk(p1, a1, "Baker")).json().id;
+    await mk(p2, a2, "Somebody Else");
+    const r = await list(p1);
+    expect(r.statusCode).toBe(200);
+    expect(r.json().characters).toEqual([
+      { id: baker, role_name: "Baker", actor_name: "Mara", identity_type: "synthetic" },
+      { id: keeper, role_name: "Keeper", actor_name: "Mara", identity_type: "synthetic" }]);
+    expect((await list(p2)).json().characters.map((c: { role_name: string }) => c.role_name)).toEqual(["Somebody Else"]);
+  });
+  it("is empty for a film with no cast, and closed to another company and to a bad id", async () => {
+    const p = await project();
+    expect((await list(p)).json()).toEqual({ characters: [] });
+    expect((await list(p, hb())).statusCode).toBe(404);
+    expect((await list("not-an-id")).statusCode).toBe(404);
+  });
+});
