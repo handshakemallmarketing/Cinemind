@@ -87,4 +87,8 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J57 | PG | Render again | Same request reuses the finished render; a rebuild gives the identical file and records the match | PASS `render.test.ts` |
 | CM-J58 | PG | Render with gaps, empty, oversized, withdrawn or altered media | Black picture warned; empty and oversized refused; withdrawn media 409; altered file recorded as failed and never trusted | PASS `render.test.ts` |
 | CM-J59 | PG | Ask for the film link as another company, another project member, or for a film that failed checks | 404 or 409; allowed only for people on the project, expiring in 5 minutes | PASS `render.test.ts` |
+| CM-J60 | PI | Run the six-scene placeholder pipeline to simulated takes at a zero budget | Six succeeded simulated jobs, no spend, no live provider, no provider media | PASS `fixture-60s.test.ts` |
+| CM-J61 | PI | Assemble and render one minute from placeholder media | 1,440 frames, 24 fps, sound of the right length, each scene its own colour in order, every technical check passes | PASS `fixture-60s.test.ts` |
+| CM-J62 | PI | Rebuild the minute from saved inputs | Identical file; manifest lists six clips, seven sound sources and six takes | PASS `fixture-60s.test.ts` |
+| CM-J63 | PG | Clips at frames 0, 60, 130 and 200 in one render | Each clip appears at its own time; black between clips | PASS `render.test.ts` |
 

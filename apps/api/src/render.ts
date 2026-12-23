@@ -46,8 +46,9 @@ export function buildPlan(edl: Edl, durationFrames: number, sources: Source[]): 
   video.forEach((it, n) => {
     const id = it.asset_version_id.toLowerCase(), k = order.indexOf(id), j = vSeen.get(id) ?? 0; vSeen.set(id, j + 1);
     f.push(`[v${k}_${j}]trim=start_frame=${it.src_in_frame}:end_frame=${it.src_out_frame},setpts=PTS-STARTPTS+${it.start_frame}/(24*TB),scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[c${n}]`);
-    const end = it.start_frame + (it.src_out_frame - it.src_in_frame);
-    f.push(`[${last}][c${n}]overlay=eof_action=pass:enable='between(n,${it.start_frame},${end - 1})'[o${n}]`);
+    // Placement comes from the clip's own timestamps. An `enable` expression on frame number is not used: in a chain of
+    // overlays `n` does not count output frames, and it silently switched off every clip after the first.
+    f.push(`[${last}][c${n}]overlay=eof_action=pass[o${n}]`);
     last = `o${n}`;
   });
   f.push(`[${last}]null[vout]`);

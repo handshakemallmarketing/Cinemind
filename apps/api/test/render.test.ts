@@ -139,6 +139,22 @@ describe("private render (CM-002 Phase G)", { timeout: 120_000 }, () => {
     await withFilm(key, (p) => { const px = pixel(p, 3); expect(px.r + px.g + px.b).toBeLessThan(40); });   // frames before the clip are black
   });
 
+  it("puts every clip at its own time, however late it starts and however many come before it", async () => {
+    // Found by the 60-second fixture: after the first clip, later clips never appeared when placement used a frame-number test.
+    const blue = await source("mp4", 2);
+    const n = await saveTimeline([{ kind: "video", name: "V", items: [clip(red), clip(green, { start_frame: 60 }), clip(blue, { start_frame: 130 }), clip(red, { start_frame: 200 })] }]);
+    const r = (await render(n)).json(); expect(r.status).toBe("succeeded");
+    const key = (await rows("SELECT output_key FROM renders WHERE id=$1", [r.id]))[0].output_key as string;
+    await withFilm(key, (p) => {
+      const at = (f: number) => pixel(p, f);
+      expect(at(3).r).toBeGreaterThan(at(3).g + 40);                       // first clip: red
+      expect(at(63).g).toBeGreaterThan(at(63).r + 40);                     // second clip, 60 frames in: green
+      expect(at(133).b).toBeGreaterThan(at(133).r + 40);                   // third clip, 130 frames in: blue
+      expect(at(203).r).toBeGreaterThan(at(203).g + 40);                   // fourth clip, 200 frames in: red again
+      const gap = at(100); expect(gap.r + gap.g + gap.b).toBeLessThan(40); // between clips: black
+    });
+  });
+
   it("refuses a request it cannot honour, and keeps nothing for it", async () => {
     const count = (await rows("SELECT count(*)::int n FROM renders"))[0].n;
     const empty = await saveTimeline([]);

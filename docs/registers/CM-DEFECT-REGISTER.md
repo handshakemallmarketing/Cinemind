@@ -174,3 +174,10 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-PG-R15 | Video with non-square pixels was squeezed because the pixel shape was reset without first applying it. | Pixels are made square at the source's display shape before the picture is fitted into the frame. | `render.test.ts` renders a 4:3-pixel clip and checks it reaches the frame edge (fails without the fix). |
 | CM-PG-R16 | A caption with a blank line was cut short in the WebVTT file, because a blank line ends a cue. | Line breaks are normalized and blank lines dropped inside a cue; `<`, `>` and `&` stay escaped, so `-->` cannot appear in cue text. | `render.test.ts` (fails without the fix). |
 
+## Increment 15 — 60-second placeholder fixture (Phase I)
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-PI-R1 | No test showed the pipeline working at film length. | `fixture-60s.test.ts` builds a six-scene, 60-second film from synthetic placeholder media only: screenplay, six approved shots, simulated takes and jobs at zero budget, a 1,440-frame timeline with music, narration and captions, a private render that passes its technical checks, a byte-identical rebuild, and a manifest listing every input. Description in `docs/fixtures/placeholder-sequence.md`. | Passes locally. It is placeholder media: it says nothing about real provider quality, and nothing about Elmina or any historical content. |
+| CM-PG-R17 | **Found by the fixture:** in a render with more than one picture clip, every clip after the first was switched off, so the film went black from the second scene on. Earlier tests used half-second clips that started within the first frames and did not show it. The overlay used a frame-number `enable` expression, and in a chain of overlays that number does not count output frames. | The expression is removed; each clip is placed by its own timestamps. | `render.test.ts` places four clips at frames 0, 60, 130 and 200 and checks each colour and the black gap between (fails with the old expression); the fixture checks each scene's colour in order. |
+
