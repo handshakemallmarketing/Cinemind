@@ -285,3 +285,11 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-SI-R3 | A director could list invitations in the mutation run without any test noticing, because the editor test was already stopped by access scope. | Added a director check. | Shown. |
 | CM-SI-O1 | The algorithm allow-list (RS256, ES256) is not the only thing refusing `none` and shared-secret tokens: key matching refuses them too. | Both kept. | Two layers; removing the first alone is not caught by a test. |
 | CM-SI-F1 | Not done: any real provider; studio sign-in page and company chooser; production entry point reading the settings; sending invitation email; audit trail of sign-ins; rate limiting beyond the open-attempt cap; owner ending another person's sessions; check that a chosen vendor reports `amr`. | n/a | Open. |
+
+### Studio sign-in page and company chooser, increment 28
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-SS-O1 | A person who is the only member of a company where a second step is owed is placed in it automatically at sign-in, so the first screen would otherwise be an API refusal. | The studio checks this and shows a "needs a second sign-in step" screen with Sign in again and Choose another company. | Shown by a test that fails without it. |
+| CM-SS-O2 | The tests' own canned replies first had the wrong shape for the project list and crashed the page; the browser's route announcer also has role alert, so alerts are pinned to the page's own main area. | Fixed in the tests. Not a product defect. | n/a |
+| CM-SS-F1 | Not done: a browser test that goes through a real provider's page; a "you were signed out" notice when a session ends mid-use (the next request answers 401 and the page shows its own error); showing the invitation code for owners to create or withdraw invitations (the API exists, the screen does not); a screen to see open invitations. | n/a | Open. |

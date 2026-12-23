@@ -20,6 +20,9 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
   const off = () => new Problem(404, "NOT_FOUND", "Sign-in is not set up on this server");
   const oidc = () => { if (!ctx.oidc) throw off(); return ctx.oidc; };
 
+  // Lets the studio say plainly whether signing in is possible here, instead of sending someone to an error page.
+  app.get("/v1/auth/status", async (_req, reply) => reply.header("cache-control", "no-store").send({ configured: !!ctx.oidc }));
+
   app.get("/v1/auth/sign-in", async (req, reply) => {
     const o = oidc();
     const q = req.query as { return_to?: string };

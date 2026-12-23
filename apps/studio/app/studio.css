@@ -107,3 +107,10 @@ button.danger { background: transparent; border: 1px solid var(--bad); color: va
 .good { border-left: 4px solid var(--good); padding: 8px 12px; background: var(--panel); max-width: 72ch; }
 .inline-form { background: var(--panel); border: 1px solid var(--rule); padding: 10px 14px; margin: 6px 0; max-width: 560px; }
 fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+/* Who is signed in, and the sign-in and company screens. */
+.account { margin-left: auto; display: flex; flex-wrap: wrap; gap: 14px; align-items: baseline; }
+button.linkish { background: none; border: 0; padding: 2px 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
+a.act { display: inline-block; background: var(--blue); color: var(--blue-ink); border-radius: 4px; padding: 7px 14px; text-decoration: none; }
+.panel { max-width: 40rem; margin: 24px auto; padding: 0 20px; }
+ul.plain { list-style: none; padding: 0; display: grid; gap: 10px; }

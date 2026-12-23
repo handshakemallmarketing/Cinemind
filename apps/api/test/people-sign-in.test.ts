@@ -94,6 +94,13 @@ describe("signing in", () => {
     }
   });
 
+  it("tells the studio whether sign-in is set up, without needing a sign-in", async () => {
+    expect((await srv.inject({ method: "GET", url: "/v1/auth/status" })).json()).toEqual({ configured: true });
+    const bare = await buildServer({ pool: app, storage: new FsStorage(mkdtempSync(join(tmpdir(), "cm-status-"))) });
+    expect((await bare.inject({ method: "GET", url: "/v1/auth/status" })).json()).toEqual({ configured: false });
+    await bare.close();
+  });
+
   it("says sign-in is not set up when no provider is configured", async () => {
     const bare = await buildServer({ pool: app, storage: new FsStorage(mkdtempSync(join(tmpdir(), "cm-bare-"))) });
     expect((await bare.inject({ method: "GET", url: "/v1/auth/sign-in" })).statusCode).toBe(404);
