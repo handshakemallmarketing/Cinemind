@@ -34,6 +34,32 @@ test("each shot shows its purpose and a labelled simulated take that has finishe
   await expect(page.getByText("Simulated: Finished")).toHaveCount(film.scenes);
 });
 
+test("a shot board opened while a job is running updates by itself when the job finishes", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/v1/projects/*/shots", async (route) => {
+    const real = await (await route.fetch()).json();
+    const status = ++calls < 3 ? "queued" : "succeeded";   // the first loads see a waiting job; a later one sees it finished
+    for (const s of real.shots) for (const t of s.takes) t.job = { ...t.job, status };
+    await route.fulfill({ json: real });
+  });
+  await open(page, "/shots");
+  await expect(page.getByText("Simulated: Waiting to run").first()).toBeVisible();
+  await expect(page.getByText("Some jobs are still running")).toBeVisible();
+  await expect(page.getByText("Simulated: Finished")).toHaveCount(film.scenes, { timeout: 15_000 });
+  await expect(page.getByText("Some jobs are still running")).toHaveCount(0);
+});
+
+test("the caption transcript shows the characters that were typed, not their WebVTT escapes", async ({ page }) => {
+  const base = { id: "11111111-1111-4111-8111-111111111111", revision_no: 1, status: "succeeded", failure: null, qc: [], qc_status: "pass", output_sha256: "ab".repeat(32), output_bytes: 10, original_render_id: null, matches_original: null, created_at: "2026-12-23T10:00:00Z", renderer: null };
+  const vtt = "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\nTom &amp; Jerry &lt;3 &gt; 2 &amp;lt; stays\n";
+  await page.route("**/api/v1/projects/*/renders", (r) => r.fulfill({ json: [base] }));
+  await page.route("**/api/v1/projects/*/renders/*/film", (r) => r.fulfill({ status: 409, json: { title: "No film in this test" } }));
+  await page.route(/\/renders\/1111[^/]*$/, (r) => r.fulfill({ json: { ...base, captions: { en: vtt } } }));
+  await open(page, "/renders");
+  await page.getByText(/Captions \(en\), 1 cue/).click();
+  await expect(page.getByText("Tom & Jerry <3 > 2 &lt; stays")).toBeVisible();
+});
+
 test("the timeline is drawn from the saved revision, marks simulated clips and can be explored by keyboard", async ({ page }) => {
   await open(page, "/timeline");
   await expect(page.getByText(`00:00:15:00 at 24 frames per second, 320x180`)).toBeVisible();

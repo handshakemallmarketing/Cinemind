@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 // Loads something for a page and says plainly when it could not, with a way to load it again.
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
@@ -13,5 +13,6 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
-  return { ...state, reload: () => setTick((t) => t + 1) };
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  return { ...state, reload };
 }

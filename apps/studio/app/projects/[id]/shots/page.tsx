@@ -1,5 +1,5 @@
 "use client";
-import { use } from "react";
+import { use, useEffect } from "react";
 import { api } from "../../../../components/api";
 import { plural, short, timecode } from "../../../../components/format";
 import { useLoad } from "../../../../components/useLoad";
@@ -15,12 +15,16 @@ export default function ShotsPage({ params }: { params: Promise<{ id: string }> 
     board: await api<{ shots: Shot[] }>(`/v1/projects/${id}/shots`),
     play: await api<Screenplay>(`/v1/projects/${id}/screenplay`),
   }), [id]);
+  // While any job is still waiting or running, look again every two seconds so its label changes without a reload.
+  const running = !!data?.board.shots.some((s) => s.takes.some((t) => t.job && ["queued", "leased", "submitted"].includes(t.job.status)));
+  useEffect(() => { if (!running) return; const t = setInterval(reload, 2000); return () => clearInterval(t); }, [running, reload]);
   const scenes = data ? [...data.play.scenes.map((s) => ({ key: s.scene_id ?? s.id, heading: s.heading })), ...(data.board.shots.some((s) => !data.play.scenes.some((p) => p.scene_id === s.scene_id)) ? [{ key: "", heading: "Shots not in the screenplay" }] : [])] : [];
   const inScene = (key: string) => data!.board.shots.filter((s) => (key ? s.scene_id === key : !data!.play.scenes.some((p) => p.scene_id === s.scene_id)));
   return (
     <>
       <h1>Shots</h1>
       <p className="lede">Every shot, the take made for it, and where that take&rsquo;s job stands. Hatched labels mark simulated results, which are placeholders and not generated footage.</p>
+      {running && <p className="note" role="status">Some jobs are still running. This list updates by itself. <button className="quiet" onClick={reload}>Refresh now</button></p>}
       {error && <div className="error" role="alert">The shots could not be loaded. {error} <button className="quiet" onClick={reload}>Try again</button></div>}
       {loading && !data && <p role="status">Loading the shots</p>}
       {data && data.board.shots.length === 0 && <p className="empty">No shots yet. Shots appear here once they are added to a scene.</p>}

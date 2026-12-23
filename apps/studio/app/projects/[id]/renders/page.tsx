@@ -3,15 +3,13 @@ import { use, useEffect, useState } from "react";
 import { api, apiBlob } from "../../../../components/api";
 import { plural, short, when } from "../../../../components/format";
 import { useLoad } from "../../../../components/useLoad";
+import { cuesOf } from "../../../../components/captions";
 
 type Check = { check: string; status: "pass" | "warn" | "fail"; detail: string };
 type Render = { id: string; revision_no: number; status: "succeeded" | "failed"; failure: string | null; qc: Check[]; qc_status: "pass" | "warn" | "fail" | null; output_sha256: string | null; output_bytes: number | null; original_render_id: string | null; matches_original: boolean | null; created_at: string; renderer: { decoder?: string } | null; captions?: Record<string, string> };
 
 const CHECKS: Record<string, string> = { picture_size: "Picture size", frame_count: "Number of frames", frame_rate: "Frame rate", audio_present: "Sound is present", audio_length: "Sound matches the picture length", audio_level: "Sound level", black_picture: "Picture covers every frame", decodes: "Plays without errors" };
 const WORD = { pass: "Passed", warn: "Needs a look", fail: "Failed" } as const;
-
-// The cues of a WebVTT file as plain text lines, for people who read captions rather than watch them.
-const cuesOf = (vtt: string) => vtt.trim().split(/\n\n+/).slice(1).map((c) => { const [, time, ...text] = c.split("\n"); return { time: (time ?? "").replace(/\.\d+/g, "").replace(" --> ", " to "), text: text.join(" ") }; });
 
 function Film({ projectId, render }: { projectId: string; render: Render }) {
   const [src, setSrc] = useState<string | null>(null), [tracks, setTracks] = useState<{ lang: string; url: string }[]>([]), [problem, setProblem] = useState("");
