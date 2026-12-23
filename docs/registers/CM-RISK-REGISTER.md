@@ -5,7 +5,7 @@
 | Historical lineage can be confused with current development relationships | Critical | Stale on explicit dependency additions; immutable production record and revision compiler remain blockers. |
 | Unauthorized image/likeness/media use | Critical | Existing exact subject/term/revocation controls and embedded grant guard; purpose and territory enforced (increment 19); consent proof needs a second person's check for external uses (increment 21), but no documents are stored and the check is human. |
 | Ingestion accepts misdeclared media | Critical | Verify actual type/decode before downstream eligibility; quarantine and isolated worker required. |
-| Unauthorized production access or destructive reset | Critical | Dev reset restricted, test bearer blocked in production; service credentials exist but none has been created outside tests, and people have no production sign-in yet. |
+| Unauthorized production access or destructive reset | Critical | Dev reset restricted, test bearer blocked in production; service credentials exist but none has been created outside tests; people's sign-in is built and tested against a stand-in provider only, with no real provider, studio page or production entry point yet. |
 | Migration data loss/drift | High | Isolated populated fixture and checksums; backup/recovery, role validation and real-data rehearsal required. |
 | Paid spend or ambiguous dispatch | Critical | Zero authorized spend, invalid numerical inputs refused; transactional ledger and simulated durable dispatch still required. |
 | Accidental release | High | No deploy or merge authorization; main branch settings require owner attention. |

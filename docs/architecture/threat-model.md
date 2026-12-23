@@ -4,7 +4,7 @@ Status: Proposed. Covers M0/M1; revisit at each milestone.
 
 | Threat | Control now | Where it is tested | Gap |
 |---|---|---|---|
-| One company reading another's data | Row-level security forced on every tenant table; composite tenant keys; tenant taken only from the session | `packages/db/test/rls.test.ts`, API tests for 404 on other tenants | Real sign-in not built; test sessions are for development only |
+| One company reading another's data | Row-level security forced on every tenant table; composite tenant keys; tenant taken only from the session | `packages/db/test/rls.test.ts`, API tests for 404 on other tenants | People's sign-in built against a stand-in provider only; test sessions are for development only |
 | Duplicate or runaway spending | Spend cap 0; guard rejects NaN, negative and fractional amounts; no provider code | `packages/domain/test/spend.test.ts`, `tests/security/no-outbound.test.ts` | Reservation ledger and gateway arrive in M3 |
 | Duplicate requests | Idempotency keys with a per-key lock; revision checks on edits | `apps/api/test/scripts.test.ts` | Restore has no key |
 | Tampered or wrong uploads | Size and hash verified before an asset exists; verified bytes moved to a content-addressed key; type allow-list | `apps/api/test/assets.test.ts` | Real storage adapter and malware scan not built |

@@ -21,7 +21,7 @@ An owner can list credentials (`GET /v1/credentials`) with state (active, revoke
 
 ## What it deliberately does not do
 
-- **No sign-in for people.** There is no OIDC, no login page and no session cookie. People still use the test sign-in, which is off unless a server is built with it and is refused outright when `NODE_ENV=production`.
+- **People's sign-in exists in the server but is not connected to anything real.** See `people-sign-in.md`. There is no provider account, the studio has no sign-in page, and the production server entry does not yet read the settings. The test sign-in is still off unless a server is built with it and is refused outright when `NODE_ENV=production`.
 - **No first credential in production.** Only an owner can issue a credential, and an owner cannot sign in. Making the first one is a step for whoever runs the database, and I have not written or run it. This is the owner's decision, and the reason nothing is live.
 - **No audit trail of sign-ins.** Issue, revoke and disable are recorded (who and when) and "last used" is kept to the nearest five minutes. Individual sign-ins are not logged.
 - **No rate limiting or lock-out.** The secret is 256 random bits, so guessing is not the risk. Limits on request volume are a deployment question.

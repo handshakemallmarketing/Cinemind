@@ -275,3 +275,13 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-SC-R1 | A line tied to a saved character showed "Spoken by a saved character (abcd1234)" with no way to change it or to give a line to a character at all; the editor could only carry such a line through unchanged. | A "Spoken by" choice on every line, filled from the film's cast. | Three browser tests, each failing without its piece (shown). |
 | CM-SC-O1 | A line could be given to a character while still holding a typed speaker name, so it would have two answers to who speaks. | Choosing a character clears the typed name. | The test fails if the name is kept (shown). |
 | CM-SC-F1 | Not built: creating a character from this screen; showing a character's rights state beside the name; a check in the browser that a line has a speaker before saving (the server's message appears beside the line instead). | n/a | Open. |
+
+### People's sign-in, increment 27
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-SI-R1 | The state replay test first passed with the check removed, because the stand-in provider had already used the code up. | Test now offers a fresh valid code for the used or expired state, so only the state check can stop it. | Shown: both mutations now fail. |
+| CM-SI-R2 | The first return-address mutation removed only the length check, which proved nothing. | Mutation redone on the real rule. The database also refuses an unsafe address. | Shown. |
+| CM-SI-R3 | A director could list invitations in the mutation run without any test noticing, because the editor test was already stopped by access scope. | Added a director check. | Shown. |
+| CM-SI-O1 | The algorithm allow-list (RS256, ES256) is not the only thing refusing `none` and shared-secret tokens: key matching refuses them too. | Both kept. | Two layers; removing the first alone is not caught by a test. |
+| CM-SI-F1 | Not done: any real provider; studio sign-in page and company chooser; production entry point reading the settings; sending invitation email; audit trail of sign-ins; rate limiting beyond the open-attempt cap; owner ending another person's sessions; check that a chosen vendor reports `amr`. | n/a | Open. |

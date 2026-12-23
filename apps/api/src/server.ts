@@ -26,8 +26,12 @@ import { registerRightsConsent } from "./routes/rights-consent";
 import { rememberSession } from "./auth";
 import { looksLikeCredential, sessionForCredential } from "./credentials";
 import type { Storage } from "./storage";
+import type { Oidc } from "./oidc";
+import { registerPeopleHook } from "./people";
+import { registerPeopleAuth } from "./routes/people-auth";
 
-export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
+// `oidc` switches people's sign-in on; without it the sign-in routes answer that sign-in is not set up. `appOrigin` is the studio's own address.
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string }) {
   if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
@@ -38,6 +42,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     const s = await sessionForCredential(opts.pool, h);
     if (s) rememberSession(req, s);
   });
+  registerPeopleHook(app, opts.pool, { appOrigin: opts.appOrigin });
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err
       : err.code === "23505" ? new Problem(409, /revision|version_no/.test(err.constraint ?? "") ? "REVISION_CONFLICT" : "STATE_CONFLICT", "That change collided with another edit")
@@ -48,6 +53,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     if (p.status === 500) req.log.error(err);
     reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
   });
+  registerPeopleAuth(app, { ...ctx, oidc: opts.oidc });
   registerProjects(app, ctx);
   registerProjectLists(app, ctx);
   registerRegistryRoutes(app, ctx);
