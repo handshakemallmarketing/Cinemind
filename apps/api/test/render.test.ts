@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
@@ -11,7 +11,8 @@ import { FsStorage } from "../src/storage";
 import { buildPlan } from "../src/render";
 import { media, MIME } from "./media-fixtures";
 
-let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, store: FsStorage, A: string, B: string;
+class FlakyStore extends FsStorage { failImport = false; async importFile(t: string, p: string) { if (this.failImport) throw new Error("injected storage outage"); return super.importFile(t, p); } }
+let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, store: FlakyStore, A: string, B: string;
 const OWN = "00000000-0000-0000-0000-0000000000a1", ED = "00000000-0000-0000-0000-0000000000a2", LIM = "00000000-0000-0000-0000-0000000000a5", OB = "00000000-0000-0000-0000-0000000000b1";
 const call = (m: "GET" | "POST" | "PUT", url: string, who = OWN, payload?: object, t = A) => srv.inject({ method: m, url, headers: { authorization: `Bearer test:${t}:${who}` }, payload });
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -19,8 +20,8 @@ const rows = async (sql: string, p: unknown[] = []) => (await owner.query(sql, p
 let P: string, rev = 0;
 
 // Real media through the real upload and verification route, so the sources have genuine decoder evidence.
-async function source(format: "mp4" | "mp3" | "wav", seed: number) {
-  const bytes = media(format, seed), mime = MIME[format];
+async function source(format: "mp4" | "mp3" | "wav", seed: number, custom?: Buffer) {
+  const bytes = custom ?? media(format, seed), mime = MIME[format];
   const i = await call("POST", "/v1/assets/uploads", OWN, { mime, bytes: bytes.length, sha256: sha256(bytes) });
   await store.putBytes(i.json().object_key, bytes);
   const done = await call("POST", `/v1/assets/uploads/${i.json().upload_id}/complete`);
@@ -37,7 +38,7 @@ async function saveTimeline(tracks: object[], extra: object = {}) {
 const render = (n: number, who = OWN, body: object = {}, t = A) => call("POST", `/v1/projects/${P}/timeline/revisions/${n}/renders`, who, body, t);
 const probe = (path: string, args: string[]) => execFileSync("ffprobe", ["-v", "error", ...args, path], { encoding: "utf8" }).trim();
 // Mean colour of one frame of a film, to prove the right picture is at the right time.
-const pixel = (path: string, frame: number) => { const b = execFileSync("ffmpeg", ["-v", "error", "-i", path, "-vf", `select=eq(n\\,${frame}),scale=1:1`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1e6 }); return { r: b[0]!, g: b[1]!, b: b[2]! }; };
+const pixel = (path: string, frame: number, crop = "") => { const b = execFileSync("ffmpeg", ["-v", "error", "-i", path, "-vf", `select=eq(n\\,${frame}),${crop}scale=1:1`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1e6 }); return { r: b[0]!, g: b[1]!, b: b[2]! }; };
 const withFilm = async (key: string, fn: (p: string) => Promise<void> | void) => store.withLocalFile(key, async (p) => { await fn(p); });
 
 let red: Src, green: Src, tone: Src, wav: Src;
@@ -46,7 +47,7 @@ beforeAll(async () => {
   A = (await owner.query("INSERT INTO tenants(name) VALUES('A') RETURNING id")).rows[0].id;
   B = (await owner.query("INSERT INTO tenants(name) VALUES('B') RETURNING id")).rows[0].id;
   await owner.query("INSERT INTO members(tenant_id,principal_id,role) VALUES($1,$2,'owner'),($1,$3,'editor'),($1,$4,'director'),($5,$6,'owner')", [A, OWN, ED, LIM, B, OB]);
-  store = new FsStorage(mkdtempSync(join(tmpdir(), "cm-render-store-")));
+  store = new FlakyStore(mkdtempSync(join(tmpdir(), "cm-render-store-")));
   srv = await buildServer({ pool: app, allowTestSessions: true, storage: store });
   P = (await call("POST", "/v1/projects", OWN, { brief: "render" })).json().id;
   red = await source("mp4", 0); green = await source("mp4", 1); tone = await source("mp3", 2); wav = await source("wav", 3);
@@ -64,7 +65,12 @@ describe("the plan", () => {
     expect(a.args).toContain("$IN0"); expect(a.args).toContain("$OUT");
     expect(a.args.join(" ")).not.toMatch(/https?:|\/tmp|\/home|tcp|udp/);
     expect(a.args.filter((x, i) => a.args[i - 1] === "-protocol_whitelist")).toEqual(["file"]);
-    expect(a.args).toEqual(expect.arrayContaining(["-threads", "1", "+bitexact", "-map_metadata", "-1"]));
+    expect(a.args).toEqual(expect.arrayContaining(["+bitexact", "-map_metadata", "-1"]));
+    // File options apply only to the next file: every input and the output each need their own thread limit.
+    const at = (flag: string) => a.args.map((x, i) => (x === flag ? i : -1)).filter((i) => i >= 0);
+    for (const i of at("-i")) expect(a.args.slice(0, i).lastIndexOf("-threads")).toBeGreaterThan(a.args.slice(0, i).lastIndexOf("-i"));
+    const lastInput = Math.max(...at("-i")); const outThreads = at("-threads").filter((i) => i > lastInput);
+    expect(outThreads).toHaveLength(1); expect(a.args[outThreads[0]! + 1]).toBe("1"); expect(outThreads[0]!).toBeLessThan(a.args.indexOf("-c:v"));
   });
   it("refuses an empty, over-long or oversized render before any work", () => {
     expect(() => buildPlan(edl([]), 0, srcs)).toThrow(/nothing in it/);
@@ -158,6 +164,54 @@ describe("private render (CM-002 Phase G)", { timeout: 120_000 }, () => {
     writeFileSync(path, own.bytes); chmodSync(path, 0o400);
     const ok = await render(n, OWN, { rebuild: true }); expect(ok.json().status).toBe("succeeded");
     expect(ok.json().matches_original).toBeNull();   // the earlier attempt failed, so there is nothing to match yet
+  });
+
+  it("records a failed attempt when a source cannot be read or the film cannot be stored", async () => {
+    const own = await source("mp4", 5);
+    const n = await saveTimeline([{ kind: "video", name: "V", items: [clip(own)] }]);
+    const path = await store.withLocalFile(own.key, async (p) => p);
+    rmSync(path);
+    const gone = await render(n); expect(gone.statusCode).toBe(201);
+    expect(gone.json()).toMatchObject({ status: "failed", failure: "A source file could not be read from storage", output_sha256: null });
+    writeFileSync(path, own.bytes); chmodSync(path, 0o400);
+    store.failImport = true;
+    try {
+      const lost = await render(n); expect(lost.statusCode).toBe(201);
+      expect(lost.json()).toMatchObject({ status: "failed", failure: "The finished film could not be saved to storage", output_sha256: null });
+    } finally { store.failImport = false; }
+    expect(await rows("SELECT status FROM renders WHERE revision_no=$1 AND project_id=$2 ORDER BY created_at", [n, P])).toEqual([{ status: "failed" }, { status: "failed" }]);
+    expect((await render(n)).json().status).toBe("succeeded");
+  });
+
+  it("finds black picture from the combined picture, not from each track's own gaps", async () => {
+    // Picture ends at frame 12 but sound runs to 24: the last 12 frames are black, though no track reports a picture gap.
+    const tail = await saveTimeline([{ kind: "video", name: "V", items: [clip(red)] }, { kind: "audio", name: "A", items: [clip(tone, { start_frame: 12 })] }]);
+    const t = (await render(tail)).json();
+    expect(t.qc.find((c: { check: string }) => c.check === "black_picture")).toMatchObject({ status: "warn", detail: expect.stringMatching(/^12 frames are black/) });
+    // Two picture tracks cover each other's gaps: each track has a gap by itself but the film has none.
+    const layered = await saveTimeline([{ kind: "video", name: "A", items: [clip(red)] }, { kind: "video", name: "B", items: [clip(green, { start_frame: 12 })] }]);
+    expect((await call("GET", `/v1/projects/${P}/timeline/revisions/${layered}`)).json().warnings.filter((w: { code: string }) => w.code === "VIDEO_GAP").length).toBeGreaterThan(0);
+    const l = (await render(layered)).json();
+    expect(l.qc.find((c: { check: string }) => c.check === "black_picture")).toMatchObject({ status: "pass" });
+  });
+
+  it("keeps the display shape of video whose pixels are not square", async () => {
+    // 96x72 pixels with a 4:3 pixel shape displays as 128x72, which fills a 16:9 frame edge to edge.
+    const dir = mkdtempSync(join(tmpdir(), "cm-anamorphic-")), file = join(dir, "a.mp4");
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-bitexact", "-fflags", "+bitexact", "-f", "lavfi", "-i", "color=c=red:s=96x72:d=0.5:r=10", "-vf", "setsar=4/3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-flags:v", "+bitexact", file]);
+    expect(probe(file, ["-select_streams", "v:0", "-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0"])).toBe("4:3");
+    const wide = await source("mp4", 0, readFileSync(file));
+    const n = await saveTimeline([{ kind: "video", name: "V", items: [clip(wide)] }]);
+    const r = (await render(n)).json(); expect(r.status).toBe("succeeded");
+    const key = (await rows("SELECT output_key FROM renders WHERE id=$1", [r.id]))[0].output_key as string;
+    await withFilm(key, (p) => { const edge = pixel(p, 3, "crop=2:36:0:0,"); expect(edge.r).toBeGreaterThan(150); expect(edge.g + edge.b).toBeLessThan(80); });   // red reaches the left edge: no side bars
+  });
+
+  it("keeps a caption with blank lines in one cue, and never lets text end a cue early", async () => {
+    const n = await saveTimeline([{ kind: "video", name: "V", items: [clip(red)] }, { kind: "caption", name: "EN", items: [{ text: "Line one\r\n\r\nline two --> x", start_frame: 0, duration_frames: 5, language: "en" }] }]);
+    const full = (await call("GET", `/v1/projects/${P}/renders/${(await render(n)).json().id}`)).json();
+    expect(full.captions.en).toBe("WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.208\nLine one\nline two --&gt; x\n");
+    expect(full.captions.en.trim().split("\n\n")).toHaveLength(2);   // the header and exactly one cue
   });
 
   it("hands out a private short-lived link only to people on the project, and not for a film that failed its checks", async () => {

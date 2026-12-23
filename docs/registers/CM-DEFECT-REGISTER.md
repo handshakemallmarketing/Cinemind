@@ -164,3 +164,13 @@ The private render, technical quality control and the 60-second Elmina fixture a
 
 Policy: `private_render` is a new action (owner, director, editor). `private_export` (final export) stays ineligible. Limits and the isolation caveat are in `docs/security/private-render.md`. The 60-second Elmina fixture is not built; M2 remains NOT CERTIFIED.
 
+### Follow-ups from the Codex review of 0d3982f
+
+| ID | Evidence | Correction | Verification |
+|---|---|---|---|
+| CM-PG-R12 | A missing or unreadable source file, or a storage failure after FFmpeg finished, escaped as an HTTP 500 and no attempt was recorded. | Source reads and storing the output are caught and recorded as failed attempts with a plain reason. | `render.test.ts` removes a stored file and injects a storage outage (fails without the fix). |
+| CM-PG-R13 | The single `-threads 1` sat before the first input, so it did not limit the encoder or later inputs; the recorded `threads: 1` was not true. | Each input and the output now carry their own thread limit. | `render.test.ts` checks the placement in the plan (fails without the fix). |
+| CM-PG-R14 | The black-picture check summed per-track gap warnings, missing trailing black after the picture ended and wrongly counting gaps another picture track covers. | Black frames are computed from the combined coverage of all picture tracks over the film's length. | `render.test.ts` (fails without the fix). |
+| CM-PG-R15 | Video with non-square pixels was squeezed because the pixel shape was reset without first applying it. | Pixels are made square at the source's display shape before the picture is fitted into the frame. | `render.test.ts` renders a 4:3-pixel clip and checks it reaches the frame edge (fails without the fix). |
+| CM-PG-R16 | A caption with a blank line was cut short in the WebVTT file, because a blank line ends a cue. | Line breaks are normalized and blank lines dropped inside a cue; `<`, `>` and `&` stay escaped, so `-->` cannot appear in cue text. | `render.test.ts` (fails without the fix). |
+

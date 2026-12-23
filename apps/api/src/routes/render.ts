@@ -5,7 +5,7 @@ import { Problem } from "../problem";
 import { decisionTime } from "../rights";
 import { evaluate, record } from "../policy";
 import { unverifiedAmong } from "../media-evidence";
-import { captionFiles, buildPlan, decoderVersion, dropDir, hashFile, PROFILE, renderFiles, RenderRefused, workDir, type Built } from "../render";
+import { blackFramesOf, captionFiles, buildPlan, decoderVersion, dropDir, hashFile, PROFILE, renderFiles, RenderRefused, workDir, type Built } from "../render";
 import type { Storage } from "../storage";
 import type { Edl, SourceRecord, Warning } from "../timeline";
 import { authorizeProject, requireSession, type Ctx } from "./projects";
@@ -69,18 +69,26 @@ export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage)
         const open = async (k: number): Promise<Built> => {
           if (k === plan.inputs.length) {
             const hasAudio = rev.edl.tracks.some((t) => t.kind === "audio" && t.items.length > 0);
-            return renderFiles(plan, paths, dir, rev.warnings, hasAudio);
+            return renderFiles(plan, paths, dir, blackFramesOf(rev.edl, rev.duration_frames), hasAudio);
           }
           const input = plan.inputs[k]!, key = keys.get(input.versionId)!;
-          return storage.withLocalFile(key, async (path) => {
-            const want = rev.sources.find((x) => x.asset_version_id.toLowerCase() === input.versionId)!.sha256;
-            if ((await hashFile(path)) !== want) return { ok: false, failure: "A source file does not match the checksum saved with this revision" } as Built;
-            paths.push(path); return open(k + 1);
-          });
+          // Reading a source can fail (missing or unreadable file); that is a recorded failure, never a lost attempt.
+          let inner: Built | undefined;
+          try {
+            await storage.withLocalFile(key, async (path) => {
+              const want = rev.sources.find((x) => x.asset_version_id.toLowerCase() === input.versionId)!.sha256;
+              if ((await hashFile(path)) !== want) { inner = { ok: false, failure: "A source file does not match the checksum saved with this revision" }; return; }
+              paths.push(path); inner = await open(k + 1);
+            });
+          } catch { return { ok: false, failure: "A source file could not be read from storage" } as Built; }
+          return inner ?? ({ ok: false, failure: "A source file could not be read from storage" } as Built);
         };
         return open(0);
-      });
-      if (built.ok) stored = await storage.importFile(s.tenantId, built.path);
+      }).catch((): Built => ({ ok: false, failure: "The render could not be completed" }));
+      if (built.ok) {
+        try { stored = await storage.importFile(s.tenantId, built.path); }
+        catch { built = { ok: false, failure: "The finished film could not be saved to storage" }; }
+      }
     } finally { await dropDir(dir); }
 
     // 3. Keep the outcome, success or not.

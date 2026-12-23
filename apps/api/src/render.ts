@@ -45,7 +45,7 @@ export function buildPlan(edl: Edl, durationFrames: number, sources: Source[]): 
   let last = "base0";
   video.forEach((it, n) => {
     const id = it.asset_version_id.toLowerCase(), k = order.indexOf(id), j = vSeen.get(id) ?? 0; vSeen.set(id, j + 1);
-    f.push(`[v${k}_${j}]trim=start_frame=${it.src_in_frame}:end_frame=${it.src_out_frame},setpts=PTS-STARTPTS+${it.start_frame}/(24*TB),scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[c${n}]`);
+    f.push(`[v${k}_${j}]trim=start_frame=${it.src_in_frame}:end_frame=${it.src_out_frame},setpts=PTS-STARTPTS+${it.start_frame}/(24*TB),scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[c${n}]`);
     const end = it.start_frame + (it.src_out_frame - it.src_in_frame);
     f.push(`[${last}][c${n}]overlay=eof_action=pass:enable='between(n,${it.start_frame},${end - 1})'[o${n}]`);
     last = `o${n}`;
@@ -69,10 +69,11 @@ export function buildPlan(edl: Edl, durationFrames: number, sources: Source[]): 
   const filter = f.join(";\n");
   const inputs = order.map((id) => ({ versionId: id, mime: mime.get(id)! }));
   const args = [
-    "-v", "error", "-nostdin", "-y", "-threads", "1", "-filter_complex_threads", "1",
-    ...inputs.flatMap((_, k) => ["-protocol_whitelist", "file", "-f", demuxerFor(inputs[k]!.mime)!, "-i", `$IN${k}`]),
+    "-v", "error", "-nostdin", "-y", "-filter_complex_threads", "1",
+    // File options apply only to the next file, so every input gets its own decoder limit and the output gets the encoder limit below.
+    ...inputs.flatMap((_, k) => ["-threads", "1", "-protocol_whitelist", "file", "-f", demuxerFor(inputs[k]!.mime)!, "-i", `$IN${k}`]),
     "-filter_complex", filter, "-map", "[vout]", "-map", "[aout]", "-frames:v", String(durationFrames),
-    "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "24", "-g", "24", "-bf", "2",
+    "-threads", "1", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "24", "-g", "24", "-bf", "2",
     "-c:a", "aac", "-b:a", "160k", "-ar", String(AUDIO_RATE), "-ac", "2",
     "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact", "-map_metadata", "-1", "-movflags", "+faststart", "-f", "mp4", "$OUT",
   ];
@@ -86,7 +87,16 @@ export type Check = { check: string; status: "pass" | "warn" | "fail"; detail: s
 export type Built = { ok: true; path: string; probe: MediaProbe; decoder: string; checks: Check[]; qc_status: "pass" | "warn" | "fail" } | { ok: false; failure: string };
 
 // Runs FFmpeg on already-located source files and checks what came out. `dir` is a private working folder.
-export async function renderFiles(plan: Plan, inputPaths: string[], dir: string, edlWarnings: { code: string; frames?: number }[], hasAudioClips: boolean): Promise<Built> {
+// Frames of the finished film that no picture clip covers, across all video tracks together.
+export function blackFramesOf(edl: Edl, durationFrames: number): number {
+  const spans = items(edl, "video").map((it) => [Math.max(0, it.start_frame), Math.min(durationFrames, it.start_frame + (it.src_out_frame - it.src_in_frame))] as const)
+    .filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  let covered = 0, reach = 0;
+  for (const [a, b] of spans) { const from = Math.max(a, reach); if (b > from) { covered += b - from; reach = b; } }
+  return durationFrames - covered;
+}
+
+export async function renderFiles(plan: Plan, inputPaths: string[], dir: string, blackFrames: number, hasAudioClips: boolean): Promise<Built> {
   const out = join(dir, "render.mp4");
   const args = plan.args.map((a) => a.startsWith("$IN") ? `file:${inputPaths[Number(a.slice(3))]}` : a === "$OUT" ? out : a);
   try { await sandboxed("ffmpeg", args, { timeoutMs: LIMITS.timeoutMs, cpuSeconds: LIMITS.cpuSeconds, fsizeBytes: LIMITS.maxOutputBytes, cwd: dir }); }
@@ -119,8 +129,7 @@ export async function renderFiles(plan: Plan, inputPaths: string[], dir: string,
       else checks.push({ check: "audio_level", status: "pass", detail: `Peak ${max} dB` });
     } catch (e) { checks.push({ check: "audio_level", status: "warn", detail: `The sound level could not be measured: ${tail(e)}` }); }
   }
-  const black = edlWarnings.filter((w) => w.code === "VIDEO_GAP" || w.code === "NO_PICTURE");
-  checks.push(black.length ? { check: "black_picture", status: "warn", detail: `${black.reduce((n, w) => n + (w.frames ?? 0), 0)} frames are black because the picture track has gaps` } : { check: "black_picture", status: "pass", detail: "The picture track has no gaps" });
+  checks.push(blackFrames > 0 ? { check: "black_picture", status: "warn", detail: `${blackFrames} frames are black because no picture covers them` } : { check: "black_picture", status: "pass", detail: "Picture covers every frame" });
   const qc_status = checks.some((c) => c.status === "fail") ? "fail" : checks.some((c) => c.status === "warn") ? "warn" : "pass";
   return { ok: true, path: out, probe, decoder: verdict.decoder, checks, qc_status };
 }
@@ -134,10 +143,12 @@ const stamp = (frames: number) => {
   const ms = Math.round(frames * 1000 / 24), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
 };
+// A blank line ends a WebVTT cue and "-->" is a timing marker, so line breaks are normalized, blank lines dropped and < > & escaped.
+const cueText = (t: string) => t.replace(/\r\n?/g, "\n").replace(/\n(?:[ \t]*\n)+/g, "\n").trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 // Captions are delivered beside the film as WebVTT, one file per language. They are not burned into the picture.
 export function captionFiles(edl: Edl): Record<string, string> {
   const by = new Map<string, CaptionItem[]>();
   for (const t of edl.tracks) if (t.kind === "caption") for (const it of t.items as unknown as CaptionItem[]) by.set(it.language, [...(by.get(it.language) ?? []), it]);
   return Object.fromEntries([...by.keys()].sort().map((lang) => [lang, "WEBVTT\n\n" + by.get(lang)!.sort((a, b) => a.start_frame - b.start_frame || a.text.localeCompare(b.text))
-    .map((c, i) => `${i + 1}\n${stamp(c.start_frame)} --> ${stamp(c.start_frame + c.duration_frames)}\n${c.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}\n`).join("\n")]));
+    .map((c, i) => `${i + 1}\n${stamp(c.start_frame)} --> ${stamp(c.start_frame + c.duration_frames)}\n${cueText(c.text)}\n`).join("\n")]));
 }
