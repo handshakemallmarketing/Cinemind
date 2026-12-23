@@ -98,4 +98,12 @@ Increment 3 `49d46cbaa70341c2f5566b2cb6bda801cf545fe8` GitHub Actions [510668690
 | CM-J68 | PF | Open a screen with nothing saved, or a project that is not there | Plain statement of what is missing; project not shown | PASS `studio.spec.ts` |
 | CM-J69 | PF | Open every screen at phone width | No sideways scrolling of the page | PASS `studio.spec.ts` |
 | CM-J70 | PF | Ask for a film that failed, never rendered, belongs to another company or no longer matches its record | Refused with a plain reason; no film bytes sent | PASS `render.test.ts` |
+| CM-J71 | PE | Reword a line of dialogue and save | A new screenplay revision; the message says how many specified shots the change touches | PASS `editing.spec.ts` |
+| CM-J72 | PE | Save a scene with no heading | Refused beside the box and in a list that names scene and field; nothing saved | PASS `editing.spec.ts` |
+| CM-J73 | PE | Remove a scene | Asked first, with what goes; nothing saved until confirmed | PASS `editing.spec.ts` |
+| CM-J74 | PE | Save after someone else saved first | Told so; the writer's text stays on screen | PASS `editing.spec.ts` |
+| CM-J75 | PE | Add a shot, enter a length in seconds, change a shot | Frames and timecode shown as typed; zero refused beside the box; each change a new version | PASS `editing.spec.ts` |
+| CM-J76 | PE | Reword a caption, add one, save | A new timeline revision; the new caption starts where the last ends; one with no words refused before saving | PASS `editing.spec.ts` |
+| CM-J77 | PE | Give a clip a length of zero | Refused beside the box; nothing saved | PASS `editing.spec.ts` |
+| CM-J78 | PE | Open an older timeline revision | Cannot be edited; says so | PASS `editing.spec.ts` |
 

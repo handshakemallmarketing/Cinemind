@@ -4,6 +4,7 @@ import { api } from "../../../../components/api";
 import { FPS, plural, short, timecode, when } from "../../../../components/format";
 import { useLoad } from "../../../../components/useLoad";
 import type { Job } from "../../../../components/JobChip";
+import { TimelineEditor } from "../../../../components/TimelineEditor";
 
 type Item = { id: string; label?: string; asset_version_id?: string; src_in_frame?: number; src_out_frame?: number; start_frame: number; take_id?: string; gain_db?: number; text?: string; duration_frames?: number; language?: string };
 type Track = { id: string; kind: "video" | "audio" | "caption"; name: string; items: Item[] };
@@ -24,7 +25,7 @@ export default function TimelinePage({ params }: { params: Promise<{ id: string 
   const { id } = use(params);
   const [pick, setPick] = useState<number | null>(null);
   const [chosen, setChosen] = useState<{ track: Track; item: Item; color: string } | null>(null);
-  const [status, setStatus] = useState(""), [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(""), [busy, setBusy] = useState(false), [editing, setEditing] = useState(false), [note, setNote] = useState("");
   const { data, error, loading, reload } = useLoad(async () => {
     const list = await api<{ revision_no: number }[]>(`/v1/projects/${id}/timeline/revisions`);
     if (list.length === 0) return null;
@@ -64,8 +65,11 @@ export default function TimelinePage({ params }: { params: Promise<{ id: string 
         const total = Math.max(1, rev.duration_frames);
         const pos = (f: number) => `${(f / total) * 100}%`;
         audioSeen = 0;
+        const latest = rev.revision_no === list[list.length - 1];
+        if (editing && latest) return <TimelineEditor projectId={id} rev={rev} onCancel={() => { setEditing(false); reload(); }} onSaved={(n) => { setNote(n); setEditing(false); setChosen(null); setPick(null); reload(); }} />;
         return (
           <>
+            {note && <p className="good" role="status">{note}</p>}
             <div className="pick">
               <label>Revision{" "}
                 <select value={rev.revision_no} onChange={(e) => { setChosen(null); setPick(Number(e.target.value)); }}>
@@ -74,6 +78,7 @@ export default function TimelinePage({ params }: { params: Promise<{ id: string 
               </label>
               <span className="mono">{timecode(rev.duration_frames)} at {rev.edl.fps} frames per second, {rev.edl.width}x{rev.edl.height}</span>
               <button className="act" onClick={render} disabled={busy}>Render this revision</button>
+              {latest ? <button className="quiet" onClick={() => { setNote(""); setEditing(true); }}>Edit this timeline</button> : <span className="note">Only the latest revision can be edited. Open it to make changes.</span>}
             </div>
             <p role="status" aria-live="polite">{status}</p>
             <p className="note">Saved {when(rev.created_at)}. Fingerprint <span className="mono">{short(rev.edl_hash)}</span>.{cmp && (cmp.same ? ` Identical to revision ${rev.revision_no - 1}.` : ` Since revision ${rev.revision_no - 1}: ${plural(cmp.items.added.length, "clip")} added, ${plural(cmp.items.removed.length, "clip")} removed, ${plural(cmp.items.changed.length + cmp.items.retimed.length + cmp.items.moved_track.length, "clip")} changed.`)}</p>

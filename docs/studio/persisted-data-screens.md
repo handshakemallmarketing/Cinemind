@@ -23,8 +23,16 @@ Anything simulated or placeholder is **hatched**, a diagonal test-pattern textur
 ## Development server
 The dev API now runs a worker loop for simulated jobs so the shot board shows finished takes. It can reach only the simulated provider, whose spend ceiling is zero. A browser test can name the media folder (`DEV_STORE_DIR`) so it can place placeholder media where the API reads it; that folder is emptied at every start of the isolated dev server.
 
+## Editing
+
+- **Screenplay.** Scenes, beats and lines can be added, reworded, reordered and removed. Each keeps its ID, so history, approvals and the count of affected shots stay right. Saving makes a new revision; removing anything asks first and says what goes. A line spoken by a saved character keeps that character.
+- **Shots.** A shot can be added to a scene, and a shot's length (typed in seconds, shown as frames and timecode) and instructions changed. Each change is a new version.
+- **Timeline.** Start, length, loudness and captions can be changed on the latest revision and removed items confirmed. Saving makes the next revision; older ones are unchanged. Only the latest can be edited.
+- Every form shows the server's complaint beside the box and in one list that links to it. A save that lost a race to someone else keeps the writer's changes on screen. Unsaved changes warn before the page is closed.
+- Checks run in the browser first, and the server checks again; the browser's own pop-up checks are turned off so our messages are the ones people see.
+
 ## What this does not do
-- No editing screens for the screenplay, shots or timeline. These are still saved through the API.
+- Editing is limited (see below). Adding picture or sound to a timeline, moving a clip to another track, moving a shot to another scene, and choosing a saved character for a line are still done through the API.
 - The film is fetched whole and played from memory. It suits placeholder and short films; a storage adapter with browser links is the way to watch a long one.
 - Sign-in is still the development session. Real authentication, service identities and revocation are not built.
 - Nothing here changes what M2 certification needs. M2 is still NOT CERTIFIED.

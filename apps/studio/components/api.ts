@@ -5,7 +5,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { "content-type": "application/json", ...(process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_DEV_SESSION ? { authorization: `Bearer ${process.env.NEXT_PUBLIC_DEV_SESSION}` } : {}), ...(init.headers ?? {}) },
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error((body as any).title ?? "Request failed"), { code: (body as any).code, detail: (body as any).detail });
+  if (!r.ok) throw Object.assign(new Error((body as any).title ?? "Request failed"), { code: (body as any).code, detail: (body as any).detail, problems: (body as any).problems as { path: string; message: string }[] | undefined });
   return body as T;
 }
 

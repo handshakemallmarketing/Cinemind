@@ -88,3 +88,21 @@ video { max-width: 100%; background: #000; border: 1px solid var(--ink); }
   .two { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: no-preference) { button.act { transition: opacity .15s; } }
+
+/* Editing */
+.field { display: flex; flex-direction: column; gap: 2px; margin: 0 0 8px; max-width: 64ch; }
+.field.narrow { max-width: 14ch; }
+.field label { font-size: .85rem; color: var(--ink-2); }
+.field input, .field textarea { border: 1px solid var(--ink-2); border-radius: 3px; padding: 5px 8px; background: #fff; color: var(--ink); }
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] { border-color: var(--bad); border-width: 2px; }
+.field-error { color: var(--bad); font-size: .85rem; }
+.error ul { margin: 6px 0 0; padding-left: 18px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.edit-scene { background: var(--panel); border: 1px solid var(--rule); padding: 12px 16px; margin: 0 0 16px; max-width: 820px; }
+.edit-beat { border-left: 3px solid var(--rule); padding-left: 12px; margin: 12px 0; }
+.edit-line { border-left: 3px solid var(--rule); padding-left: 12px; margin: 8px 0 8px 12px; }
+.edit-scene h2, .edit-beat h3, .edit-line h4 { margin: 0 0 6px; font-size: 1rem; }
+button.danger { background: transparent; border: 1px solid var(--bad); color: var(--bad); border-radius: 4px; padding: 5px 10px; cursor: pointer; }
+.confirm { border: 2px solid var(--ink); background: var(--panel); padding: 12px 16px; max-width: 64ch; margin: 12px 0; }
+.good { border-left: 4px solid var(--good); padding: 8px 12px; background: var(--panel); max-width: 72ch; }
+.inline-form { background: var(--panel); border: 1px solid var(--rule); padding: 10px 14px; margin: 6px 0; max-width: 560px; }
