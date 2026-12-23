@@ -1,7 +1,9 @@
 // Dev builds read the session from NEXT_PUBLIC_DEV_SESSION; real sign-in replaces this later.
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  // The server refuses a request that says it is JSON but has no body, so a change with nothing to send sends an empty object.
   const r = await fetch(`/api${path}`, {
     ...init,
+    body: init.body === undefined && init.method && init.method !== "GET" ? "{}" : init.body,
     headers: { "content-type": "application/json", "x-cinemind-request": "1", ...(process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_DEV_SESSION ? { authorization: `Bearer ${process.env.NEXT_PUBLIC_DEV_SESSION}` } : {}), ...(init.headers ?? {}) },
   });
   const body = await r.json().catch(() => ({}));

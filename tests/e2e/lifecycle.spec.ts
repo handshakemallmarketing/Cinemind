@@ -27,8 +27,10 @@ test("create a project, edit the script, reload, restore the first version (AT-0
 
 test("the editor can be reached and used from the keyboard only", async ({ page }) => {
   await page.goto("/projects");
-  await page.keyboard.press("Tab"); // skip link
+  // The skip link comes first, then the top bar's links; the box must be reached within a few presses and in that order.
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+  for (let i = 0; i < 4 && !(await page.getByLabel("New production brief").evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
   await expect(page.getByLabel("New production brief")).toBeFocused();
   await page.keyboard.type("Keyboard film");
   await page.keyboard.press("Enter");

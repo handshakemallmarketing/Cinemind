@@ -159,3 +159,20 @@ test("a server that cannot be reached is reported, with a way to try again", asy
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("navigation", { name: "Account" })).toContainText("Alpha Films (owner)");
 });
+
+test("the People link is for owners, and an editor who opens the page is told it is for owners", async ({ page }) => {
+  await answerMe(page, () => me({ active: B, companies: [company(B, "Beta Studio", "editor")] }));
+  await page.route("**/api/v1/invitations", (r) => problem(r, 403, "FORBIDDEN", "Your role cannot do this", "Needs one of: owner"));
+  await page.goto("/projects");
+  await expect(page.getByRole("navigation", { name: "Account" })).toContainText("Beta Studio (editor)");
+  await expect(page.getByRole("link", { name: "People" })).toHaveCount(0);
+  await page.goto("/team");
+  await expect(page.locator("main [role=alert]")).toContainText("Only owners can invite people.");
+  await expect(page.getByRole("button", { name: "Create invitation" })).toHaveCount(0);
+});
+
+test("an owner sees the People link", async ({ page }) => {
+  await answerMe(page, () => me({ active: A, companies: [company(A, "Alpha Films", "owner")] }));
+  await page.goto("/projects");
+  await expect(page.getByRole("link", { name: "People" })).toHaveAttribute("href", "/team");
+});

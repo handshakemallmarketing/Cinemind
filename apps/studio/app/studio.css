@@ -114,3 +114,8 @@ button.linkish { background: none; border: 0; padding: 2px 0; color: var(--blue)
 a.act { display: inline-block; background: var(--blue); color: var(--blue-ink); border-radius: 4px; padding: 7px 14px; text-decoration: none; }
 .panel { max-width: 40rem; margin: 24px auto; padding: 0 20px; }
 ul.plain { list-style: none; padding: 0; display: grid; gap: 10px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.indent { margin-left: 22px; }
+.field legend { font-size: .85rem; color: var(--ink-2); padding: 0; }
+.field fieldset label, fieldset.field label { font-size: 1rem; color: var(--ink); display: block; }
+code { overflow-wrap: anywhere; }

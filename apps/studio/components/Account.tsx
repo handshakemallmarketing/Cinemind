@@ -32,13 +32,14 @@ const refresh = () => window.location.reload();
 export function AccountBar() {
   const { state, switching, setSwitching } = useAccount();
   const [error, setError] = useState("");
-  if (DEV) return <span className="account note">Development session</span>;
+  if (DEV) return <nav className="account" aria-label="Account"><a href="/team">People</a><span className="note">Development session</span></nav>;
   if (state.phase !== "in") return null;
   const active = state.me.companies.find((c) => c.tenant_id === state.me.active_tenant_id);
   const out = async () => { try { await api("/v1/auth/sign-out", { method: "POST" }); refresh(); } catch (e) { setError((e as Error).message); } };
   return (
     <nav className="account" aria-label="Account">
       {active && <span>{active.name} <span className="note">({active.role})</span></span>}
+      {active?.role === "owner" && <a href="/team">People</a>}
       <button type="button" className="linkish" aria-pressed={switching} onClick={() => setSwitching(!switching)}>{switching ? "Stay here" : "Switch company"}</button>
       <button type="button" className="linkish" onClick={out}>Sign out</button>
       {error && <span className="field-error" role="alert">{error}</span>}

@@ -293,3 +293,11 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-SS-O1 | A person who is the only member of a company where a second step is owed is placed in it automatically at sign-in, so the first screen would otherwise be an API refusal. | The studio checks this and shows a "needs a second sign-in step" screen with Sign in again and Choose another company. | Shown by a test that fails without it. |
 | CM-SS-O2 | The tests' own canned replies first had the wrong shape for the project list and crashed the page; the browser's route announcer also has role alert, so alerts are pinned to the page's own main area. | Fixed in the tests. Not a product defect. | n/a |
 | CM-SS-F1 | Not done: a browser test that goes through a real provider's page; a "you were signed out" notice when a session ends mid-use (the next request answers 401 and the page shows its own error); showing the invitation code for owners to create or withdraw invitations (the API exists, the screen does not); a screen to see open invitations. | n/a | Open. |
+
+### Owner's invitation screens, increment 29
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-IS-R1 | **A real defect in increment 28.** A change sent with no body (Sign out, and now Withdraw) went to the server marked as JSON with nothing in it, which Fastify refuses with a 400. Sign out would have failed against a real server; my increment 28 tests answered it with canned replies, so they could not see it. | The studio's request helper sends an empty object when a change has nothing to send. | Found by the new withdraw test against the real dev server; the test fails without the fix (shown). Sign out itself is still only tested with canned replies. |
+| CM-IS-O1 | Two behaviours first escaped the tests: a failed attempt leaving the earlier code on screen, and the box keeping the typed address after success. | One test added for both. | Shown. |
+| CM-IS-F1 | Not built: which films an invitation grants; edit or resend; a list of current members and removing one; an email to the invitee. | n/a | Open. |
