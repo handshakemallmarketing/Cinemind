@@ -220,4 +220,31 @@ describe("legacy and unverified media", () => {
     expect((await srv.inject({ method: "POST", url: `/v1/asset-versions/${l.versionId}/reverify`, headers: auth(B, PB) })).statusCode).toBe(404);
     expect((await srv.inject({ method: "GET", url: `/v1/asset-versions/${l.versionId}/verification`, headers: auth(B, PB) })).statusCode).toBe(404);
   });
+
+  it("stops counting a character approval when a reference later fails its media check, and refuses a new one", async () => {
+    const proj = (await srv.inject({ method: "POST", url: "/v1/projects", headers: { ...auth(A, PA), "idempotency-key": "p-media2" }, payload: { brief: "media drift" } })).json();
+    const actor = (await srv.inject({ method: "POST", url: "/v1/actors", headers: auth(A, PA), payload: { identity_type: "synthetic", name: "S" } })).json().id;
+    const ch = (await srv.inject({ method: "POST", url: `/v1/projects/${proj.id}/characters`, headers: auth(A, PA), payload: { actor_id: actor, role_name: "Keeper" } })).json().id;
+    const ref = await assetVersion(owner, A);
+    expect((await srv.inject({ method: "POST", url: "/v1/rights", headers: auth(A, PA), payload: { subject: { kind: "asset_version", id: ref }, source: "licence" } })).statusCode).toBe(201);
+    const dna = (await srv.inject({ method: "POST", url: `/v1/characters/${ch}/dna-versions`, headers: auth(A, PA), payload: { base_version: 0, manifest: { hair: "short" }, reference_asset_version_ids: [ref] } })).json();
+    const hash = (await owner.query("SELECT hash FROM artifact_versions WHERE id=$1", [dna.version_id])).rows[0].hash;
+    const approve = () => srv.inject({ method: "POST", url: "/v1/approvals", headers: auth(A, PA), payload: { subject_version_id: dna.version_id, hash, decision: "APPROVED" } });
+    const first = await approve(); expect(first.statusCode).toBe(201);
+    const list = () => srv.inject({ method: "GET", url: `/v1/artifact-versions/${dna.version_id}/approvals`, headers: auth(A, PA) });
+    expect((await list()).json()[0].current).toBe(true);
+    await owner.query("INSERT INTO media_verifications(tenant_id,asset_version_id,object_key,status,reason) SELECT tenant_id,id,object_key,'rejected','re-check failed' FROM asset_versions WHERE id=$1", [ref]);
+    expect((await list()).json()[0].current).toBe(false);
+    const again = await approve();
+    expect(again.statusCode).toBe(409);
+    expect(again.json().uncleared).toEqual([{ subject: { kind: "asset_version", id: ref }, reason: "media_unverified" }]);
+  });
+  it("answers a repeated completion of a pre-migration upload with a clear conflict, not a 500", async () => {
+    const data = media("png", 45), key = `tenant/${A}/${"00000000-0000-4000-8000-000000000045"}`;
+    const id = (await owner.query("INSERT INTO upload_intents(tenant_id,mime,bytes,sha256,object_key,status) VALUES ($1,'image/png',$2,$3,$4,'done') RETURNING id", [A, data.length, sha(data), key])).rows[0].id;
+    const r = await complete(id);
+    expect(r.statusCode).toBe(409);
+    expect(r.json().code).toBe("STATE_CONFLICT");
+  });
 });
+

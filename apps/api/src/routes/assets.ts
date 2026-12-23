@@ -142,6 +142,8 @@ export function registerAssets(app: FastifyInstance, ctx: Ctx, storage: Storage)
 // The committed answer for a finished intent, or null while it is still open.
 async function replayOf(c: import("pg").PoolClient, u: { status: string; failure_reason: string | null; asset_version_id: string | null; id: string }) {
   if (u.status === "done") {
+    // Completed before migration 0014 recorded the result; 0016 backfills what can be matched.
+    if (!u.asset_version_id) throw new Problem(409, "STATE_CONFLICT", "This upload finished before results were recorded", "Look the file up in your assets instead of completing it again.");
     const a = await c.query("SELECT asset_id FROM asset_versions WHERE id=$1", [u.asset_version_id]);
     return { state: "done" as const, asset_id: a.rows[0].asset_id as string, asset_version_id: u.asset_version_id as string, fresh: false };
   }

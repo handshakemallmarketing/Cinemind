@@ -34,6 +34,7 @@ beforeAll(async () => {
     const sha = createHash("sha256").update(`legacy image ${tenant}`).digest("hex");
     const v = (await owner.query("INSERT INTO asset_versions(tenant_id,asset_id,object_key,sha256,bytes,mime) VALUES($1,$2,$3,$4,12,'image/png') RETURNING id", [tenant, asset, `tenant/${tenant}/blobs/${sha}`, sha])).rows[0].id;
     legacyAssets.push({ id: v, tenant_id: tenant });
+    await owner.query("INSERT INTO upload_intents(tenant_id,mime,bytes,sha256,object_key,status) VALUES($1,'image/png',12,$2,$3,'done')", [tenant, sha, `tenant/${tenant}/00000000-0000-4000-8000-000000000001`]);
     const project = (await owner.query("INSERT INTO projects(tenant_id,brief) VALUES($1,'legacy project') RETURNING id", [tenant])).rows[0].id;
     const script = (await owner.query("INSERT INTO scripts(tenant_id,project_id) VALUES($1,$2) RETURNING id", [tenant, project])).rows[0].id;
     const scene = (await owner.query("INSERT INTO scenes(tenant_id,project_id,position) VALUES($1,$2,1) RETURNING id", [tenant, project])).rows[0].id;
@@ -87,5 +88,7 @@ describe("CM-D09: populated M1 upgrade", () => {
       expect((await owner.query("SELECT id FROM asset_versions WHERE id=$1 AND tenant_id=$2", [a.id, a.tenant_id])).rowCount).toBe(1);
     }
     expect((await owner.query("SELECT count(*)::int n FROM media_verifications")).rows[0].n).toBe(legacyAssets.length);
+    // Finished uploads from before 0014 are linked to the one asset version made from their content.
+    for (const a of legacyAssets) expect((await owner.query("SELECT asset_version_id FROM upload_intents WHERE tenant_id=$1", [a.tenant_id])).rows[0].asset_version_id).toBe(a.id);
   });
 });

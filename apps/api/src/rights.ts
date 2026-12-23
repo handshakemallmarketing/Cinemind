@@ -1,3 +1,4 @@
+import { unverifiedAmong } from "./media-evidence";
 import type { PoolClient } from "pg";
 import { Problem } from "./problem";
 
@@ -71,7 +72,7 @@ export async function insertRights(c: PoolClient, tenantId: string, principalId:
   return r.rows[0].id as string;
 }
 
-export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "no_references" };
+export type Uncleared = { subject: { kind: Subject["kind"] | "version"; id: string }; reason: "no_valid_rights" | "no_references" | "media_unverified" };
 
 // What stops an identity version from being approved or counted as approved. Other kinds of version are never held up by rights.
 export async function unclearedFor(c: PoolClient, artifactVersionId: string, now: Date, excludeRightsId: string | null = null, approvalId: string | null = null): Promise<Uncleared[]> {
@@ -83,7 +84,10 @@ export async function unclearedFor(c: PoolClient, artifactVersionId: string, now
   const out: Uncleared[] = [];
   const refs = await c.query("SELECT asset_version_id FROM identity_version_refs WHERE identity_version_id = $1 ORDER BY asset_version_id", [iv.rows[0].id]);
   if (refs.rowCount === 0) out.push({ subject: { kind: "version", id: artifactVersionId }, reason: "no_references" });
+  // A reference whose media failed or lost its decoding check cannot back an approval, even on a DNA version saved earlier.
+  const unverified = new Set(await unverifiedAmong(c, refs.rows.map((r) => r.asset_version_id as string)));
   for (const r of refs.rows) {
+    if (unverified.has(r.asset_version_id)) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "media_unverified" });
     if (!(await cleared({ kind: "asset_version", id: r.asset_version_id }))) out.push({ subject: { kind: "asset_version", id: r.asset_version_id }, reason: "no_valid_rights" });
   }
   if (iv.rows[0].identity_type === "licensed" && !(await cleared({ kind: "actor", id: iv.rows[0].actor_id }))) {
