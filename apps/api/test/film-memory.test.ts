@@ -110,6 +110,16 @@ describe("Film Memory (CM-002 Phase C)", () => {
     expect((await state(late)).state.find((x: { attribute: string; value: string }) => x.attribute === "weather").value).toBe("dry");
   });
 
+  it("lets a replacement be withdrawn when the fact it replaced was already rejected", async () => {
+    // Codex review of f673431: the older fact cannot come back, so another approved fact must not block the withdrawal.
+    const a = await fact("wardrobe_condition", "dry", 70);
+    const b = await fact("wardrobe_condition", "wet", 70, { supersedes_fact_id: a });
+    expect((await call("POST", `/v1/continuity/facts/${a}/decisions`, OWN, { decision: "REJECTED", reason: "wrong" })).statusCode).toBe(201);
+    await fact("wardrobe_condition", "wet", 70);
+    const r = await call("POST", `/v1/continuity/facts/${b}/decisions`, OWN, { decision: "REJECTED", reason: "undo" });
+    expect(r.statusCode, JSON.stringify(r.json())).toBe(201);
+  });
+
   it("freezes snapshots, marks only the affected one stale, and recovers an earlier state", async () => {
     const early = (await call("POST", `/v1/scenes/${S1}/continuity/snapshots`)).json();
     const late = (await call("POST", `/v1/scenes/${AFTER}/continuity/snapshots`)).json();

@@ -243,3 +243,68 @@ describe("structured screenplay (CM-002 Phase D)", () => {
     await expect(owner.query("INSERT INTO takes(tenant_id,project_id,shot_id,spec_id,take_no,status,created_by) SELECT tenant_id,project_id,shot_id,id,99,'rendered',created_by FROM shot_specs LIMIT 1")).rejects.toThrow(/takes_status_check/);
   });
 });
+
+// Codex review of f673431: order of scenes, and chronology frozen into a specification.
+describe("screenplay order and frozen chronology follow later changes", () => {
+  let first: any, second: any;
+  beforeAll(async () => {
+    P = (await call("POST", "/v1/projects", OWN, { brief: "q" })).json().id;
+    await call("POST", `/v1/projects/${P}/scripts`, OWN, { content: "words", base_revision: 0 });
+    scriptV = await ver((await owner.query("SELECT id FROM scripts WHERE project_id=$1", [P])).rows[0].id);
+    const actor = (await call("POST", "/v1/actors", OWN, { identity_type: "synthetic", name: "S2" })).json().id;
+    hero = (await call("POST", `/v1/projects/${P}/characters`, OWN, { actor_id: actor, role_name: "Keeper" })).json().id;
+    const ref = await assetVersion(owner, A);
+    heroDna = (await call("POST", `/v1/characters/${hero}/dna-versions`, OWN, { base_version: 0, manifest: manifestOf([ref], "q"), reference_asset_version_ids: [ref] })).json().version_id;
+    rev = 0;
+    doc = { base_revision: 0, scenes: [
+      { heading: "INT. ONE", beats: [{ purpose: "one", dialogue: [{ character_id: hero, text: "First." }] }] },
+      { heading: "INT. TWO", beats: [{ purpose: "two", dialogue: [{ character_id: hero, text: "Second." }] }] },
+    ] };
+    expect((await save()).statusCode).toBe(201);
+    [first, second] = (await tree()).scenes;
+  });
+  const seq = async () => (await call("GET", `/v1/projects/${P}/sequences`)).json();
+
+  it("shows the screenplay sequence in its current order and drops removed scenes", async () => {
+    expect((await seq()).screenplay).toEqual([first.scene_id, second.scene_id]);
+    const swapped = { base_revision: rev, scenes: [
+      { id: second.id, heading: "INT. TWO", beats: second.beats.map((b: any) => ({ id: b.id, purpose: b.purpose, dialogue: b.dialogue.map((d: any) => ({ id: d.id, character_id: hero, text: d.text })) })) },
+      { id: first.id, heading: "INT. ONE", beats: first.beats.map((b: any) => ({ id: b.id, purpose: b.purpose, dialogue: b.dialogue.map((d: any) => ({ id: d.id, character_id: hero, text: d.text })) })) },
+    ] };
+    expect((await save(swapped)).statusCode).toBe(201);
+    expect((await seq()).screenplay).toEqual([second.scene_id, first.scene_id]);
+    const dropped = { base_revision: rev, scenes: [swapped.scenes[0]] };
+    expect((await save(dropped)).statusCode).toBe(201);
+    expect((await seq()).screenplay).toEqual([second.scene_id]);
+  });
+
+  it("marks a specification stale when the chronology it froze changes, and a new snapshot does not repair it", async () => {
+    const t = await tree(); const sc = t.scenes[0]; const beat = sc.beats[0]; const line = beat.dialogue[0];
+    expect((await call("PUT", `/v1/scenes/${sc.scene_id}/timing`, OWN, { story_time: 10, edit_position: 1 })).statusCode).toBe(200);
+    const addFact = async (value: string) => {
+      const f = await call("POST", `/v1/projects/${P}/continuity/facts`, OWN, { subject_kind: "character", subject_ref: hero, attribute: "wardrobe_condition", value, story_time: 10, origin: "human_authored" });
+      expect((await call("POST", `/v1/continuity/facts/${f.json().id}/decisions`, OWN, { decision: "APPROVED", reason: "bible" })).statusCode).toBe(201);
+      return f.json().id as string;
+    };
+    const red = await addFact("red");
+    expect((await call("POST", `/v1/scenes/${sc.scene_id}/continuity/snapshots`, OWN)).statusCode).toBe(201);
+    const x = await shotIn(sc.scene_id);
+    const spec = await compile(x.shot, specBody(x.context, 0, beat.id, [line.id]));
+    expect(spec.statusCode, JSON.stringify(spec.json())).toBe(201);
+    expect(spec.json().spec.continuity.requirements.length).toBe(1);
+    const status = async (n = 0) => (await call("GET", `/v1/shots/${x.shot}/specs`)).json()[n].status;
+    expect((await status()).current).toBe(true);
+    // Approved chronology changes: the replacement coat means the frozen requirement is no longer true.
+    const blue = await call("POST", `/v1/projects/${P}/continuity/facts`, OWN, { subject_kind: "character", subject_ref: hero, attribute: "wardrobe_condition", value: "blue", story_time: 10, origin: "human_authored", supersedes_fact_id: red });
+    expect((await call("POST", `/v1/continuity/facts/${blue.json().id}/decisions`, OWN, { decision: "APPROVED", reason: "reshoot" })).statusCode).toBe(201);
+    expect((await status()).reasons.map((r: { code: string }) => r.code)).toContain("CONTINUITY_CHANGED");
+    expect((await call("POST", `/v1/shots/${x.shot}/takes`, OWN, { spec_id: spec.json().id })).json().code).toBe("SPEC_STALE");
+    // Taking a fresh snapshot does not make the old specification current; compiling again does.
+    expect((await call("POST", `/v1/scenes/${sc.scene_id}/continuity/snapshots`, OWN)).statusCode).toBe(201);
+    expect((await status(0)).current).toBe(false);
+    const again = await compile(x.shot, specBody(x.context, spec.json().revision, beat.id, [line.id]));
+    expect(again.statusCode, JSON.stringify(again.json())).toBe(201);
+    expect((await status(1)).current).toBe(true);
+    expect((await call("POST", `/v1/shots/${x.shot}/takes`, OWN, { spec_id: again.json().id })).statusCode).toBe(201);
+  });
+});

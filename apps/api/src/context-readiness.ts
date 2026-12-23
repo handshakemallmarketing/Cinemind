@@ -57,6 +57,7 @@ export async function creativeBlockers(c: PoolClient, contextId: string, now: Da
     const st = await specStatus(c, spec);
     const src = st.reasons.find((r) => r.code === "SOURCE_CHANGED");
     if (src) out.push({ code: "SPEC_STALE", message: "The screenplay changed after this shot's specification was compiled", ids: src.ids });
+    if (st.reasons.some((r) => r.code === "CONTINUITY_CHANGED")) out.push({ code: "SPEC_STALE", message: "Approved chronology changed after this shot's specification was compiled" });
   }
   return out;
 }

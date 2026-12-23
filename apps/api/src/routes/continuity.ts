@@ -45,9 +45,13 @@ export function registerContinuity(app: FastifyInstance, ctx: Ctx) {
       await authorizeProject(req, c, s, [...ALL], { project: id });
       if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
       const rows = (await c.query(
-        `SELECT sc.id, sc.position, t.story_time, t.edit_position FROM scenes sc
+        // The screenplay's current order wins over insertion order: scenes follow their latest screenplay
+        // position and drop out when removed. Scenes created before the structured screenplay keep their own position.
+        `SELECT sc.id, COALESCE(sp.position, sc.position) AS position, t.story_time, t.edit_position FROM scenes sc
          LEFT JOIN LATERAL (SELECT story_time, edit_position FROM scene_timing x WHERE x.scene_id=sc.id ORDER BY seq DESC LIMIT 1) t ON true
-         WHERE sc.project_id=$1`, [id])).rows;
+         LEFT JOIN LATERAL (SELECT v.position, v.removed FROM sp_elements e JOIN sp_element_versions v ON v.tenant_id=e.tenant_id AND v.element_id=e.id
+                            WHERE e.scene_id=sc.id ORDER BY v.version_no DESC LIMIT 1) sp ON true
+         WHERE sc.project_id=$1 AND COALESCE(sp.removed, false) = false`, [id])).rows;
       const ids = (f: (a: typeof rows[number], b: typeof rows[number]) => number, keep: (r: typeof rows[number]) => boolean) => rows.filter(keep).sort(f).map((r) => r.id as string);
       return {
         screenplay: ids((a, b) => a.position - b.position, () => true),
@@ -118,7 +122,9 @@ export function registerContinuity(app: FastifyInstance, ctx: Ctx) {
         const stillReplaced = (await c.query(
           `SELECT 1 FROM continuity_facts h WHERE h.supersedes_fact_id=$1 AND h.id <> $2
              AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=h.id ORDER BY d.seq DESC LIMIT 1)='APPROVED'`, [p.id, id])).rowCount;
-        if (p && !stillReplaced) {
+        // A predecessor that was itself rejected or withdrawn cannot come back, so there is nothing to guard.
+        const predecessorApproved = p && (await c.query("SELECT decision FROM continuity_fact_decisions WHERE fact_id=$1 ORDER BY seq DESC LIMIT 1", [p.id])).rows[0]?.decision === "APPROVED";
+        if (p && predecessorApproved && !stillReplaced) {
           const clash = (await c.query(
             `SELECT e.id FROM (SELECT g.* FROM continuity_facts g WHERE g.project_id=$1
                 AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=g.id ORDER BY d.seq DESC LIMIT 1)='APPROVED'

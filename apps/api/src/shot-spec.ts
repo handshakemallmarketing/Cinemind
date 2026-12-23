@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { Problem } from "./problem";
-import { openConflicts, sceneTiming } from "./film-memory";
+import { openConflicts, sceneTiming, snapshotStatus } from "./film-memory";
 import { sha, type PathProblem } from "./screenplay";
 
 // A shot specification is what a future generation job would be given: the
@@ -153,5 +153,18 @@ export async function specStatus(c: PoolClient, spec: { id: string; shot_id: str
        JOIN sp_element_versions nv ON nv.element_id=cited.element_id AND nv.change IN ('changed','removed') AND nv.version_no > cited.version_no
      WHERE cited.id = ANY($1::uuid[])`, [spec.source_element_version_ids])).rows.map((r) => r.element_id as string);
   if (changed.length) reasons.push({ code: "SOURCE_CHANGED", ids: changed });
+  // The chronology the specification froze must still be the chronology today, and a newer snapshot with different content also means recompiling.
+  const frozen = (await c.query(
+    `SELECT sp.spec->'continuity' AS cont, sh.scene_id FROM shot_specs sp JOIN shots sh ON sh.tenant_id=sp.tenant_id AND sh.id=sp.shot_id WHERE sp.id=$1`, [spec.id])).rows[0];
+  if (frozen) {
+    const cont = frozen.cont as { snapshot_id: string | null; snapshot_hash: string | null } | null;
+    const latestSnap = (await c.query("SELECT hash FROM continuity_snapshots WHERE scene_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1", [frozen.scene_id])).rows[0];
+    let moved = false;
+    if (cont?.snapshot_id) {
+      const snap = (await c.query("SELECT project_id, scene_id, story_time, hash, state FROM continuity_snapshots WHERE id=$1", [cont.snapshot_id])).rows[0];
+      if (snap && !(await snapshotStatus(c, snap)).current) moved = true;
+    }
+    if (moved || (latestSnap ? latestSnap.hash : null) !== (cont?.snapshot_hash ?? null)) reasons.push({ code: "CONTINUITY_CHANGED" });
+  }
   return { current: reasons.length === 0, reasons };
 }
