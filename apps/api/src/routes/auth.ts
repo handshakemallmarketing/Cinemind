@@ -12,12 +12,14 @@ const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}
 export function registerAuth(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/service-identities", async (req, reply) => {
     const s = requireSession(req, ctx);
-    return withTenant(ctx.pool, s.tenantId, async (c) => {
+    // Answer only after the transaction has committed, so nobody is handed an identity that is not yet saved.
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorize(req, c, s, ["owner"]);
       const id = randomUUID();
       await c.query("INSERT INTO members(tenant_id, principal_id, role, project_scope, is_service, created_by) VALUES ($1,$2,'editor','assigned',true,$3)", [s.tenantId, id, s.principalId]);
-      return reply.code(201).send({ principal_id: id, role: "editor", project_scope: "assigned" });
+      return { principal_id: id, role: "editor", project_scope: "assigned" };
     });
+    return reply.code(201).send(out);
   });
 
   app.post("/v1/service-identities/:principalId/credentials", async (req, reply) => {
@@ -29,15 +31,17 @@ export function registerAuth(app: FastifyInstance, ctx: Ctx) {
     const days = b.days === undefined ? DEFAULT_DAYS : b.days;
     if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > MAX_DAYS)
       throw new Problem(422, "INVALID", `A credential lasts from 1 to ${MAX_DAYS} days`, "", { problems: [{ path: "/days", message: `Whole days, 1 to ${MAX_DAYS}.` }] });
-    return withTenant(ctx.pool, s.tenantId, async (c) => {
+    // The token leaves the server only after the row that makes it work has committed.
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorize(req, c, s, ["owner"]);
       const m = (await c.query("SELECT status, is_service FROM members WHERE principal_id=$1", [principalId])).rows[0];
       // A person's account is never reachable this way, so an owner cannot mint a sign-in as someone else.
       if (!m || !m.is_service) throw new Problem(404, "NOT_FOUND", "Service identity not found");
       if (m.status !== "active") throw new Problem(409, "STATE_CONFLICT", "This service identity is disabled");
       const k = await issueCredential(c, { tenantId: s.tenantId, principalId, label, days, createdBy: s.principalId });
-      return reply.code(201).header("cache-control", "no-store").send({ id: k.id, token: k.token, expires_at: k.expires_at, note: "This is the only time the token is shown." });
+      return { id: k.id, token: k.token, expires_at: k.expires_at, note: "This is the only time the token is shown." };
     });
+    return reply.code(201).header("cache-control", "no-store").send(out);
   });
 
   app.get("/v1/credentials", async (req) => {

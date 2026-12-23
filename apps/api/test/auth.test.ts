@@ -6,6 +6,7 @@ import pg from "pg";
 import { FsStorage } from "../src/storage";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
+import { sessionForCredential } from "../src/credentials";
 
 // Service identities and their credentials. Nothing here talks to a real identity provider, and every credential lives only in this test database.
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string;
@@ -41,6 +42,25 @@ describe("service credentials", () => {
     const list = await withToken(k.token, "GET", "/v1/projects");
     expect(list.statusCode).toBe(200);
     expect(list.json().projects ?? list.json()).toEqual(expect.anything());
+  });
+
+  it("a token is never handed out before the credential behind it has been saved", async () => {
+    // Make every commit slow, then look from another connection the instant the answer arrives. If the answer left before the commit, nothing is there yet.
+    const slow = new pg.Pool({ connectionString: process.env.TEST_APP_URL ?? "postgres://cinemind_app@%2Ftmp:54329/cinemind_test" });
+    const connect = slow.connect.bind(slow) as () => Promise<pg.PoolClient>;
+    (slow as any).connect = async () => {
+      const c = await connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as any).query = (text: unknown, ...rest: unknown[]) => text === "COMMIT" ? new Promise((r) => setTimeout(r, 400)).then(() => q(text, ...rest)) : q(text, ...rest);
+      return c;
+    };
+    const s2 = await buildServer({ pool: slow, allowTestSessions: true, storage: new FsStorage(mkdtempSync(join(tmpdir(), "cm-auth-slow-"))) });
+    try {
+      const made = await s2.inject({ method: "POST", url: "/v1/service-identities", headers: test(OWN), payload: {} });
+      const p = made.json().principal_id as string;
+      expect((await owner.query("SELECT 1 FROM members WHERE principal_id=$1", [p])).rowCount).toBe(1);
+      const issued = await s2.inject({ method: "POST", url: `/v1/service-identities/${p}/credentials`, headers: test(OWN), payload: { label: "slow" } });
+      expect((await owner.query("SELECT 1 FROM auth_credentials WHERE id=$1", [issued.json().id])).rowCount).toBe(1);
+    } finally { await s2.close(); await slow.end(); }
   });
 
   it("stores only a hash of the secret, and shows the token once", async () => {
@@ -133,6 +153,29 @@ describe("service credentials", () => {
     expect((await as(OB, "POST", `/v1/credentials/${k.id}/revoke`, undefined, B)).statusCode).toBe(404);
     expect((await as(OB, "GET", "/v1/credentials", undefined, B)).json().credentials).toEqual([]);
     expect((await withToken(k.token, "GET", "/v1/projects")).statusCode).toBe(200);
+  });
+
+  it("accepts the Bearer scheme in any letter case, and still refuses a changed secret", async () => {
+    const p = await identity(); const k = await credential(p);
+    for (const scheme of ["bearer", "BEARER", "Bearer"]) {
+      const r = await srv.inject({ method: "GET", url: "/v1/projects", headers: { authorization: `${scheme} ${k.token}` } });
+      expect(r.statusCode).toBe(200);
+    }
+    const swapped = k.token.slice(0, -1) + (k.token.endsWith("A") ? "B" : "A");
+    expect((await srv.inject({ method: "GET", url: "/v1/projects", headers: { authorization: `bearer ${swapped}` } })).statusCode).toBe(401);
+  });
+
+  it("refuses a credential that ran out while the request waited for the database", async () => {
+    const p = await identity(); const k = await credential(p);
+    await owner.query("UPDATE auth_credentials SET created_at = now() - interval '1 day', expires_at = now() + interval '1500 milliseconds' WHERE id=$1", [k.id]);
+    const one = new pg.Pool({ connectionString: process.env.TEST_APP_URL ?? "postgres://cinemind_app@%2Ftmp:54329/cinemind_test", max: 1 });
+    try {
+      const held = await one.connect();               // the only connection is busy...
+      const waiting = sessionForCredential(one, `Bearer ${k.token}`); // ...so this request queues, having arrived while the credential was still good
+      await new Promise((r) => setTimeout(r, 2200));
+      held.release();
+      expect(await waiting).toBeNull();
+    } finally { await one.end(); }
   });
 
   it("checks the label and the lifetime", async () => {

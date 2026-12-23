@@ -30,4 +30,4 @@ An owner can list credentials (`GET /v1/credentials`) with state (active, revoke
 
 ## Evidence
 
-`apps/api/test/auth.test.ts` (14 tests). Each rule was switched off in turn and its test failed: secret not compared, revocation ignored, expiry ignored, member status ignored, a person's account allowed, issuing open to directors.
+`apps/api/test/auth.test.ts` (17 tests). Each rule was switched off in turn and its test failed: secret not compared, revocation ignored, expiry ignored, member status ignored, a person's account allowed, issuing open to directors.
