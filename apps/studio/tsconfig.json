@@ -21,9 +21,10 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-signed-out/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-signed-out/types/**/*.ts"
+    ".next-runsheet/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

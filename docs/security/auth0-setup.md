@@ -28,9 +28,12 @@ The **Client Secret** goes straight into the server's settings (`OIDC_CLIENT_SEC
 
 ## What counts as success
 
-Sign in as the first test person. Auth0 asks for the password and then for the one-time code. In the studio you reach the company chooser. Then check, in the browser's developer tools or from a decoded ID token, that the token's **`amr`** list contains **`mfa`**. If it does, the choice of Auth0 is confirmed. If the studio says a second step is needed even though you did one, or `amr` is missing, the vendor is reopened (CM-VP-O2 in the defect register).
+Follow `docs/security/auth0-run-sheet.md`. The ID token is exchanged on the server, so the browser never sees it; there are three places to read the result instead:
+- The studio says "Signed in as you@example.com" with no ", without a second step" after it, and lets you start a company.
+- `http://localhost:3000/api/v1/me` shows `"second_factor": true`.
+- The database keeps the provider's `amr` list for the session (the run sheet has the one command).
 
-Also check: signing in twice as the same person lands on the same account; the second test person can join with an invitation code only through their own verified email; and signing out ends the session.
+If `amr` contains `mfa`, the choice of Auth0 is confirmed. If the studio says a second step is needed even though you did one, or `amr` is missing or lacks `mfa`, the vendor is reopened (CM-VP-O2 in the defect register).
 
 ## How the server is started (increment 32)
 
