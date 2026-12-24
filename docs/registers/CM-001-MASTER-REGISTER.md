@@ -32,3 +32,5 @@ Other registers in this directory govern defects, decisions, risks, acceptance, 
 - Local 123/123 Vitest tests pass (21 files) and typecheck passed. Remote CI/review required on this increment. M2 remains NOT CERTIFIED.
 
 Owner confirmation (2026-12-23): the seven design choices CM-002-INC19-01, INC20-01, INC21-01, INC23-01, INC24-01, INC25-01 and INC26-01 are confirmed as built. See `CM-DECISIONS.md`. This does not change any gate: M2 stays NOT CERTIFIED.
+
+Owner confirmation (2026-12-24): the newer design choices CM-002-INC26-01 to INC30-01 are confirmed as built. See `CM-DECISIONS.md`. This is not a code review and changes no gate: M2 stays NOT CERTIFIED.
