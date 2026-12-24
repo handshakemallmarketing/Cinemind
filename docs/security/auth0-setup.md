@@ -6,7 +6,7 @@ For the owner. This is a test setup on a throwaway tenant, not a production laun
 
 1. **A tenant** at auth0.com on a free plan, with a name you do not mind being seen. Prices and the free plan's limits were not checked; read them before relying on it.
 2. **An application** of type *Regular Web Application*. Note its **Domain**, **Client ID** and **Client Secret**. Keep the secret in a password manager, not in chat or in this repository.
-3. **Allowed Callback URLs:** the address of our callback on the machine you will test on, for example `http://localhost:4000/v1/auth/callback` for the dev server. Our code refuses an `http` issuer, but a local callback address is separate and is allowed by Auth0 for localhost.
+3. **Allowed Callback URLs:** the studio's callback address on the machine you test on, for example `http://localhost:3000/api/v1/auth/callback`. It must match `OIDC_REDIRECT_URI` exactly. Plain `http` is accepted by our server for `localhost` and `127.0.0.1` only (see below); any other machine needs `https`. The provider itself (`OIDC_ISSUER`) is always `https`.
 4. **Multi-factor authentication:** *Security, Multi-factor Auth*. Turn on one factor (one-time password from an authenticator app is simplest) and set the policy to **Always**. If the policy is "Adaptive" or "Never", Auth0 will not always ask for the second step, and `amr` will not always contain `mfa`.
 5. **Two test people** (*User Management, Users*): one you will make an owner, one to invite. Use email addresses you control, and mark them verified (invitations need a provider-verified email).
 
@@ -42,7 +42,7 @@ Also check: signing in twice as the same person lands on the same account; the s
 | `STORE_DIR` | the folder for uploaded files until an object store is chosen |
 | `PORT`, `HOST` | default 4000 and 127.0.0.1 |
 | `OIDC_*` | as above; none set means sign-in is off, some set means it refuses to start |
-| `APP_ORIGIN` | required when sign-in is on: the studio's own address, https, no path. The return address must be on it. |
+| `APP_ORIGIN` | required when sign-in is on: the studio's own address, no path. It must be `https`, except that plain `http` is allowed for exactly `localhost` and `127.0.0.1` (to try it on your own machine), and then `HOST` must stay on this machine (the default). The return address must be on it. Safari does not keep the session cookie on plain http, so use Chrome or Firefox for a local test. |
 
 Any mistake stops the start with a sentence and never prints a password or secret. Nothing here has been deployed or run against Auth0.
 

@@ -20,9 +20,33 @@ describe("the real server's settings", () => {
   it("refuse a port that is not one", () => { for (const p of ["0", "70000", "abc", "1.5"]) bad({ ...base, PORT: p }, /PORT/); });
   it("need the studio's address, as https with no path, when sign-in is on", () => {
     bad({ ...base, ...sign, APP_ORIGIN: undefined }, /APP_ORIGIN is not set/);
-    bad({ ...base, ...sign, APP_ORIGIN: "http://studio.example.test" }, /https/);
+    bad({ ...base, ...sign, APP_ORIGIN: "http://studio.example.test" }, /plain http is only allowed for localhost/);
     bad({ ...base, ...sign, APP_ORIGIN: "https://studio.example.test/app" }, /no path/);
     bad({ ...base, ...sign, APP_ORIGIN: "studio" }, /not a valid address/);
+  });
+  it("allow plain http for this machine only, on both the studio's address and its return address", () => {
+    for (const o of ["http://localhost:3000", "http://127.0.0.1:3000"]) {
+      const c = loadServerConfig({ ...base, ...sign, APP_ORIGIN: o, OIDC_REDIRECT_URI: `${o}/api/v1/auth/callback` });
+      expect(c.appOrigin).toBe(o); expect(c.oidc?.cfg.issuer).toBe(sign.OIDC_ISSUER);
+    }
+  });
+  it("refuse plain http for anything that only looks like this machine", () => {
+    for (const o of ["http://localhost.evil.test", "http://127.0.0.1.evil.test", "http://localhost@evil.test", "http://evil.test/localhost", "http://0.0.0.0:3000", "http://[::1]:3000", "http://localhost.:3000"])
+      bad({ ...base, ...sign, APP_ORIGIN: o, OIDC_REDIRECT_URI: `${o}/cb` }, /plain http is only allowed|no path|not a valid/);
+  });
+  it("still keep the return address on the studio's own address when that is a localhost one", () => {
+    for (const r of ["https://evil.example.test/cb", "http://localhost:4000/cb", "http://127.0.0.1:3000/cb"])
+      bad({ ...base, ...sign, APP_ORIGIN: "http://localhost:3000", OIDC_REDIRECT_URI: r }, /same address as APP_ORIGIN/);
+  });
+  it("keep the provider itself on https even when the studio is on this machine", () => {
+    bad({ ...base, ...sign, APP_ORIGIN: "http://localhost:3000", OIDC_REDIRECT_URI: "http://localhost:3000/cb", OIDC_ISSUER: "http://dev.example.test/" }, /https/);
+  });
+  it("keep a plain-http studio from being reached by other machines", () => {
+    const e = { ...base, ...sign, APP_ORIGIN: "http://localhost:3000", OIDC_REDIRECT_URI: "http://localhost:3000/cb" };
+    bad({ ...e, HOST: "0.0.0.0" }, /listen only on this machine/); bad({ ...e, HOST: "192.168.1.5" }, /listen only on this machine/);
+    expect(loadServerConfig({ ...e, HOST: "localhost" }).host).toBe("localhost");
+    // https with a public listener is unaffected
+    expect(loadServerConfig({ ...base, ...sign, HOST: "0.0.0.0" }).host).toBe("0.0.0.0");
   });
   it("refuse a sign-in return address on any other site", () => {
     bad({ ...base, ...sign, OIDC_REDIRECT_URI: "https://evil.example.test/api/v1/auth/callback" }, /same address as APP_ORIGIN/);

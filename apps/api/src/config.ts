@@ -15,6 +15,7 @@ export function loadServerConfig(env: Record<string, string | undefined>): Serve
   if (["postgres", "root", "admin"].includes(user.toLowerCase())) throw new ConfigError("DATABASE_URL uses an administrator account, which ignores company separation. Use the app's own database account.");
   const storeDir = env.STORE_DIR;
   if (!storeDir) throw new ConfigError("STORE_DIR is not set. It is the folder where uploaded files are kept until an object store is chosen.");
+  const host = env.HOST ?? "127.0.0.1";
   const port = env.PORT ? Number(env.PORT) : 4000;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a whole number from 1 to 65535.");
 
@@ -25,12 +26,17 @@ export function loadServerConfig(env: Record<string, string | undefined>): Serve
     if (!env.APP_ORIGIN) throw new ConfigError("APP_ORIGIN is not set. With sign-in on it must be the studio's own address, for example https://studio.example.com, so requests from other websites are refused.");
     let u: URL;
     try { u = new URL(env.APP_ORIGIN); } catch { throw new ConfigError("APP_ORIGIN is not a valid address."); }
-    if (u.protocol !== "https:") throw new ConfigError("APP_ORIGIN must start with https://.");
+    // Plain http is allowed for one case only: trying it on your own machine. Browsers treat localhost as safe for the session cookie,
+    // and the provider accepts localhost return addresses. The check is on the parsed host, so "localhost.evil.test" or "localhost@evil.test" do not pass.
+    const onThisMachine = u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+    if (u.protocol !== "https:" && !onThisMachine) throw new ConfigError("APP_ORIGIN must start with https:// (plain http is only allowed for localhost or 127.0.0.1, to try it on your own machine).");
+    // An http address is only for this machine, so the server must not also be listening to other machines.
+    if (onThisMachine && !["127.0.0.1", "localhost", "::1"].includes(host)) throw new ConfigError("With a plain http APP_ORIGIN the server must listen only on this machine; set HOST to 127.0.0.1.");
     if (u.pathname !== "/" || u.search || u.hash) throw new ConfigError("APP_ORIGIN must be just the address, with no path, for example https://studio.example.com.");
     appOrigin = u.origin;
     // The provider sends people back to this address; if it were another site, a sign-in could be completed somewhere we do not control.
     if (new URL(env.OIDC_REDIRECT_URI!).origin !== appOrigin) throw new ConfigError("OIDC_REDIRECT_URI must be on the same address as APP_ORIGIN.");
   }
   // Test sessions (Bearer test:...) are deliberately not readable from the environment: they exist only in the dev server.
-  return { databaseUrl, host: env.HOST ?? "127.0.0.1", port, storeDir, appOrigin, oidc };
+  return { databaseUrl, host, port, storeDir, appOrigin, oidc };
 }
