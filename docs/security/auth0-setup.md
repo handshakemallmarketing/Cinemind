@@ -1,0 +1,37 @@
+# Setting up Auth0 for the first real test sign-in
+
+For the owner. This is a test setup on a throwaway tenant, not a production launch. Nothing here asks you to put a secret in this repository or in chat. Auth0's screens change names from time to time; if a label below is missing, look for its nearest neighbour and tell me what you saw.
+
+## What you create (about 20 minutes)
+
+1. **A tenant** at auth0.com on a free plan, with a name you do not mind being seen. Prices and the free plan's limits were not checked; read them before relying on it.
+2. **An application** of type *Regular Web Application*. Note its **Domain**, **Client ID** and **Client Secret**. Keep the secret in a password manager, not in chat or in this repository.
+3. **Allowed Callback URLs:** the address of our callback on the machine you will test on, for example `http://localhost:4000/v1/auth/callback` for the dev server. Our code refuses an `http` issuer, but a local callback address is separate and is allowed by Auth0 for localhost.
+4. **Multi-factor authentication:** *Security, Multi-factor Auth*. Turn on one factor (one-time password from an authenticator app is simplest) and set the policy to **Always**. If the policy is "Adaptive" or "Never", Auth0 will not always ask for the second step, and `amr` will not always contain `mfa`.
+5. **Two test people** (*User Management, Users*): one you will make an owner, one to invite. Use email addresses you control, and mark them verified (invitations need a provider-verified email).
+
+## What you tell me (none of it secret)
+
+- The tenant **Domain** (for example `example.eu.auth0.com`).
+- The **Client ID**.
+
+The **Client Secret** goes straight into the server's settings (`OIDC_CLIENT_SECRET`) on your machine, never to me. If you would rather I never see the Client ID either, say so; it is not a secret by itself.
+
+## The settings our server reads
+
+| Setting | Value |
+|---|---|
+| `OIDC_ISSUER` | `https://<your Domain>/` , **with the trailing slash**. Without it sign-in refuses (`issuer in discovery does not match`). |
+| `OIDC_CLIENT_ID` | the Client ID |
+| `OIDC_CLIENT_SECRET` | the Client Secret (yours alone) |
+| `OIDC_REDIRECT_URI` | exactly the callback URL you allowed in step 3 |
+
+## What counts as success
+
+Sign in as the first test person. Auth0 asks for the password and then for the one-time code. In the studio you reach the company chooser. Then check, in the browser's developer tools or from a decoded ID token, that the token's **`amr`** list contains **`mfa`**. If it does, the choice of Auth0 is confirmed. If the studio says a second step is needed even though you did one, or `amr` is missing, the vendor is reopened (CM-VP-O2 in the defect register).
+
+Also check: signing in twice as the same person lands on the same account; the second test person can join with an invitation code only through their own verified email; and signing out ends the session.
+
+## What is not built yet
+
+No production entry point reads these settings (CM-VP-O3), so a real test needs a small piece of start-up code first, which I would write and test against the stand-in provider before you create anything. No email is sent by sign-in or invitations, so an invitation code is handed over by you.

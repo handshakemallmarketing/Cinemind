@@ -65,3 +65,9 @@ The owner asked in the session to confirm the newer design choices. They are rec
 | CM-002-INC30-01 | People list and removal | Yes, as built | Owners only; a removed person gets status `removed` (separate from a machine's `disabled`), loses the company on their next request and loses their film access; their work stays; an owner cannot remove themselves, a machine, or someone outside the company; a company cannot lose its last owner; a removed person invited again returns as invited with none of the old access. Not built: changing roles or film access from the screen, a log of who removed whom. |
 
 Still open and not decided by this confirmation: which identity vendor and account, whether self-serve company creation should be limited to approved email domains, a human reviewer, authorised Elmina fixture media, the object store and its credentials, and whether the system should store consent documents.
+
+## Identity provider vendor (2026-12-24)
+
+| ID | Subject | Decision | What was accepted, including the cost |
+|---|---|---|---|
+| CM-002-INC31-01 | Identity provider vendor | The owner chose **Auth0** as the first real provider to try. | Chosen on paper only: Auth0's own documentation says its ID token carries `amr` containing `mfa` after a second-step challenge in its hosted login, and that refreshed or silent logins leave `amr` out (our sign-in does neither: one sign-in per session, no refresh). Nobody has signed in through a real Auth0 account yet, and prices were not checked. **The choice is only confirmed when a real test sign-in with a second step shows `mfa` in the token** (`docs/security/auth0-setup.md`). If it does not, the vendor is reopened. Nothing in the code is Auth0-specific, so changing vendor later stays a settings change. The owner creates the account and keeps its secrets; nothing secret goes in this repository or this chat. |

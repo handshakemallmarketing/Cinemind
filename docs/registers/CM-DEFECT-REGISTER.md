@@ -309,3 +309,11 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-MB-R1 | An earlier rule (accepting an invitation refused anyone with any member row) would have made a removed person impossible to invite again. | A removed person is reinstated as the new invitation says; anyone still a member is still refused. | Shown: both mutations fail a test. |
 | CM-MB-O1 | The owner check in the remove route runs before the lock that queues removals, so two owners removing each other pass it together. The last-owner count after the lock is what stops the second one. | Count taken after the lock; test removes each other concurrently and exactly one succeeds. | Shown: without the lock or the count the test fails. |
 | CM-MB-F1 | Not built: changing a role or film access from the screen; a record of who removed whom and when (only the status changes); making a second owner except by invitation; removing a machine from this screen. | n/a | Open. |
+
+### Identity provider vendor, increment 31
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-VP-O1 | Auth0 issuers end in a slash (`https://TENANT.REGION.auth0.com/`), and our issuer check is an exact match. Configured without the slash, sign-in refuses with an issuer mismatch. | Safe failure, so left as is; the setup guide says to include the slash. | Not tried against a real Auth0 tenant. |
+| CM-VP-O2 | `amr` with `mfa` is documented by Auth0 but unproven for this tenant, and only appears when Auth0 itself asked for the second step (tenant policy "Always"). A tenant that makes the second step optional would leave owners unable to work. | Setup guide says to set the policy to Always and to check the token. | Open until the real test sign-in. |
+| CM-VP-O3 | No production entry point reads the OIDC settings yet, so even a configured Auth0 cannot be used outside tests. | Not built. | Open. |
