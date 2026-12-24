@@ -12,7 +12,7 @@ describe("the real server's settings", () => {
     const on = loadServerConfig({ ...base, ...sign }); expect(on.oidc?.cfg.issuer).toBe("https://films.eu.auth0.com/"); expect(on.appOrigin).toBe("https://studio.example.test");
   });
   it("stop, in words, when the database or store is missing", () => {
-    bad({ STORE_DIR: "x" }, /DATABASE_URL is not set/); bad({ DATABASE_URL: base.DATABASE_URL }, /STORE_DIR is not set/); bad({ ...base, DATABASE_URL: "nonsense" }, /not a valid database address/);
+    bad({ STORE_DIR: "x" }, /DATABASE_URL is not set/); bad({ DATABASE_URL: base.DATABASE_URL }, /Nowhere to keep uploaded files/); bad({ ...base, DATABASE_URL: "nonsense" }, /not a valid database address/);
   });
   it("refuse an administrator database account, which ignores company separation", () => {
     for (const u of ["postgres", "Postgres", "root", "admin"]) bad({ ...base, DATABASE_URL: `postgres://${u}@db.example.test/cinemind` }, /administrator account/);
@@ -57,7 +57,7 @@ describe("the real server's settings", () => {
   });
   it("never read test sessions from the environment", () => {
     const c = loadServerConfig({ ...base, ALLOW_TEST_SESSIONS: "1", allowTestSessions: "true" }) as Record<string, unknown>;
-    expect(Object.keys(c).sort()).toEqual(["appOrigin", "databaseUrl", "host", "oidc", "port", "storeDir"]);
+    expect(Object.keys(c).sort()).toEqual(["appOrigin", "databaseUrl", "host", "oidc", "port", "storage"]);
   });
   it("never put a password or secret in an error message", () => {
     // Each of these stops the start; the second is half-set sign-in, which passes the provider's own message through.
@@ -76,5 +76,32 @@ describe("a provider that writes its address with a closing slash", () => {
     await expect(mk("https://films.test", "https://films.test/").discovery()).rejects.toThrow(/writes it with a closing slash, so configure it exactly that way/);
     await expect(mk("https://films.test/", "https://films.test").discovery()).rejects.toThrow(/writes it without a closing slash, so configure it exactly that way/);
     await expect(mk("https://films.test/", "https://other.test/").discovery()).rejects.toThrow(/^issuer in discovery does not match the configured issuer$/);
+  });
+
+  describe("where files are kept", () => {
+    const r2 = { R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef", R2_BUCKET: "films-test", R2_ACCESS_KEY_ID: "AKIDEXAMPLE", R2_SECRET_ACCESS_KEY: "hunter2-not-real" };
+    const { STORE_DIR: _, ...noFolder } = base;
+    it("is a folder when STORE_DIR is set, and an R2 bucket when the four R2 settings are", () => {
+      expect(loadServerConfig(base).storage).toEqual({ kind: "folder", dir: "/var/lib/cinemind" });
+      expect(loadServerConfig({ ...noFolder, ...r2 }).storage).toEqual({ kind: "r2", r2: { accountId: r2.R2_ACCOUNT_ID, bucket: "films-test", accessKeyId: "AKIDEXAMPLE", secretAccessKey: "hunter2-not-real" } });
+    });
+    it("refuses both at once, instead of quietly choosing one", () => { bad({ ...base, ...r2 }, /Both STORE_DIR and the R2 settings are set/); });
+    it("treats an empty STORE_DIR as not set", () => {
+      expect(loadServerConfig({ ...noFolder, ...r2, STORE_DIR: "  " }).storage.kind).toBe("r2");
+      bad({ ...noFolder, STORE_DIR: "" }, /Nowhere to keep uploaded files/);
+    });
+    it("refuses half of R2, naming the missing setting", () => {
+      for (const name of Object.keys(r2)) bad({ ...noFolder, ...r2, [name]: undefined }, new RegExp(`${name} is not set`));
+      bad({ ...noFolder, R2_BUCKET: "films-test" }, /R2_ACCOUNT_ID is not set/);
+    });
+    it("refuses an account id or bucket name that cannot be right", () => {
+      bad({ ...noFolder, ...r2, R2_ACCOUNT_ID: "nope" }, /32-character account id/); bad({ ...noFolder, ...r2, R2_BUCKET: "Bad_Name" }, /bucket name/);
+    });
+    it("never puts the R2 key or secret in an error", () => {
+      for (const env of [{ ...noFolder, ...r2, R2_BUCKET: "X" }, { ...base, ...r2 }, { ...noFolder, ...r2, R2_ACCOUNT_ID: "hunter2" }, { ...noFolder, R2_SECRET_ACCESS_KEY: "hunter2-not-real" }]) {
+        let e: unknown; try { loadServerConfig(env); } catch (x) { e = x; }
+        expect(e).toBeInstanceOf(ConfigError); expect(String(e)).not.toContain("hunter2"); expect(String(e)).not.toContain("AKIDEXAMPLE");
+      }
+    });
   });
 });

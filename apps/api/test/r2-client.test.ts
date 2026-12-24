@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { R2ObjectClient, r2ConfigFromEnv, R2ConfigError, type Sender } from "../src/r2-client";
+import { R2ObjectClient, R2StartupError, r2ConfigFromEnv, R2ConfigError, type Sender } from "../src/r2-client";
 
 // These tests use no network and no account. They check what is sent to the store and how its answers are understood.
 // What the real store does with it is shown by r2-live.test.ts, which only runs when someone supplies a test bucket.
@@ -85,5 +85,24 @@ describe("R2 object client: links", () => {
     const b = parts(await client.presignPut("k", { mime: "video/mp4", bytes: 11, ttlSeconds: 300 })).p["X-Amz-Signature"];
     const c = parts(await client.presignPut("k", { mime: "image/png", bytes: 10, ttlSeconds: 300 })).p["X-Amz-Signature"];
     expect(new Set([a, b, c]).size).toBe(3);
+  });
+});
+
+describe("R2 start-up check", () => {
+  it("passes when the bucket answers, and asks for that bucket only, with a time limit", async () => {
+    let opts: any; const { sent, client } = fake((_c) => ({}));
+    const c2 = new R2ObjectClient(CFG, { send: async (c: any, o: any) => { sent.push(c); opts = o; return {}; } });
+    await c2.checkReachable(); expect(sent.at(-1).input).toEqual({ Bucket: "test-bucket" }); expect(opts.abortSignal).toBeInstanceOf(AbortSignal);
+    await client.checkReachable();
+  });
+  it.each([
+    [404, "NotFound", /bucket was not found/], [404, "NoSuchBucket", /bucket was not found/],
+    [403, "Forbidden", /refused the access key/], [401, "Unauthorized", /refused the access key/], [400, "SignatureDoesNotMatch", /refused the access key/],
+    [500, "InternalError", /could not be reached/], [0, "TimeoutError", /could not be reached/],
+  ])("says in words what is wrong: %i %s", async (st, name, re) => {
+    const e = Object.assign(new Error(`secret detail ${CFG.secretAccessKey} https://${CFG.accountId}.r2.cloudflarestorage.com`), { name, $metadata: { httpStatusCode: st || undefined } });
+    const err = await fake(() => { throw e; }).client.checkReachable().then(() => null, (x) => x);
+    expect(err).toBeInstanceOf(R2StartupError); expect(err.message).toMatch(re);
+    expect(err.message).not.toContain(CFG.secretAccessKey); expect(err.message).not.toContain(CFG.accountId);
   });
 });

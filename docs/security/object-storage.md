@@ -22,7 +22,7 @@ Why R2: its documentation covers the create-only upload and says concurrent crea
 
 ## What it does not do
 
-- **Not selected.** Nothing chooses this client yet: the server and the development entry point still use the local folder. Switching is a separate step (a setting in `main.ts` and a start-up check), left until the live test has been run.
+- **Start-up against real R2 is not shown.** `main.ts` uses R2 when the four `R2_*` settings are set (and not `STORE_DIR`; both is refused), asks the bucket once at start, and stops with a plain sentence if it is not found, the key is refused or it cannot be reached. The settings rules and the sentences are tested without a network; the start itself, against a real bucket, has not been run. Without the R2 settings the server keeps using the folder.
 - **Not proven against R2.** `apps/api/test/r2-live.test.ts` holds six tests that show the two behaviours the design depends on (create-only, store-side checksum) plus upload and download links, against a real bucket. They have never run, because no bucket exists; without the four settings they are skipped, and a skip proves nothing. The 15 tests that do run every time use no network and check what the client sends and how it reads the store's answers.
 - **No lifecycle rules, encryption settings, bucket policy, retention or cross-region copy.** Those are bucket configuration, and they are the owner's to decide.
 - **No backup or restore rehearsal.** That is a separate open item.

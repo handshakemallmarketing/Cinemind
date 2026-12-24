@@ -83,4 +83,12 @@ describe("the real server process", () => {
     const r = await start({ DATABASE_URL: APP_URL, OIDC_CLIENT_SECRET: "hunter2" });
     expect(r.code).toBe(1); expect(r.out()).toMatch(/^Cannot start: Sign-in is half set up/); expect(r.out()).not.toContain("hunter2");
   }, 60000);
+  it("refuses to start with both a folder and R2 settings, or half of R2, and says which", async () => {
+    const r2 = { R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef", R2_BUCKET: "films-test", R2_ACCESS_KEY_ID: "AKIDEXAMPLE", R2_SECRET_ACCESS_KEY: "hunter2-not-real" };
+    const both = await start({ DATABASE_URL: APP_URL, ...r2 });
+    expect(both.listening).toBe(false); expect(both.code).toBe(1); expect(both.out()).toMatch(/Cannot start: Both STORE_DIR and the R2 settings are set/);
+    const half = await start({ DATABASE_URL: APP_URL, STORE_DIR: "", R2_BUCKET: "films-test" });
+    expect(half.code).toBe(1); expect(half.out()).toMatch(/Cannot start: R2_ACCOUNT_ID is not set/);
+    for (const r of [both, half]) { expect(r.out()).not.toContain("hunter2"); expect(r.out()).not.toContain("AKIDEXAMPLE"); }
+  });
 });

@@ -340,3 +340,10 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-R2-O1 | The six live tests have never run: there is no bucket and I will not create one. | None possible from here. | Open. Owner runs them (steps in `docs/security/object-storage.md`). Until then the create-only upload, the store-side checksum, size and type signing on links, and the cross-origin rule for browser uploads are documented-but-unproven. |
 | CM-R2-O2 | One of 15 deliberate breaks survived: removing the explicit "sign the size" option changes nothing, because the library already signs the size. | Option kept as a statement of intent. | Equivalent change; the test still fails if the size or type is not signed at all. |
 | CM-R2-O3 | A concurrent create of one name might get a different "conflict" answer (409) from R2; the client treats it as an error, not as "already there". | None; the adapter's caller sees an error and the upload can be promoted again. | Open: the live race test will show what R2 actually answers. |
+
+### R2 settings at start-up, increment 35
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-R2-O4 | The process-level start with R2 on (the bucket check and then listening) is not tested: the sandbox's network answers every outside host with 403, which would look like "key refused" and make the test depend on where it runs. | The check itself is tested with a stand-in for the store, and the settings refusals are tested by starting `main.ts` as a process. | Open: the owner's first start with real settings is the evidence. 11 deliberate breaks of the settings and check code were all caught. |
+| CM-R2-O5 | A start with R2 settings and a leftover `STORE_DIR` (for example from trying it locally) refuses to start rather than choosing. | By design; the message says which to remove. | None. |

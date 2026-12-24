@@ -3,7 +3,9 @@
 import pg from "pg";
 import { mkdirSync } from "node:fs";
 import { buildServer } from "./server";
-import { FsStorage } from "./storage";
+import { FsStorage, type Storage } from "./storage";
+import { ObjectStorage } from "./object-storage";
+import { R2ObjectClient, R2StartupError } from "./r2-client";
 import { ConfigError, loadServerConfig } from "./config";
 
 let cfg;
@@ -11,8 +13,17 @@ try { cfg = loadServerConfig(process.env); } catch (e) {
   if (e instanceof ConfigError) { console.error(`Cannot start: ${e.message}`); process.exit(1); }
   throw e;
 }
-mkdirSync(cfg.storeDir, { recursive: true });
+let storage: Storage;
+if (cfg.storage.kind === "folder") { mkdirSync(cfg.storage.dir, { recursive: true }); storage = new FsStorage(cfg.storage.dir); }
+else {
+  const client = new R2ObjectClient(cfg.storage.r2);
+  try { await client.checkReachable(); } catch (e) {
+    if (e instanceof R2StartupError) { console.error(`Cannot start: ${e.message}`); process.exit(1); }
+    throw e;
+  }
+  storage = new ObjectStorage(client);
+}
 const pool = new pg.Pool({ connectionString: cfg.databaseUrl });
-const srv = await buildServer({ pool, storage: new FsStorage(cfg.storeDir), oidc: cfg.oidc, appOrigin: cfg.appOrigin });
+const srv = await buildServer({ pool, storage, oidc: cfg.oidc, appOrigin: cfg.appOrigin });
 await srv.listen({ port: cfg.port, host: cfg.host });
-console.log(`Listening on ${cfg.host}:${cfg.port}. Sign-in is ${cfg.oidc ? "on" : "off"}.`);
+console.log(`Listening on ${cfg.host}:${cfg.port}. Sign-in is ${cfg.oidc ? "on" : "off"}. Files are kept in ${cfg.storage.kind === "r2" ? "Cloudflare R2" : "a folder on this machine"}.`);

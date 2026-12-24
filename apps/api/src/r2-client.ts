@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { ObjectClient } from "./object-storage";
 
@@ -12,24 +12,16 @@ import type { ObjectClient } from "./object-storage";
 //  - the store checking the bytes: the SHA-256 is sent with the upload, and the store refuses the upload if the bytes differ.
 // Both are documented for R2 and neither has been shown against a real bucket yet; r2-live.test.ts is what shows them.
 
-export type R2Config = { accountId: string; bucket: string; accessKeyId: string; secretAccessKey: string };
-
-export class R2ConfigError extends Error {}
-
-// Settings come from the environment and are never printed: an error names the setting that is wrong, not its value.
-export function r2ConfigFromEnv(env: Record<string, string | undefined>): R2Config {
-  const need = (name: string) => { const v = env[name]?.trim(); if (!v) throw new R2ConfigError(`${name} is not set`); return v; };
-  const accountId = need("R2_ACCOUNT_ID"), bucket = need("R2_BUCKET");
-  if (!/^[0-9a-f]{32}$/i.test(accountId)) throw new R2ConfigError("R2_ACCOUNT_ID must be the 32-character account id from the Cloudflare dashboard");
-  if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) throw new R2ConfigError("R2_BUCKET must be a bucket name: 3 to 63 lowercase letters, digits or hyphens");
-  return { accountId, bucket, accessKeyId: need("R2_ACCESS_KEY_ID"), secretAccessKey: need("R2_SECRET_ACCESS_KEY") };
-}
+export { r2ConfigFromEnv, R2ConfigError, type R2Config } from "./r2-config";
+import type { R2Config } from "./r2-config";
 
 // The part of the S3 client this file uses, so tests can stand in for the network.
-export type Sender = { send(command: unknown): Promise<any> };
+export type Sender = { send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<any> };
 
 const status = (e: unknown) => (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
 const named = (e: unknown, ...names: string[]) => names.includes((e as { name?: string })?.name ?? "");
+
+export class R2StartupError extends Error {}
 
 export class R2ObjectClient implements ObjectClient {
   private readonly bucket: string;
@@ -37,7 +29,20 @@ export class R2ObjectClient implements ObjectClient {
   constructor(cfg: R2Config, private readonly sender?: Sender, private readonly signer: S3Client = makeClient(cfg)) {
     this.bucket = cfg.bucket;
   }
-  private send(command: unknown) { return (this.sender ?? this.signer).send(command as never) as Promise<any>; }
+  private send(command: unknown, options?: { abortSignal?: AbortSignal }) { return (this.sender ?? this.signer).send(command as never, options as never) as Promise<any>; }
+
+  // Asked once at start-up, so a wrong bucket name, a refused key or no connection stops the server with a sentence instead of
+  // showing up later as an upload that fails. The answer is one of a few fixed sentences: nothing from the store's own message,
+  // which can quote an address, is passed on.
+  async checkReachable(timeoutMs = 10000): Promise<void> {
+    try { await this.send(new HeadBucketCommand({ Bucket: this.bucket }), { abortSignal: AbortSignal.timeout(timeoutMs) }); }
+    catch (e) {
+      const st = status(e);
+      if (st === 404 || named(e, "NotFound", "NoSuchBucket")) throw new R2StartupError("The R2 bucket was not found. Check R2_BUCKET and R2_ACCOUNT_ID.");
+      if (st === 401 || st === 403 || named(e, "AccessDenied", "Forbidden", "InvalidAccessKeyId", "SignatureDoesNotMatch")) throw new R2StartupError("R2 refused the access key. Check R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, and that the key may read and write this bucket.");
+      throw new R2StartupError("R2 could not be reached. Check this machine's internet connection and R2_ACCOUNT_ID.");
+    }
+  }
 
   async head(key: string) {
     try { const r = await this.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key })); return { bytes: Number(r.ContentLength) }; }

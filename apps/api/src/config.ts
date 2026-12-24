@@ -2,8 +2,9 @@
 // sentence an owner can act on, instead of showing up later as a sign-in that quietly does not work. Nothing here prints a value:
 // the database address and the sign-in secret may hold passwords.
 import { oidcFromEnv, type Oidc } from "./oidc";
+import { anyR2Set, r2ConfigFromEnv, R2ConfigError, type R2Config } from "./r2-config";
 
-export type ServerConfig = { databaseUrl: string; host: string; port: number; storeDir: string; appOrigin?: string; oidc?: Oidc };
+export type ServerConfig = { databaseUrl: string; host: string; port: number; storage: { kind: "folder"; dir: string } | { kind: "r2"; r2: R2Config }; appOrigin?: string; oidc?: Oidc };
 export class ConfigError extends Error {}
 
 export function loadServerConfig(env: Record<string, string | undefined>): ServerConfig {
@@ -13,8 +14,17 @@ export function loadServerConfig(env: Record<string, string | undefined>): Serve
   try { user = decodeURIComponent(new URL(databaseUrl).username); } catch { throw new ConfigError("DATABASE_URL is not a valid database address."); }
   // Row-level security is what keeps one company's films from another's, and a superuser account walks straight past it.
   if (["postgres", "root", "admin"].includes(user.toLowerCase())) throw new ConfigError("DATABASE_URL uses an administrator account, which ignores company separation. Use the app's own database account.");
-  const storeDir = env.STORE_DIR;
-  if (!storeDir) throw new ConfigError("STORE_DIR is not set. It is the folder where uploaded files are kept until an object store is chosen.");
+  // Files go either to a folder on this machine (trying it out) or to a Cloudflare R2 bucket. Setting both is refused rather than
+  // quietly choosing one, because the one that is ignored would look configured.
+  const storeDir = env.STORE_DIR?.trim() || undefined;
+  let storage: ServerConfig["storage"];
+  if (anyR2Set(env)) {
+    if (storeDir) throw new ConfigError("Both STORE_DIR and the R2 settings are set. Use one: remove STORE_DIR to keep files in R2, or remove the R2 settings to keep them in a folder.");
+    try { storage = { kind: "r2", r2: r2ConfigFromEnv(env) }; } catch (e) { if (e instanceof R2ConfigError) throw new ConfigError(`${e.message}. R2 needs R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, all four.`); throw e; }
+  } else {
+    if (!storeDir) throw new ConfigError("Nowhere to keep uploaded files. Set STORE_DIR (a folder, for trying it out) or the four R2 settings (a Cloudflare R2 bucket).");
+    storage = { kind: "folder", dir: storeDir };
+  }
   const host = env.HOST ?? "127.0.0.1";
   const port = env.PORT ? Number(env.PORT) : 4000;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a whole number from 1 to 65535.");
@@ -38,5 +48,5 @@ export function loadServerConfig(env: Record<string, string | undefined>): Serve
     if (new URL(env.OIDC_REDIRECT_URI!).origin !== appOrigin) throw new ConfigError("OIDC_REDIRECT_URI must be on the same address as APP_ORIGIN.");
   }
   // Test sessions (Bearer test:...) are deliberately not readable from the environment: they exist only in the dev server.
-  return { databaseUrl, host, port, storeDir, appOrigin, oidc };
+  return { databaseUrl, host, port, storage, appOrigin, oidc };
 }

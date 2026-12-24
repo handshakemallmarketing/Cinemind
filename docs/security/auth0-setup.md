@@ -42,7 +42,10 @@ If `amr` contains `mfa`, the choice of Auth0 is confirmed. If the studio says a 
 | Setting | Meaning |
 |---|---|
 | `DATABASE_URL` | the database address for the app's own account. An administrator account (`postgres`, `root`, `admin`) is refused, because it ignores company separation. |
-| `STORE_DIR` | the folder for uploaded files until an object store is chosen |
+| `STORE_DIR` | the folder for uploaded files, for trying it out on your own machine. Set this **or** the four R2 settings, never both: both is refused. |
+| `R2_ACCOUNT_ID` | your Cloudflare account id: 32 letters and digits, shown in the Cloudflare dashboard |
+| `R2_BUCKET` | the bucket's name: 3 to 63 lowercase letters, digits or hyphens |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | an access key limited to that one bucket. Keep it out of chat and out of the repository. All four R2 settings are needed; any one alone is refused and named. With R2 on, the server asks the bucket once at start and stops with a sentence if the bucket is not found, the key is refused or it cannot be reached. |
 | `PORT`, `HOST` | default 4000 and 127.0.0.1 |
 | `OIDC_*` | as above; none set means sign-in is off, some set means it refuses to start |
 | `APP_ORIGIN` | required when sign-in is on: the studio's own address, no path. It must be `https`, except that plain `http` is allowed for exactly `localhost` and `127.0.0.1` (to try it on your own machine), and then `HOST` must stay on this machine (the default). The return address must be on it. Safari does not keep the session cookie on plain http, so use Chrome or Firefox for a local test. |
