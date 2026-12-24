@@ -181,8 +181,11 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
       if (!inv || !same || inv.accepted_at || inv.revoked_at || new Date(inv.expires_at).getTime() <= now) throw NO_INVITE();
       // The invitation was written for one address, and only someone the provider says controls it may use it.
       if (!me?.email_verified || me.email !== inv.email) throw NO_INVITE();
-      if ((await c.query("SELECT 1 FROM members WHERE principal_id=$1", [p.principalId])).rowCount) throw new Problem(409, "STATE_CONFLICT", "You already belong to this company");
-      await c.query("INSERT INTO members(tenant_id, principal_id, role, project_scope, created_by) VALUES ($1,$2,$3,$4,$5)", [tenantId, p.principalId, inv.role, inv.project_scope, inv.created_by]);
+      const had = (await c.query("SELECT status FROM members WHERE principal_id=$1", [p.principalId])).rows[0];
+      if (had && had.status !== "removed") throw new Problem(409, "STATE_CONFLICT", "You already belong to this company");
+      // Someone who was removed and is invited again comes back as the invitation says, with none of what they had before.
+      if (had) await c.query("UPDATE members SET status='active', role=$2, project_scope=$3 WHERE principal_id=$1", [p.principalId, inv.role, inv.project_scope]);
+      else await c.query("INSERT INTO members(tenant_id, principal_id, role, project_scope, created_by) VALUES ($1,$2,$3,$4,$5)", [tenantId, p.principalId, inv.role, inv.project_scope, inv.created_by]);
       if (inv.project_scope === "assigned") {
         const ok = (await c.query("SELECT id FROM projects WHERE id = ANY($1::uuid[])", [inv.project_ids])).rows.map((r: { id: string }) => r.id);
         for (const pid of ok) await c.query("INSERT INTO project_assignments(tenant_id, project_id, principal_id, created_by) VALUES ($1,$2,$3,$4)", [tenantId, pid, p.principalId, inv.created_by]);

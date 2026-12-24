@@ -125,3 +125,52 @@ test("a failed attempt does not leave the previous code on screen, and the box i
   await expect(page.locator("main .error")).toBeVisible();
   await expect(page.getByLabel("Invitation code")).toHaveCount(0);
 });
+
+// ---- the people in the company ----
+import pg from "pg";
+const OWNER_URL = process.env.DEV_OWNER_URL ?? "postgres://postgres@%2Ftmp:54329/cinemind_dev";
+const DEMO_TENANT = "00000000-0000-0000-0000-0000000000d0";
+// Adds a person to the dev company directly, the way a finished sign-in and invitation would have, so the screen has someone to show.
+async function addPerson(email: string, role = "editor") {
+  const db = new pg.Client({ connectionString: OWNER_URL }); await db.connect();
+  try {
+    const id = (await db.query("INSERT INTO person_identities(issuer, subject, email, email_verified) VALUES ('https://dev.invalid', $1, $2, true) RETURNING principal_id", [email, email])).rows[0].principal_id as string;
+    await db.query("INSERT INTO members(tenant_id, principal_id, role, project_scope) VALUES ($1,$2,$3,$4)", [DEMO_TENANT, id, role, role === "editor" ? "assigned" : "all"]);
+    return id;
+  } finally { await db.end(); }
+}
+const statusInDb = async (id: string) => { const db = new pg.Client({ connectionString: OWNER_URL }); await db.connect(); try { return (await db.query("SELECT status FROM members WHERE principal_id=$1", [id])).rows[0]?.status as string; } finally { await db.end(); } };
+
+test("the people in the company are listed, the owner's own row has no Remove, and removing asks first", async ({ page }) => {
+  const email = unique("member"); const id = await addPerson(email);
+  await page.goto("/team");
+  const table = page.getByRole("table", { name: "People in this company" });
+  await expect(table.getByRole("row").filter({ hasText: "(you)" })).toBeVisible();
+  await expect(table.getByRole("row").filter({ hasText: "(you)" }).getByRole("button")).toHaveCount(0);
+  const mine = table.getByRole("row").filter({ hasText: email });
+  await expect(mine).toContainText("editor"); await expect(mine).toContainText("Chosen films");
+  await mine.getByRole("button", { name: `Remove ${email} from the company` }).click();
+  const ask = page.getByRole("alertdialog", { name: "Confirm removing a person" });
+  await expect(ask).toContainText(`Remove ${email} from the company?`);
+  await scan(page, "The remove question");
+  await ask.getByRole("button", { name: "Keep them" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(await statusInDb(id)).toBe("active");
+  await mine.getByRole("button", { name: `Remove ${email} from the company` }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove them" }).click();
+  await expect(page.getByText(`${email} was removed.`)).toBeVisible();
+  await expect(table.getByRole("row").filter({ hasText: email })).toHaveCount(0);
+  expect(await statusInDb(id)).toBe("removed");
+});
+
+test("the server's refusal to remove is shown in words", async ({ page }) => {
+  await page.goto("/team");
+  await page.route("**/api/v1/members/*/remove", (r) => r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "STATE_CONFLICT", title: "A company must keep at least one owner", detail: "Make someone else an owner first." }) }));
+  const email = unique("refused"); await addPerson(email);
+  await page.reload();
+  await page.getByRole("button", { name: `Remove ${email} from the company` }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove them" }).click();
+  await expect(page.getByText("Could not remove them. A company must keep at least one owner Make someone else an owner first.")).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByRole("row").filter({ hasText: email })).toBeVisible();
+});

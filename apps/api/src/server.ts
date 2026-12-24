@@ -29,6 +29,7 @@ import type { Storage } from "./storage";
 import type { Oidc } from "./oidc";
 import { registerPeopleHook } from "./people";
 import { registerPeopleAuth } from "./routes/people-auth";
+import { registerMembers } from "./routes/members";
 
 // `oidc` switches people's sign-in on; without it the sign-in routes answer that sign-in is not set up. `appOrigin` is the studio's own address.
 export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string }) {
@@ -54,6 +55,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
   });
   registerPeopleAuth(app, { ...ctx, oidc: opts.oidc });
+  registerMembers(app, ctx);
   registerProjects(app, ctx);
   registerProjectLists(app, ctx);
   registerRegistryRoutes(app, ctx);

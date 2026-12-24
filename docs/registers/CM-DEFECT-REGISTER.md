@@ -301,3 +301,11 @@ Policy: `private_render` is a new action (owner, director, editor). `private_exp
 | CM-IS-R1 | **A real defect in increment 28.** A change sent with no body (Sign out, and now Withdraw) went to the server marked as JSON with nothing in it, which Fastify refuses with a 400. Sign out would have failed against a real server; my increment 28 tests answered it with canned replies, so they could not see it. | The studio's request helper sends an empty object when a change has nothing to send. | Found by the new withdraw test against the real dev server; the test fails without the fix (shown). Sign out itself is still only tested with canned replies. |
 | CM-IS-O1 | Two behaviours first escaped the tests: a failed attempt leaving the earlier code on screen, and the box keeping the typed address after success. | One test added for both. | Shown. |
 | CM-IS-F1 | Not built: which films an invitation grants; edit or resend; a list of current members and removing one; an email to the invitee. | n/a | Open. |
+
+### The people in a company and removing them, increment 30
+
+| ID | Evidence | Correction | Local verification / remaining limitation |
+|---|---|---|---|
+| CM-MB-R1 | An earlier rule (accepting an invitation refused anyone with any member row) would have made a removed person impossible to invite again. | A removed person is reinstated as the new invitation says; anyone still a member is still refused. | Shown: both mutations fail a test. |
+| CM-MB-O1 | The owner check in the remove route runs before the lock that queues removals, so two owners removing each other pass it together. The last-owner count after the lock is what stops the second one. | Count taken after the lock; test removes each other concurrently and exactly one succeeds. | Shown: without the lock or the count the test fails. |
+| CM-MB-F1 | Not built: changing a role or film access from the screen; a record of who removed whom and when (only the status changes); making a second owner except by invitation; removing a machine from this screen. | n/a | Open. |

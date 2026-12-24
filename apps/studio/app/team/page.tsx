@@ -1,19 +1,24 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { api } from "../../components/api";
-import { ProblemSummary, TextField, errorsFor, fieldId, type Problem } from "../../components/form";
+import { ProblemSummary, TextField, Toolbar, errorsFor, fieldId, type Problem } from "../../components/form";
 import { when } from "../../components/format";
 import { useLoad } from "../../components/useLoad";
 
 type Invitation = { id: string; email: string; role: string; project_scope: "all" | "assigned"; expires_at: string; status: "open" | "accepted" | "withdrawn" | "expired" };
 type Film = { id: string; brief: string };
+type Member = { principal_id: string; email: string | null; role: string; project_scope: "all" | "assigned"; status: string; is_you: boolean };
 const ROLE_WORDS: Record<string, string> = { owner: "Owner: decides everything, including who else is invited", director: "Director: decides approvals and rights", editor: "Editor: makes changes, cannot decide" };
 const STATUS_WORDS: Record<Invitation["status"], string> = { open: "Waiting for them", accepted: "Accepted", withdrawn: "Withdrawn", expired: "Expired" };
 const describe = (path: string) => ({ "/email": "Email address", "/role": "Role", "/project_scope": "Which films", "/project_ids": "Which films", "/days": "Days it lasts" }[path] ?? "Invitation");
 
 // An owner invites people by email address. No email is sent: the code is shown once, and the owner passes it on.
 export default function Team() {
-  const { data, error, loading, reload } = useLoad(async () => ({ invitations: (await api<{ invitations: Invitation[] }>("/v1/invitations")).invitations, films: await api<Film[]>("/v1/projects") }), []);
+  const { data, error, loading, reload } = useLoad(async () => ({
+    invitations: (await api<{ invitations: Invitation[] }>("/v1/invitations")).invitations, films: await api<Film[]>("/v1/projects"),
+    members: (await api<{ members: Member[] }>("/v1/members")).members.filter((m) => m.status === "active"),
+  }), []);
+  const [removing, setRemoving] = useState<Member | null>(null), [mnote, setMnote] = useState("");
   const [email, setEmail] = useState(""), [role, setRole] = useState("editor"), [scope, setScope] = useState<"all" | "assigned">("assigned"), [days, setDays] = useState("7");
   const [picked, setPicked] = useState<string[]>([]), [problems, setProblems] = useState<Problem[]>([]), [busy, setBusy] = useState(false), [note, setNote] = useState("");
   const [fresh, setFresh] = useState<{ email: string; token: string } | null>(null), [copied, setCopied] = useState("");
@@ -38,6 +43,12 @@ export default function Team() {
     setNote(""); setBusy(true);
     try { await api(`/v1/invitations/${i.id}/revoke`, { method: "POST" }); setNote(`The invitation for ${i.email} was withdrawn. Its code no longer works.`); reload(); }
     catch (err: any) { setNote(`Could not withdraw it. ${err.message}`); }
+    finally { setBusy(false); }
+  }
+  async function remove(m: Member) {
+    setMnote(""); setBusy(true);
+    try { await api(`/v1/members/${m.principal_id}/remove`, { method: "POST" }); setRemoving(null); setMnote(`${m.email ?? "That person"} was removed. They lose access on their next request. Their work stays.`); reload(); }
+    catch (err: any) { setRemoving(null); setMnote(`Could not remove them. ${err.message}${err.detail ? ` ${err.detail}` : ""}`); }
     finally { setBusy(false); }
   }
   async function copy(token: string) {
@@ -82,6 +93,25 @@ export default function Team() {
               <p><strong>Invitation created for {fresh.email}.</strong> Give them this code. <strong>It is shown only now</strong>; if you lose it, withdraw this invitation and make another.</p>
               <p><code aria-label="Invitation code">{fresh.token}</code></p>
               <p><button type="button" className="quiet" onClick={() => copy(fresh.token)}>Copy code</button> <span role="status">{copied}</span></p>
+            </div>)}
+        </section>
+        <section aria-labelledby="members-h">
+          <h2 id="members-h">People in this company</h2>
+          {mnote && <p className="good" role="status">{mnote}</p>}
+          {data && (
+            <div className="scroll"><table className="shots">
+              <caption className="sr">People in this company</caption>
+              <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Films</th><th scope="col"><span className="sr">Action</span></th></tr></thead>
+              <tbody>{data.members.map((m) => (
+                <tr key={m.principal_id}>
+                  <td>{m.email ?? "No email on record"}{m.is_you && <> <span className="note">(you)</span></>}</td><td>{m.role}</td><td>{m.project_scope === "all" ? "All films" : "Chosen films"}</td>
+                  <td>{!m.is_you && <button type="button" className="quiet" disabled={busy} onClick={() => setRemoving(m)} aria-label={`Remove ${m.email ?? "this person"} from the company`}>Remove</button>}</td>
+                </tr>))}</tbody>
+            </table></div>)}
+          {removing && (
+            <div className="confirm" role="alertdialog" aria-label="Confirm removing a person">
+              <p><strong>Remove {removing.email ?? "this person"} from the company?</strong> They lose access on their next request. What they made stays, and so does the record of who made it. You can invite them again later.</p>
+              <Toolbar label="Confirm"><button type="button" className="act" disabled={busy} onClick={() => remove(removing)}>Remove them</button><button type="button" className="quiet" onClick={() => setRemoving(null)}>Keep them</button></Toolbar>
             </div>)}
         </section>
         <section aria-labelledby="list-h">
