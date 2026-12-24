@@ -32,3 +32,5 @@ The new tables hold people, not companies, so four of them (`person_identities`,
 - **Provider keys and settings are cached in memory** (one hour and ten minutes). A key withdrawn by the provider can still be honoured for up to ten minutes.
 - **Logging out at the provider does not log out here,** and the provider's own session length is not read.
 - **The invitation address is trusted as typed by the owner,** lower-cased; there is no check that it is deliverable.
+
+- **Starting the real server (increment 32):** `apps/api/src/main.ts` with settings checked by `config.ts`; see `auth0-setup.md`.

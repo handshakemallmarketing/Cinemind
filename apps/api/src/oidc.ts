@@ -51,7 +51,9 @@ export class Oidc {
     // Provider settings are the same for everyone, so keeping them in memory is not tenant data.
     if (this.disc && Date.now() - this.disc.at < 3_600_000) return this.disc.d;
     const d = await this.getJson(`${this.cfg.issuer.replace(/\/$/, "")}/.well-known/openid-configuration`) as Discovery;
-    if (d.issuer !== this.cfg.issuer) throw new OidcFailure("issuer in discovery does not match the configured issuer");
+    if (d.issuer !== this.cfg.issuer) throw new OidcFailure(d.issuer === `${this.cfg.issuer}/` || `${d.issuer}` === this.cfg.issuer.replace(/\/$/, "")
+      ? `issuer in discovery does not match the configured issuer; the provider writes it ${d.issuer.endsWith("/") ? "with" : "without"} a closing slash, so configure it exactly that way`
+      : "issuer in discovery does not match the configured issuer");
     for (const k of ["authorization_endpoint", "token_endpoint", "jwks_uri"] as const) if (typeof d[k] !== "string") throw new OidcFailure(`discovery has no ${k}`);
     this.disc = { at: Date.now(), d };
     return d;

@@ -32,6 +32,20 @@ Sign in as the first test person. Auth0 asks for the password and then for the o
 
 Also check: signing in twice as the same person lands on the same account; the second test person can join with an invitation code only through their own verified email; and signing out ends the session.
 
+## How the server is started (increment 32)
+
+`apps/api/src/main.ts` is the real entry point: `pnpm tsx apps/api/src/main.ts`. It seeds nothing, resets nothing, never accepts test sessions and does not run migrations. It reads, and checks before starting, these settings (`apps/api/src/config.ts`):
+
+| Setting | Meaning |
+|---|---|
+| `DATABASE_URL` | the database address for the app's own account. An administrator account (`postgres`, `root`, `admin`) is refused, because it ignores company separation. |
+| `STORE_DIR` | the folder for uploaded files until an object store is chosen |
+| `PORT`, `HOST` | default 4000 and 127.0.0.1 |
+| `OIDC_*` | as above; none set means sign-in is off, some set means it refuses to start |
+| `APP_ORIGIN` | required when sign-in is on: the studio's own address, https, no path. The return address must be on it. |
+
+Any mistake stops the start with a sentence and never prints a password or secret. Nothing here has been deployed or run against Auth0.
+
 ## What is not built yet
 
-No production entry point reads these settings (CM-VP-O3), so a real test needs a small piece of start-up code first, which I would write and test against the stand-in provider before you create anything. No email is sent by sign-in or invitations, so an invitation code is handed over by you.
+Nothing deploys or hosts this server; where it runs, its database and its folder or bucket are open choices. No email is sent by sign-in or invitations, so an invitation code is handed over by you.
