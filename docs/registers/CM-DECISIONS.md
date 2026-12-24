@@ -77,3 +77,9 @@ Still open and not decided by this confirmation: which identity vendor and accou
 | ID | Subject | What I chose | Cost |
 |---|---|---|---|
 | CM-002-INC33-01 | Role changes | Owners only. You cannot change your own role (ask another owner), so an owner can never demote themselves out of the company. Promotion to owner gives every film and ends any film list; demotion and director/editor changes keep film access. A promoted person is asked for a second step at their next request. Done on the People page as a "Change" panel. **Confirmed by the owner (2026-12-24): keep the rule that an owner cannot change their own role.** | A company with one owner can only get a second owner by invitation or by this change, never by the owner stepping down; handing a company over means promoting the new owner first and then having them demote you. No record of who changed whose role. |
+
+## Object store (2026-12-24)
+
+| ID | Subject | What I chose | Cost |
+|---|---|---|---|
+| CM-002-INC34-01 | Object store | **Cloudflare R2, chosen by the owner** from R2, S3, Railway Buckets and Backblaze B2. Reason: its documentation covers the create-only upload and its atomic handling. Provisional until `r2-live.test.ts` has run against a real bucket and shown both the create-only upload and the store-side checksum. Added two pinned AWS S3 library packages (no new known vulnerabilities; the four reported ones were already in `next`'s copy of postcss). | R2's checksum behaviour and prices were not confirmed from its documentation. Lock-in is small: the six-call client is the only R2 code, and S3 would need a new wrapper of the same size. |
