@@ -42,3 +42,16 @@ export async function migrate(url: string): Promise<void> {
     }
   } finally { await c.end(); }
 }
+
+// Sets the password of the app's own database account. The server connects as that account, which can never change the schema.
+// The password is passed to the database as a value and quoted by the database itself, so no character in it can change the command,
+// and it is never printed. The database stores only a one-way hash of it.
+export async function setAppRolePassword(ownerUrl: string, password: string): Promise<void> {
+  if (password.length < 16) throw new Error("APP_DB_PASSWORD is too short. Use at least 16 characters; a long random one is best.");
+  const c = new pg.Client({ connectionString: ownerUrl });
+  await c.connect();
+  try {
+    const { rows } = await c.query("SELECT format('ALTER ROLE cinemind_app PASSWORD %L', $1::text) AS sql", [password]);
+    await c.query(rows[0].sql);
+  } finally { await c.end(); }
+}
