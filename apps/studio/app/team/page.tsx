@@ -4,6 +4,7 @@ import { api } from "../../components/api";
 import { ProblemSummary, TextField, Toolbar, errorsFor, fieldId, type Problem } from "../../components/form";
 import { when } from "../../components/format";
 import { useLoad } from "../../components/useLoad";
+import { SecondStepSetting } from "../../components/SecondStepSetting";
 
 type Invitation = { id: string; email: string; role: string; project_scope: "all" | "assigned"; expires_at: string; status: "open" | "accepted" | "withdrawn" | "expired" };
 type Film = { id: string; brief: string };
@@ -95,6 +96,7 @@ export default function Team() {
       <p className="lede">Invite someone by email address. They sign in with that address and enter the code you give them. No email is sent from here.</p>
       {error && <div className="error" role="alert">{notOwner ? "Only owners can invite people." : `The invitations could not be loaded. ${error}`} {!notOwner && <button className="quiet" onClick={reload}>Try again</button>}</div>}
       {!notOwner && <>
+        <SecondStepSetting />
         <section aria-labelledby="invite-h">
           <h2 id="invite-h">Invite someone</h2>
           <form onSubmit={invite}>

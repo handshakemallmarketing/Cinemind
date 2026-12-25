@@ -21,7 +21,8 @@ export const requirePerson = (req: FastifyRequest): Person => {
   return p;
 };
 
-export const needsSecondFactor = (role: string) => role === "owner" || role === "director";
+// Owners and directors need a second step unless their company has switched that off. A company that never chose is treated as requiring it.
+export const needsSecondFactor = (role: string, companyRequires = true) => companyRequires && (role === "owner" || role === "director");
 export const secondFactorProblem = () => new Problem(403, "SECOND_FACTOR_REQUIRED", "This workspace needs a second sign-in step",
   "Owners and directors must sign in with a security key, an authenticator code or another second step. Sign in again and complete it.");
 
@@ -80,11 +81,15 @@ export function registerPeopleHook(app: FastifyInstance, pool: Pool, opts: { app
     if (!person) return;
     people.set(req, person);
     if (!person.activeTenantId) return;
-    const member = await withTenant(pool, person.activeTenantId, async (c) =>
-      (await c.query("SELECT role FROM members WHERE principal_id=$1 AND status='active' AND NOT is_service", [person.principalId])).rows[0] as { role: string } | undefined);
+    const found = await withTenant(pool, person.activeTenantId, async (c) => {
+      const m = (await c.query("SELECT role FROM members WHERE principal_id=$1 AND status='active' AND NOT is_service", [person.principalId])).rows[0] as { role: string } | undefined;
+      const f = (await c.query("SELECT require_second_factor FROM tenant_features")).rows[0] as { require_second_factor: boolean } | undefined;
+      return { member: m, requires: f ? f.require_second_factor : true };
+    });
+    const member = found.member;
     // A person removed from a company keeps their sign-in but loses that company at once; the next request has no company.
     if (!member) return;
-    if (needsSecondFactor(member.role) && !person.mfa) {
+    if (needsSecondFactor(member.role, found.requires) && !person.mfa) {
       if (PERSON_ONLY.test(req.url)) return;
       throw secondFactorProblem();
     }

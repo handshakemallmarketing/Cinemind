@@ -16,6 +16,7 @@ import { registerAccess } from "./routes/access";
 import { registerContinuity } from "./routes/continuity";
 import { registerScreenplay } from "./routes/screenplay";
 import { registerDrafting } from "./routes/drafting";
+import { registerSecondFactor } from "./routes/second-factor";
 import { registerPolicy } from "./routes/policy";
 import { registerJobs } from "./routes/jobs";
 import { registerTimeline } from "./routes/timeline";
@@ -74,6 +75,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerContinuity(app, ctx);
   registerScreenplay(app, ctx);
   registerDrafting(app, ctx);
+  registerSecondFactor(app, ctx);
   registerPolicy(app, ctx);
   registerJobs(app, ctx);
   registerTimeline(app, ctx);

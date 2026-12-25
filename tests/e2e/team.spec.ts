@@ -317,3 +317,28 @@ test("changing the role at the very moment the person's films arrive does not le
     await panel.getByRole("button", { name: "Cancel" }).click();
   }
 });
+
+test("an owner can make the second sign-in step optional after confirming, and cannot switch it back on without a second step", async ({ page }) => {
+  await page.goto("/team");
+  const sec = page.getByRole("region", { name: "Second sign-in step" });
+  await expect(sec).toContainText("must sign in with a second step");
+  await sec.getByRole("button", { name: "Make the second step optional" }).click();
+  await expect(sec.getByRole("group", { name: "Confirm making the second step optional" })).toContainText("only a password");
+  await sec.getByRole("button", { name: "Keep it required" }).click();
+  await expect(sec).toContainText("must sign in with a second step");
+  await sec.getByRole("button", { name: "Make the second step optional" }).click();
+  await sec.getByRole("button", { name: "Yes, make it optional" }).click();
+  await expect(sec.getByRole("status")).toContainText("now optional");
+  await expect(sec).toContainText("The second step is optional for this company");
+  await expect(sec.getByRole("button", { name: "Require the second step" })).toBeDisabled();
+  await expect(sec).toContainText("signed in without a second step");
+  await scan(page, "The people screen with the second step optional");
+});
+
+test("from the people screen there is a way back to the projects screen, where a new film is started", async ({ page }) => {
+  await page.goto("/team");
+  await page.getByRole("navigation", { name: "Account" }).getByRole("link", { name: "Projects" }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.getByRole("button", { name: "Create project" })).toBeVisible();
+});
+

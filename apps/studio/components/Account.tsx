@@ -32,7 +32,7 @@ const refresh = () => window.location.reload();
 export function AccountBar() {
   const { state, switching, setSwitching } = useAccount();
   const [error, setError] = useState("");
-  if (DEV) return <nav className="account" aria-label="Account"><a href="/team">People</a><span className="note">Development session</span></nav>;
+  if (DEV) return <nav className="account" aria-label="Account"><a href="/projects">Projects</a><a href="/team">People</a><span className="note">Development session</span></nav>;
   if (state.phase !== "in") return null;
   const active = state.me.companies.find((c) => c.tenant_id === state.me.active_tenant_id);
   // The studio forgets the person first. If the sign-in provider has a logout address the browser then goes there, so the provider
@@ -46,6 +46,7 @@ export function AccountBar() {
   return (
     <nav className="account" aria-label="Account">
       {active && <span>{active.name} <span className="note">({active.role})</span></span>}
+      <a href="/projects">Projects</a>
       {active?.role === "owner" && <a href="/team">People</a>}
       <button type="button" className="linkish" aria-pressed={switching} onClick={() => setSwitching(!switching)}>{switching ? "Stay here" : "Switch company"}</button>
       <button type="button" className="linkish" onClick={out}>Sign out</button>

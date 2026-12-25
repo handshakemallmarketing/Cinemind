@@ -85,9 +85,12 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
     return reply.header("set-cookie", setCookie("", 0)).header("cache-control", "no-store").send({ provider_sign_out_url: await providerSignOut() });
   });
 
-  const companiesOf = async (principalId: string, mfa: boolean) =>
-    (await ctx.pool.query("SELECT tenant_id, name, role FROM cm_companies_of($1) WHERE status='active'", [principalId])).rows
-      .map((r: { tenant_id: string; name: string; role: string }) => ({ ...r, needs_second_factor: needsSecondFactor(r.role) && !mfa }));
+  const companiesOf = async (principalId: string, mfa: boolean) => {
+    // A company that has switched the second step off is named by the database for this person's own companies only.
+    const waived = new Set((await ctx.pool.query("SELECT tenant_id FROM cm_second_factor_waived_for($1)", [principalId])).rows.map((r: { tenant_id: string }) => r.tenant_id));
+    return (await ctx.pool.query("SELECT tenant_id, name, role FROM cm_companies_of($1) WHERE status='active'", [principalId])).rows
+      .map((r: { tenant_id: string; name: string; role: string }) => ({ ...r, needs_second_factor: needsSecondFactor(r.role, !waived.has(r.tenant_id)) && !mfa }));
+  };
 
   app.get("/v1/me", async (req, reply) => {
     const p = requirePerson(req);
@@ -210,9 +213,10 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
         for (const pid of ok) await c.query("INSERT INTO project_assignments(tenant_id, project_id, principal_id, created_by) VALUES ($1,$2,$3,$4)", [tenantId, pid, p.principalId, inv.created_by]);
       }
       await c.query("UPDATE invitations SET accepted_at=clock_timestamp(), accepted_by=$2 WHERE id=$1", [id, p.principalId]);
-      return { tenant_id: tenantId, role: inv.role as string, name: (await c.query("SELECT name FROM tenants WHERE id=$1", [tenantId])).rows[0]?.name as string | undefined };
+      const requires = (await c.query("SELECT require_second_factor FROM tenant_features")).rows[0]?.require_second_factor !== false;
+      return { tenant_id: tenantId, role: inv.role as string, requires, name: (await c.query("SELECT name FROM tenants WHERE id=$1", [tenantId])).rows[0]?.name as string | undefined };
     });
-    if (!p.activeTenantId && (!needsSecondFactor(out.role) || p.mfa)) await ctx.pool.query("UPDATE person_sessions SET active_tenant_id=$2 WHERE id=$1", [p.sessionId, tenantId]);
+    if (!p.activeTenantId && (!needsSecondFactor(out.role, out.requires) || p.mfa)) await ctx.pool.query("UPDATE person_sessions SET active_tenant_id=$2 WHERE id=$1", [p.sessionId, tenantId]);
     return reply.code(201).send(out);
   });
 }
