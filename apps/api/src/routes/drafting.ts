@@ -3,11 +3,13 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { exposure, micros } from "../gateway/budget";
 import { SimulatedWriter, type DraftScenario } from "../drafting/provider";
-import { buildDraftRequest, SENT_FIELDS } from "../drafting/request";
-import { cancelDraft, hasScenes, latestScript, runDraft, startDraft } from "../drafting/runner";
+import { buildDraftRequest, requestAsText, SENT_FIELDS } from "../drafting/request";
+import { cancelDraft, currentRevision, hasScenes, latestScript, runDraft, startDraft } from "../drafting/runner";
+import { validateDoc, writeRevision } from "../screenplay";
 import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
 
 const isUuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+export const MAX_IMPORT_CHARS = 600_000;
 const SCENARIOS: DraftScenario[] = ["succeed", "malformed", "too_big", "zero_scenes", "fail_once", "always_fail", "lose_result"];
 
 export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
@@ -67,6 +69,45 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
     });
     if (!made.replay) await runDraft(ctx.pool, s.tenantId, made.id, writer);
     return reply.code(made.replay ? 200 : 201).send(await readDraft(ctx, s.tenantId, made.id));
+  });
+
+  // The small extra: the same request a writer would get, as text to use in any tool the person already has.
+  // It sends nothing anywhere and needs no switch, key or money.
+  app.get("/v1/projects/:id/screenplay/request-text", async (req) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, ["owner", "editor"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      const script = await latestScript(c, id);
+      if (!script) throw new Problem(422, "SCRIPT_EMPTY", "This film has no script text to draft from", "Save a script first.");
+      return { text: requestAsText(buildDraftRequest(script.body)), script_revision: script.revision };
+    });
+  });
+
+  // A screenplay written elsewhere, pasted back as JSON. It is checked like any other screenplay and saved whole or not at all.
+  app.post("/v1/projects/:id/screenplay/import", async (req, reply) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
+    const text = (req.body as { text?: unknown } | undefined)?.text;
+    if (typeof text !== "string" || !text.trim()) throw new Problem(422, "INVALID_SCREENPLAY", "Paste the screenplay text first", "", { problems: [{ path: "", message: "Nothing was pasted" }] });
+    if (text.length > MAX_IMPORT_CHARS) throw new Problem(422, "IMPORT_TOO_LONG", "That is too much text to import", `The limit is ${MAX_IMPORT_CHARS.toLocaleString("en-US")} characters.`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch { throw new Problem(422, "INVALID_SCREENPLAY", "The pasted text is not valid JSON", "Paste the screenplay structure exactly as the tool gave it.", { problems: [{ path: "", message: "This is not valid JSON" }] }); }
+    // Imported elements are new to this film, so any identities carried in the text are dropped.
+    const stripped = JSON.parse(JSON.stringify(parsed ?? null), (k, v) => (k === "id" ? undefined : v));
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, ["owner", "editor"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      const base = await currentRevision(c, id);
+      const shaped = stripped && typeof stripped === "object" && !Array.isArray(stripped) ? { ...stripped, base_revision: base } : stripped;
+      const checked = validateDoc(shaped);
+      if (!checked.ok) throw new Problem(422, "INVALID_SCREENPLAY", "The pasted screenplay is not valid", "Fix the listed items and paste again.", { problems: checked.problems });
+      if (checked.doc.scenes.length === 0) throw new Problem(422, "INVALID_SCREENPLAY", "The pasted screenplay has no scenes", "", { problems: [{ path: "/scenes", message: "Needs at least one scene" }] });
+      if (await hasScenes(c, id)) throw new Problem(409, "SCREENPLAY_HAS_SCENES", "This film already has a screenplay", "Importing only starts a film with no scenes.");
+      return writeRevision(c, s.tenantId, s.principalId, id, checked.doc, { source: "imported", meta: { pasted_chars: text.length } });
+    });
+    return reply.code(201).send({ revision_no: out.revision_no, revision_id: out.revision_id });
   });
 
   app.get("/v1/screenplay/drafts/:id", async (req) => {
