@@ -72,7 +72,10 @@ export async function latestElements(c: PoolClient, projectId: string): Promise<
 
 export type RevisionResult = { revision_no: number; revision_id: string; doc_hash: string; added: string[]; changed: string[]; moved: string[]; removed: string[] };
 
-export async function writeRevision(c: PoolClient, tenantId: string, principal: string, projectId: string, input: Doc): Promise<RevisionResult> {
+// A revision typed by a person is 'manual'. A draft or an import says so, with where it came from.
+export type RevisionMark = { source: "ai_draft" | "imported"; meta: Record<string, unknown> };
+
+export async function writeRevision(c: PoolClient, tenantId: string, principal: string, projectId: string, input: Doc, mark?: RevisionMark): Promise<RevisionResult> {
   let doc = input;
   await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`screenplay:${projectId}`]);
   const cur = (await c.query("SELECT COALESCE(max(revision_no),0)::int n FROM screenplay_revisions WHERE project_id=$1", [projectId])).rows[0].n as number;
@@ -99,7 +102,7 @@ export async function writeRevision(c: PoolClient, tenantId: string, principal: 
   doc = JSON.parse(JSON.stringify(doc)) as Doc;
   for (const s of doc.scenes) { s.id ??= randomUUID(); for (const b of s.beats ?? []) { b.id ??= randomUUID(); for (const d of b.dialogue ?? []) d.id ??= randomUUID(); } }
   const docHash = sha(doc);
-  const rev = (await c.query("INSERT INTO screenplay_revisions(tenant_id, project_id, revision_no, doc_hash, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id", [tenantId, projectId, cur + 1, docHash, principal])).rows[0].id as string;
+  const rev = (await c.query("INSERT INTO screenplay_revisions(tenant_id, project_id, revision_no, doc_hash, created_by, source, source_meta) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id", [tenantId, projectId, cur + 1, docHash, principal, mark?.source ?? "manual", mark ? JSON.stringify(mark.meta) : null])).rows[0].id as string;
   const out: RevisionResult = { revision_no: cur + 1, revision_id: rev, doc_hash: docHash, added: [], changed: [], moved: [], removed: [] };
   const keep = new Set<string>();
 

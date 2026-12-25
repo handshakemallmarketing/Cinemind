@@ -10,6 +10,8 @@ export interface TextProvider {
   // Asked twice with one dispatch key it runs once, as a real one would, so a retry never pays twice.
   write(dispatchKey: string, r: DraftRequest, scenario: DraftScenario, attempt: number): Promise<unknown>;
   lookup(dispatchKey: string): WriterState;
+  // The writer's memory of an answer is dropped once the draft is settled, so no script-derived text stays in the process.
+  forget(dispatchKey: string): void;
 }
 
 const validScenes = (script: string) => {
@@ -27,6 +29,7 @@ export class SimulatedWriter implements TextProvider {
   // The writer's own memory of what it has answered. Pass one map to two instances to model a restart.
   constructor(private memory: Map<string, unknown> = new Map()) {}
   quote(r: DraftRequest) { return typeof r.script_text === "string" && r.script_text.length ? Math.ceil(r.script_text.length / 4) * 10 : null; }
+  forget(key: string) { this.memory.delete(key); }
   lookup(key: string): WriterState { return this.memory.has(key) ? "done" : "none"; }
   async write(key: string, r: DraftRequest, scenario: DraftScenario, attempt: number): Promise<unknown> {
     if (this.memory.has(key)) {

@@ -32,7 +32,7 @@ export async function authorize(_req: FastifyRequest, c: PoolClient, s: Session,
 export type Target =
   | { project: string } | { script: string } | { scene: string } | { shot: string } | { version: string }
   | { character: string } | { context: string } | { approval: string } | { contextApproval: string }
-  | { fact: string } | { request: string } | { snapshot: string } | { element: string } | { evaluation: string } | { take: string } | { job: string };
+  | { fact: string } | { request: string } | { snapshot: string } | { element: string } | { evaluation: string } | { take: string } | { job: string } | { draft: string };
 
 const TARGET_SQL: Record<string, string> = {
   project: "SELECT id AS p FROM projects WHERE id=$1",
@@ -50,6 +50,7 @@ const TARGET_SQL: Record<string, string> = {
   evaluation: "SELECT project_id AS p FROM policy_evaluations WHERE id=$1",
   take: "SELECT project_id AS p FROM takes WHERE id=$1",
   job: "SELECT project_id AS p FROM gen_jobs WHERE id=$1",
+  draft: "SELECT project_id AS p FROM screenplay_drafts WHERE id=$1",
   contextApproval: "SELECT pc.project_id AS p FROM context_approvals ca JOIN production_contexts pc ON pc.tenant_id=ca.tenant_id AND pc.id=ca.context_id WHERE ca.id=$1",
 };
 export async function projectOfTarget(c: PoolClient, t: Target): Promise<string | null> {
