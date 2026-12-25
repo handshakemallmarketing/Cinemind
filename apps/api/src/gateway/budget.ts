@@ -10,25 +10,32 @@ export const micros = (v: unknown, what: string): number => {
   return n;
 };
 
+// Which ledger an entry belongs to. Callers pass a name, never a table, so no input can reach the SQL.
+export type Ledger = "gen" | "draft";
+const LEDGERS: Record<Ledger, { table: string; id: string }> = { gen: { table: "spend_entries", id: "job_id" }, draft: { table: "draft_spend_entries", id: "draft_id" } };
+
 export type Exposure = { ceiling: number; committed: number; reserved: number; available: number };
 
 // What is already spoken for: money actually charged, plus reservations not yet settled.
 // A reservation stays open until its job is settled, so an unresolved job keeps counting.
 export async function exposure(c: PoolClient): Promise<Exposure> {
   const ceiling = micros((await c.query("SELECT COALESCE((SELECT ceiling_micros FROM spend_ceilings LIMIT 1), 0)::text AS v")).rows[0].v, "The spend ceiling");
+  // Video jobs and screenplay drafts spend from the same ceiling, so both ledgers are read together.
   const r = (await c.query(
     `SELECT COALESCE(sum(chg),0)::text AS committed, COALESCE(sum(GREATEST(res - rel - LEAST(chg, res), 0)),0)::text AS reserved FROM (
-       SELECT job_id,
+       SELECT id,
          COALESCE(sum(amount_micros) FILTER (WHERE kind='reservation'),0) AS res,
          COALESCE(sum(amount_micros) FILTER (WHERE kind='release'),0) AS rel,
          COALESCE(sum(amount_micros) FILTER (WHERE kind='charge'),0) AS chg
-       FROM spend_entries GROUP BY job_id) j`)).rows[0];
+       FROM (SELECT job_id AS id, kind, amount_micros FROM spend_entries
+             UNION ALL SELECT draft_id AS id, kind, amount_micros FROM draft_spend_entries) both_ledgers GROUP BY id) j`)).rows[0];
   const committed = micros(r.committed, "Committed spend"), reserved = micros(r.reserved, "Reserved spend");
   return { ceiling, committed, reserved, available: Math.max(ceiling - committed - reserved, 0) };
 }
 
 // Called inside the job's transaction; the lock lasts until it ends.
-export async function reserve(c: PoolClient, jobId: string, quote: number | null) {
+export async function reserve(c: PoolClient, jobId: string, quote: number | null, ledger: Ledger = "gen") {
+  const L = LEDGERS[ledger];
   // The engine takes the tenant's spend lock itself, so no caller can forget it: two reservations
   // can never both look at the same exposure and both fit.
   await c.query("SELECT pg_advisory_xact_lock(hashtext('spend:' || current_setting('app.tenant_id')))");
@@ -41,13 +48,14 @@ export async function reserve(c: PoolClient, jobId: string, quote: number | null
     if (err instanceof BudgetExceededError) throw new Problem(409, "BUDGET_EXCEEDED", "This would go over the spending ceiling", `Ceiling ${e.ceiling}, already committed ${e.committed}, reserved ${e.reserved}, requested ${quote} (micro-units).`, { ceiling_micros: e.ceiling, committed_micros: e.committed, reserved_micros: e.reserved, requested_micros: quote });
     throw err;
   }
-  await c.query("INSERT INTO spend_entries(tenant_id, job_id, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'quote', $2), (current_setting('app.tenant_id')::uuid, $1, 'authorization', $2), (current_setting('app.tenant_id')::uuid, $1, 'reservation', $2)", [jobId, quote]);
+  await c.query(`INSERT INTO ${L.table}(tenant_id, ${L.id}, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'quote', $2), (current_setting('app.tenant_id')::uuid, $1, 'authorization', $2), (current_setting('app.tenant_id')::uuid, $1, 'reservation', $2)`, [jobId, quote]);
 }
 
 // Settle once: charge what was spent, give back the rest of the reservation.
-export async function settle(c: PoolClient, jobId: string, charge: number) {
-  const res = micros((await c.query("SELECT COALESCE(sum(amount_micros),0)::text v FROM spend_entries WHERE job_id=$1 AND kind='reservation'", [jobId])).rows[0].v, "Reserved amount");
+export async function settle(c: PoolClient, jobId: string, charge: number, ledger: Ledger = "gen") {
+  const L = LEDGERS[ledger];
+  const res = micros((await c.query(`SELECT COALESCE(sum(amount_micros),0)::text v FROM ${L.table} WHERE ${L.id}=$1 AND kind='reservation'`, [jobId])).rows[0].v, "Reserved amount");
   const spent = micros(charge, "Charge");
-  await c.query("INSERT INTO spend_entries(tenant_id, job_id, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'charge', $2) ON CONFLICT DO NOTHING", [jobId, spent]);
-  await c.query("INSERT INTO spend_entries(tenant_id, job_id, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'release', $2) ON CONFLICT DO NOTHING", [jobId, Math.max(res - spent, 0)]);
+  await c.query(`INSERT INTO ${L.table}(tenant_id, ${L.id}, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'charge', $2) ON CONFLICT DO NOTHING`, [jobId, spent]);
+  await c.query(`INSERT INTO ${L.table}(tenant_id, ${L.id}, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'release', $2) ON CONFLICT DO NOTHING`, [jobId, Math.max(res - spent, 0)]);
 }
