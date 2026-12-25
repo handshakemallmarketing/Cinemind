@@ -169,3 +169,23 @@ test("the strip at the top reads the spend again once a draft is saved, without 
   await expect(strip).toContainText("1500 micro-units spent");
 });
 
+test("a film whose scenes have no shots is offered starter shots, once, and the list then shows them", async ({ page }) => {
+  const S = fresh({ scenes: 2 });
+  await serve(page, S);
+  let shots: unknown[] = [], posts = 0;
+  await page.route(`**/api/v1/projects/${PID}/shots`, (r) => json(r, { shots }));
+  await page.route(`**/api/v1/projects/${PID}/shots/starter`, (r) => {
+    posts++;
+    shots = ["s0", "s1"].map((sc, i) => ({ shot_id: `sh${i}`, scene_id: sc, position: 1, version_no: 1, duration_frames: 120, spec: null, takes: [] }));
+    return json(r, { added: 2, scenes_skipped: 0 }, 201);
+  });
+  await page.goto(`/projects/${PID}/shots`);
+  const box = page.getByRole("region", { name: "Start the shot list" });
+  await expect(box).toContainText("2 scenes have no shots yet");
+  await scan(page, "The shots page offering starter shots");
+  await box.getByRole("button", { name: "Add a starter shot for each beat" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Added 2 starter shots" })).toContainText("five seconds");
+  await expect(box).toHaveCount(0);
+  expect(posts).toBe(1);
+});
+

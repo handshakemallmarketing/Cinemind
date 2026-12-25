@@ -12,7 +12,7 @@ type Shot = { shot_id: string; scene_id: string; position: number; version_no: n
 
 export default function ShotsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(""), [starting, setStarting] = useState(false), [startErr, setStartErr] = useState("");
   const { data, error, loading, reload } = useLoad(async () => ({
     board: await api<{ shots: Shot[] }>(`/v1/projects/${id}/shots`),
     play: await api<Screenplay>(`/v1/projects/${id}/screenplay`),
@@ -24,11 +24,31 @@ export default function ShotsPage({ params }: { params: Promise<{ id: string }> 
   useEffect(() => { if (!running || loading) return; const t = setTimeout(reload, 2000); return () => clearTimeout(t); }, [running, loading, reload]);
   const scenes = data ? [...data.play.scenes.map((s) => ({ key: s.scene_id ?? s.id, heading: s.heading })), ...(data.board.shots.some((s) => !data.play.scenes.some((p) => p.scene_id === s.scene_id)) ? [{ key: "", heading: "Shots not in the screenplay" }] : [])] : [];
   const inScene = (key: string) => data!.board.shots.filter((s) => (key ? s.scene_id === key : !data!.play.scenes.some((p) => p.scene_id === s.scene_id)));
+  // A scene with no shots is offered starter shots. Nothing is made or spent: they are empty shots to set up.
+  const bare = data ? data.play.scenes.filter((sc) => !data.board.shots.some((x) => x.scene_id === (sc.scene_id ?? sc.id))).length : 0;
+  async function starter() {
+    if (starting) return;
+    setStarting(true); setStartErr(""); setNote("");
+    try {
+      const r = await api<{ added: number; scenes_skipped: number }>(`/v1/projects/${id}/shots/starter`, { method: "POST", body: "{}" });
+      setNote(r.added === 0 ? "Every scene already has shots, so nothing was added." : `Added ${plural(r.added, "starter shot")}, each five seconds. Set each shot's length and framing next.`);
+      reload();
+    } catch (e) { const x = e as { message?: string; detail?: string }; setStartErr(`${x.message ?? "That did not work."}${x.detail ? ` ${x.detail}` : ""}`); }
+    finally { setStarting(false); }
+  }
   return (
     <>
       <h1>Shots</h1>
       <p className="lede">Every shot, the take made for it, and where that take&rsquo;s job stands. Hatched labels mark simulated results, which are placeholders and not generated footage.</p>
       {note && <p className="good" role="status">{note}</p>}
+      {bare > 0 && (
+        <section aria-labelledby="starter-h" className="note-box">
+          <h2 id="starter-h">Start the shot list</h2>
+          <p>{plural(bare, "scene")} {bare === 1 ? "has" : "have"} no shots yet. This adds one five-second shot for each beat, using the beat&rsquo;s words as the instructions. Scenes that already have shots are left alone. Nothing is generated and nothing is spent.</p>
+          <p><button className="act" disabled={starting} onClick={starter}>Add a starter shot for each beat</button></p>
+          {startErr && <div className="error" role="alert">{startErr}</div>}
+        </section>
+      )}
       {running && <p className="note" role="status">Some jobs are still running. This list updates by itself. <button className="quiet" onClick={reload}>Refresh now</button></p>}
       {error && <div className="error" role="alert">The shots could not be loaded. {error} <button className="quiet" onClick={reload}>Try again</button></div>}
       {loading && !data && <p role="status">Loading the shots</p>}

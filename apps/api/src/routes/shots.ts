@@ -3,12 +3,30 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
+import { latestElements } from "../screenplay";
 import { authorizeProject, requireSession, type Ctx } from "./projects";
+import type { PoolClient } from "pg";
 
 function frames(v: unknown): number {
   if (!Number.isInteger(v) || (v as number) <= 0) throw new Problem(422, "INVALID", "duration_frames must be a whole number of frames above zero");
   return v as number;
 }
+
+// The shot, its first version and its place in the version graph, in the caller's transaction.
+async function insertShot(c: PoolClient, tenantId: string, principalId: string, sceneId: string, d: number, instructions: string) {
+  // One creation at a time per scene, so the position counted here is not claimed twice.
+  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`scene:${sceneId}`]);
+  // The next position after the highest one, not after the count: a shot moved out of a scene leaves a gap, and counting would reuse a taken position.
+  const n = await c.query("SELECT COALESCE(max(position),0)::int AS n FROM shots WHERE scene_id=$1", [sceneId]);
+  const shot = await c.query("INSERT INTO shots(tenant_id, scene_id, position, created_by) VALUES ($1,$2,$3,$4) RETURNING id", [tenantId, sceneId, n.rows[0].n + 1, principalId]);
+  await c.query("INSERT INTO shot_versions(tenant_id, shot_id, version_no, duration_frames, instructions, hash, created_by) VALUES ($1,$2,1,$3,$4,$5,$6)",
+    [tenantId, shot.rows[0].id, d, instructions, sha256(`${d}:${instructions}`), principalId]);
+  await registerVersion(c, { tenantId, principalId, kind: "shot", logicalId: shot.rows[0].id, versionNo: 1, hash: sha256(`${d}:${instructions}`) });
+  return { shot_id: shot.rows[0].id as string, version_no: 1, fps: 24 };
+}
+
+export const STARTER_FRAMES = 120; // five seconds at 24 frames a second
+const STARTER_LIMIT = 300;
 
 export function registerShots(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/projects/:id/scenes", async (req, reply) => {
@@ -26,6 +44,35 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
     return reply.code(201).send(out);
   });
 
+  // One starter shot for each beat of every scene that has no shots yet. A scene that already has shots is left alone, so pressing
+  // it again adds nothing. The person then sets each shot's length and framing; nothing is generated and nothing is spent.
+  app.post("/v1/projects/:id/shots/starter", async (req, reply) => {
+    const s = requireSession(req, ctx);
+    const { id } = req.params as { id: string };
+    const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`starter-shots:${id}`]);
+      const live = (await latestElements(c, id)).filter((e) => !e.removed);
+      const scenes = live.filter((e) => e.kind === "scene" && e.scene_id).sort((a, b) => a.position - b.position);
+      if (scenes.length === 0) throw new Problem(409, "NO_SCREENPLAY", "This film has no screenplay scenes yet", "Write or draft a screenplay first, then add starter shots.");
+      const content = new Map((await c.query("SELECT id, content FROM sp_element_versions WHERE id = ANY($1::uuid[])", [live.map((e) => e.version_id)])).rows.map((r) => [r.id as string, (r.content ?? {}) as Record<string, unknown>]));
+      const say = (e: { version_id: string }, key: string) => (typeof content.get(e.version_id)?.[key] === "string" ? (content.get(e.version_id)![key] as string).trim() : "");
+      let added = 0, skipped = 0;
+      const plan: { scene: string; text: string }[] = [];
+      for (const sc of scenes) {
+        if ((await c.query("SELECT 1 FROM shots WHERE scene_id=$1 LIMIT 1", [sc.scene_id])).rowCount) { skipped++; continue; }
+        const beats = live.filter((e) => e.kind === "beat" && e.parent_element_id === sc.element_id).sort((a, b) => a.position - b.position);
+        if (beats.length === 0) plan.push({ scene: sc.scene_id!, text: say(sc, "heading").slice(0, 500) });
+        for (const b of beats) plan.push({ scene: sc.scene_id!, text: (say(b, "action") || say(b, "purpose")).slice(0, 500) });
+      }
+      if (plan.length > STARTER_LIMIT) throw new Problem(422, "TOO_MANY", `That would add ${plan.length} shots at once`, `Starter shots add at most ${STARTER_LIMIT} at a time. Add shots to the scenes you need by hand.`);
+      for (const p of plan) { await insertShot(c, s.tenantId, s.principalId, p.scene, STARTER_FRAMES, p.text); added++; }
+      return { added, scenes_skipped: skipped };
+    });
+    return reply.code(out.added > 0 ? 201 : 200).send(out);
+  });
+
   app.post("/v1/scenes/:id/shots", async (req, reply) => {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };
@@ -35,16 +82,7 @@ export function registerShots(app: FastifyInstance, ctx: Ctx) {
       await authorizeProject(req, c, s, ["owner", "director", "editor"], { scene: id });
       const sc = await c.query("SELECT id FROM scenes WHERE id=$1", [id]);
       if (!sc.rows[0]) throw new Problem(404, "NOT_FOUND", "Scene not found");
-      // One creation at a time per scene, so the position counted here is not claimed twice.
-      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`scene:${id}`]);
-      // The next position after the highest one, not after the count: a shot moved out of a scene leaves a gap, and counting would reuse a taken position.
-      const n = await c.query("SELECT COALESCE(max(position),0)::int AS n FROM shots WHERE scene_id=$1", [id]);
-      const shot = await c.query("INSERT INTO shots(tenant_id, scene_id, position, created_by) VALUES ($1,$2,$3,$4) RETURNING id", [s.tenantId, id, n.rows[0].n + 1, s.principalId]);
-      const instructions = b.instructions ?? "";
-      await c.query("INSERT INTO shot_versions(tenant_id, shot_id, version_no, duration_frames, instructions, hash, created_by) VALUES ($1,$2,1,$3,$4,$5,$6)",
-        [s.tenantId, shot.rows[0].id, d, instructions, sha256(`${d}:${instructions}`), s.principalId]);
-      await registerVersion(c, { tenantId: s.tenantId, principalId: s.principalId, kind: "shot", logicalId: shot.rows[0].id, versionNo: 1, hash: sha256(`${d}:${instructions}`) });
-      return { shot_id: shot.rows[0].id as string, version_no: 1, fps: 24 };
+      return await insertShot(c, s.tenantId, s.principalId, id, d, b.instructions ?? "");
     });
     return reply.code(201).send(out);
   });
