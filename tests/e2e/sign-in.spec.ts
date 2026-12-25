@@ -183,6 +183,24 @@ test("someone with no invitation waiting sees both choices, as before", async ({
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
+test("a sign-in that did not finish shows a plain note and a way to start again, not machine text", async ({ page }) => {
+  await answerMe(page, () => null);
+  await page.route("**/api/v1/auth/status", (r) => json(r, { configured: true }));
+  await page.goto("/?sign_in=failed");
+  await expect(page.getByRole("heading", { name: "Sign in to Cinemind" })).toBeVisible();
+  await expect(page.locator("main [role=alert]")).toContainText("Sign-in did not finish");
+  await expect(page.locator("main [role=alert]")).not.toContainText("trace_id");
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+});
+
+test("the plain sign-in page shows no failure note", async ({ page }) => {
+  await answerMe(page, () => null);
+  await page.route("**/api/v1/auth/status", (r) => json(r, { configured: true }));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in to Cinemind" })).toBeVisible();
+  await expect(page.locator("main [role=alert]")).toHaveCount(0);
+});
+
 test("a server that cannot be reached is reported, with a way to try again", async ({ page }) => {
   let fail = true;
   await page.route("**/api/v1/me", (r) => (fail ? problem(r, 500, "INTERNAL", "Something went wrong") : json(r, me({ active: A, companies: [company(A, "Alpha Films")] }))));

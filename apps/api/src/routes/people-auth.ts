@@ -35,9 +35,23 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
     return reply.redirect(await o.authorizationUrl({ state, nonce, verifier }), 302);
   });
 
+  // A browser that comes back from the provider with something that did not work is sent to the studio's sign-in page with a plain
+  // note, rather than shown a block of machine text. Anything else that calls this address (a test, a script) still gets the
+  // 401 answer. Nothing is signed in either way, and no cookie is set.
   app.get("/v1/auth/callback", async (req, reply) => {
+    try { return await callback(req, reply); }
+    catch (e) {
+      if (e instanceof Problem && e.code === "UNAUTHENTICATED" && String(req.headers.accept ?? "").includes("text/html"))
+        return reply.header("cache-control", "no-store").redirect("/?sign_in=failed", 302);
+      throw e;
+    }
+  });
+  const callback = async (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
     const o = oidc();
     const q = req.query as { code?: unknown; state?: unknown; error?: unknown };
+    // The provider's short error word (for example access_denied) is kept for the logs; its longer description is not, since
+    // it can carry details about the person.
+    if (q.error) req.log.warn({ reason: `provider returned ${String(q.error).replace(/[^a-z_]/gi, "").slice(0, 40)}` }, "sign-in refused");
     if (typeof q.state !== "string" || typeof q.code !== "string" || q.error) throw GENERIC();
     // The state is used once: the row is claimed before anything else happens, so a replayed link finds nothing.
     const a = (await ctx.pool.query(
@@ -55,7 +69,7 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
     const companies = (await ctx.pool.query("SELECT tenant_id FROM cm_companies_of($1) WHERE status='active'", [ident.principal_id])).rows;
     const s = await createPersonSession(ctx.pool, { principalId: ident.principal_id, mfa: who.secondFactor, amr: who.amr, activeTenantId: companies.length === 1 ? companies[0].tenant_id : null });
     return reply.header("set-cookie", s.cookie).header("cache-control", "no-store").redirect(a.return_to, 302);
-  });
+  };
 
   // The studio's session is ended first and for certain. Then, if the provider has a logout address, the browser is told to go
   // there so the provider forgets this person as well; the studio does that with the address in the answer.

@@ -89,6 +89,25 @@ describe("signing in", () => {
     expect(late.statusCode).toBe(401); expect(late.json().title).toBe("Sign-in did not complete");
   });
 
+  it("sends a browser that comes back with a failed sign-in to the sign-in page with a plain note, and signs nobody in", async () => {
+    const html = { accept: "text/html,application/xhtml+xml" };
+    const sessions = async () => (await owner.query("SELECT count(*)::int AS n FROM person_sessions")).rows[0].n;
+    const before = await sessions();
+    for (const url of ["/v1/auth/callback?error=invalid_request&error_description=The%20transaction%20has%20expired&state=x",
+      "/v1/auth/callback?code=x&state=never-issued", "/v1/auth/callback?error=access_denied"]) {
+      const r = await srv.inject({ method: "GET", url, headers: html });
+      expect(r.statusCode, url).toBe(302); expect(r.headers.location, url).toBe("/?sign_in=failed");
+      expect(r.headers["set-cookie"], url).toBeUndefined(); expect(String(r.headers["cache-control"])).toContain("no-store");
+    }
+    expect(await sessions()).toBe(before);
+    // Without a browser's Accept header the answer is still the plain 401, so nothing that checks it by machine changes.
+    expect((await srv.inject({ method: "GET", url: "/v1/auth/callback?error=access_denied" })).statusCode).toBe(401);
+    // A used-up state is also refused the same way for a browser.
+    const r = await idp.signIn(srv, { sub: "browser-replay" });
+    const again = await srv.inject({ method: "GET", url: `/v1/auth/callback?code=${idp.grant(r.nonce, r.challenge)}&state=${r.state}`, headers: html });
+    expect(again.statusCode).toBe(302); expect(again.headers.location).toBe("/?sign_in=failed");
+  });
+
   it("only returns a person to a page on this site", async () => {
     for (const bad of ["//evil.test/x", "https://evil.test", "/\\evil.test", "javascript:alert(1)", "x/y"]) {
       const r = await idp.signIn(srv, { sub: "ret", returnTo: bad });

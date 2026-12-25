@@ -67,14 +67,17 @@ export function AccountGate({ children }: { children: ReactNode }) {
 }
 
 const here = () => (typeof window === "undefined" ? "/" : window.location.pathname);
-const signInHref = () => `/api/v1/auth/sign-in?return_to=${encodeURIComponent(here())}`;
+const signInHref = () => `/api/v1/auth/sign-in?return_to=${encodeURIComponent(here())}`; // here() is a path only, so ?sign_in=failed is never carried forward
 
 function SignedOut() {
-  const [configured, setConfigured] = useState<boolean | null>(null), [err, setErr] = useState("");
+  const [configured, setConfigured] = useState<boolean | null>(null), [err, setErr] = useState(""), [failed, setFailed] = useState(false);
+  // The server sends a browser here with ?sign_in=failed when the provider did not complete a sign-in.
+  useEffect(() => { setFailed(new URLSearchParams(window.location.search).get("sign_in") === "failed"); }, []);
   useEffect(() => { api<{ configured: boolean }>("/v1/auth/status").then((r) => setConfigured(r.configured)).catch((e: Error) => setErr(e.message)); }, []);
   return (
     <main className="panel">
       <h1>Sign in to Cinemind</h1>
+      {failed && <p className="error" role="alert">Sign-in did not finish. This usually means the sign-in page was left open for a while, or was open in two tabs. Nothing was changed. Press Sign in to start again.</p>}
       {err && <p className="error" role="alert">Could not check whether sign-in is set up. {err}</p>}
       {configured === null && !err && <p role="status">Checking…</p>}
       {configured === true && <>
