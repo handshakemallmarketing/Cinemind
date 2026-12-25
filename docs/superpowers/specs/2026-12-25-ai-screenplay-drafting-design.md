@@ -1,6 +1,6 @@
 # AI screenplay drafting: design
 
-Status: **proposed, awaiting the owner's approval.** Nothing here is built. No provider is enabled, no key exists and nothing is spent.
+Status: **approved by the owner on 2026-12-25.** Nothing here is built. No provider is enabled, no key exists and nothing is spent.
 
 ## Intent and why
 
