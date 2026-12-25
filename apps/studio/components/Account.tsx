@@ -5,7 +5,7 @@ import { api } from "./api";
 // Who is using the studio. A person signs in with the company's identity provider; the server holds the session in a cookie
 // this code never sees. A development build with a test session skips all of this, so the tests that use it are unchanged.
 type Company = { tenant_id: string; name: string; role: string; needs_second_factor: boolean };
-type Me = { principal_id: string; email: string | null; email_verified: boolean; second_factor: boolean; active_tenant_id: string | null; companies: Company[] };
+type Me = { principal_id: string; email: string | null; email_verified: boolean; second_factor: boolean; waiting_invitations?: number; active_tenant_id: string | null; companies: Company[] };
 type State = { phase: "loading" } | { phase: "out" } | { phase: "failed"; message: string } | { phase: "in"; me: Me };
 const DEV = process.env.NODE_ENV !== "production" && !!process.env.NEXT_PUBLIC_DEV_SESSION;
 type Ctx = { state: State; switching: boolean; setSwitching: (v: boolean) => void; reload: () => void };
@@ -104,6 +104,10 @@ function SecondStep({ me, company }: { me: Me; company: Company }) {
 function Toolbar({ children }: { children: ReactNode }) { return <div className="toolbar">{children}</div>; }
 
 function Chooser({ me }: { me: Me }) {
+  const [startAnyway, setStartAnyway] = useState(false);
+  // Someone with an invitation waiting is most likely here to join it, so Join comes first and starting a company is one step further
+  // away. That way they do not end up as the owner of an empty company by mistake. It is still there for anyone who wants it.
+  const invited = (me.waiting_invitations ?? 0) > 0;
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [name, setName] = useState(""), [code, setCode] = useState("");
   const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(""); try { await fn(); refresh(); } catch (e) { setError((e as Error).message + ((e as { detail?: string }).detail ? ` ${(e as { detail?: string }).detail}` : "")); setBusy(false); } };
   const choose = (c: Company) => run(() => api("/v1/auth/active-company", { method: "POST", body: JSON.stringify({ tenant_id: c.tenant_id }) }));
@@ -125,6 +129,30 @@ function Chooser({ me }: { me: Me }) {
               </li>))}
           </ul>)}
       </section>
+      {invited ? <>
+        <p className="note" role="status">You have an invitation waiting for {me.email}. Paste the code you were given below. If you were not given one, ask whoever invited you.</p>
+      <section aria-labelledby="join-company">
+        <h2 id="join-company">Join with an invitation code</h2>
+        <form onSubmit={join}>
+          <fieldset className="bare" disabled={busy}>
+            <div className="field"><label htmlFor="invite-code">Invitation code</label><input id="invite-code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" spellCheck={false} />
+              <span className="note">An owner gives you this. It only works for the email address you signed in with.</span></div>
+            <button type="submit" className="act">Join</button>
+          </fieldset>
+        </form>
+      </section>
+        {startAnyway ? <>
+      <section aria-labelledby="start-company">
+        <h2 id="start-company">Start a company</h2>
+        <form onSubmit={create}>
+          <fieldset className="bare" disabled={busy}>
+            <div className="field"><label htmlFor="company-name">Company name</label><input id="company-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} /></div>
+            <button type="submit" className="act">Start company</button>
+          </fieldset>
+        </form>
+      </section>
+        </> : <p><button type="button" className="linkish" onClick={() => setStartAnyway(true)}>I am setting up a new company instead</button></p>}
+      </> : <>
       <section aria-labelledby="start-company">
         <h2 id="start-company">Start a company</h2>
         <form onSubmit={create}>
@@ -144,6 +172,7 @@ function Chooser({ me }: { me: Me }) {
           </fieldset>
         </form>
       </section>
+      </>}
     </main>
   );
 }

@@ -331,6 +331,36 @@ describe("invitations", () => {
   let boss: string;
   beforeAll(async () => { boss = (await member("boss", A, "owner")).cookie; });
 
+  it("tells a signed-in person how many invitations wait for their confirmed address, and nothing else about them", async () => {
+    const waiting = async (cookie: string) => (await hit(cookie, "GET", "/v1/me")).json();
+    const w = await idp.signIn(srv, { sub: "wait-1", email: "wait.one@example.test" });
+    expect((await waiting(w.cookie)).waiting_invitations).toBe(0);
+    const inv = (await invite(boss, { email: "Wait.One@example.test", role: "editor" })).json();
+    const me1 = await waiting(w.cookie);
+    expect(me1.waiting_invitations).toBe(1);
+    // Only a number: no company, inviter or role is given away before the code is used.
+    expect(JSON.stringify(me1)).not.toMatch(/Company A|boss|editor/);
+    // Someone else, signed in at another address, sees none; so does the same address when the provider has not confirmed it.
+    expect((await waiting((await idp.signIn(srv, { sub: "wait-2", email: "someone.else@example.test" })).cookie)).waiting_invitations).toBe(0);
+    expect((await waiting((await idp.signIn(srv, { sub: "wait-3", email: "wait.one@example.test", verified: false })).cookie)).waiting_invitations).toBe(0);
+    // The database function itself refuses an unconfirmed address, whatever the route in front of it does.
+    const count = async (sub: string) => (await app.query("SELECT cm_waiting_invitations_for($1) AS n", [await principalOf(sub)])).rows[0].n;
+    expect(await count("wait-3")).toBe(0); expect(await count("wait-1")).toBe(1);
+    // An invitation to a company the person already belongs to is not "waiting" for them.
+    await invite(boss, { email: "boss@example.test", role: "editor" });
+    expect(await count("boss")).toBe(0);
+    // Withdrawn, expired and used invitations stop counting.
+    await hit(boss, "POST", `/v1/invitations/${inv.id}/revoke`, {});
+    expect((await waiting(w.cookie)).waiting_invitations).toBe(0);
+    const inv2 = (await invite(boss, { email: "wait.one@example.test", role: "editor" })).json();
+    expect((await waiting(w.cookie)).waiting_invitations).toBe(1);
+    await owner.query("UPDATE invitations SET expires_at = clock_timestamp() - interval '1 minute', created_at = clock_timestamp() - interval '1 day' WHERE id=$1", [inv2.id]);
+    expect((await waiting(w.cookie)).waiting_invitations).toBe(0);
+    const inv3 = (await invite(boss, { email: "wait.one@example.test", role: "editor" })).json();
+    expect((await accept(w.cookie, inv3.token)).statusCode).toBe(201);
+    expect((await waiting(w.cookie)).waiting_invitations).toBe(0);
+  });
+
   it("lets an owner invite an address, and shows the code once; the database keeps only its hash", async () => {
     const r = await invite(boss, { email: "  New.Person@Example.test ", role: "editor" });
     expect(r.statusCode).toBe(201);

@@ -11,8 +11,8 @@ test.beforeEach(async ({ page }) => { await page.emulateMedia({ reducedMotion: "
 const A = "00000000-0000-0000-0000-00000000000a", B = "00000000-0000-0000-0000-00000000000b";
 type Co = { tenant_id: string; name: string; role: string; needs_second_factor: boolean };
 const company = (id: string, name: string, role = "owner", needs = false): Co => ({ tenant_id: id, name, role, needs_second_factor: needs });
-const me = (o: { active?: string | null; companies?: Co[]; mfa?: boolean; verified?: boolean } = {}) => ({
-  principal_id: "p1", email: "person@example.test", email_verified: o.verified ?? true, second_factor: o.mfa ?? true, active_tenant_id: o.active ?? null, companies: o.companies ?? [] });
+const me = (o: { active?: string | null; companies?: Co[]; mfa?: boolean; verified?: boolean; waiting?: number } = {}) => ({
+  principal_id: "p1", email: "person@example.test", email_verified: o.verified ?? true, second_factor: o.mfa ?? true, waiting_invitations: o.waiting ?? 0, active_tenant_id: o.active ?? null, companies: o.companies ?? [] });
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 const problem = (route: Route, status: number, code: string, title: string, detail = "") => json(route, { code, title, detail }, status);
 async function answerMe(page: Page, state: () => ReturnType<typeof me> | null) {
@@ -160,6 +160,27 @@ test("signing out also goes to the sign-in provider's logout address when the se
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByText("Signed out at the provider")).toBeVisible();
   expect(reached).toBe("https://idp.example.invalid/logout?client_id=x");
+});
+
+test("someone with an invitation waiting is offered Join first, and can still choose to start a company", async ({ page }) => {
+  await answerMe(page, () => me({ waiting: 1 }));
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: "Choose a company" })).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("You have an invitation waiting for person@example.test");
+  await expect(page.getByRole("heading", { name: "Join with an invitation code" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Start a company" })).toHaveCount(0);
+  await expect(page.getByLabel("Company name")).toHaveCount(0);
+  await page.getByRole("button", { name: "I am setting up a new company instead" }).click();
+  await expect(page.getByRole("heading", { name: "Start a company" })).toBeVisible();
+  await expect(page.getByLabel("Company name")).toBeVisible();
+});
+
+test("someone with no invitation waiting sees both choices, as before", async ({ page }) => {
+  await answerMe(page, () => me({ waiting: 0 }));
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: "Start a company" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Join with an invitation code" })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
 });
 
 test("a server that cannot be reached is reported, with a way to try again", async ({ page }) => {

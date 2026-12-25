@@ -17,7 +17,7 @@ Status: built and tested against a stand-in provider inside the tests, with a st
 
 ## How the database is arranged
 
-The new tables hold people, not companies, so four of them (`person_identities`, `sign_in_attempts`, `person_sessions`, and the two functions) sit outside company row-level security, with narrow grants: the app role may read and insert, update only a few named columns, and delete only expired sign-in attempts. It cannot change a session's secret hash or an identity's issuer or subject. Looking across companies is done only through two functions that are handed the person's own ID by the server: `cm_companies_of` and `cm_create_company`. `invitations` is a normal company table with forced row-level security.
+The new tables hold people, not companies, so four of them (`person_identities`, `sign_in_attempts`, `person_sessions`, and the three functions) sit outside company row-level security, with narrow grants: the app role may read and insert, update only a few named columns, and delete only expired sign-in attempts. It cannot change a session's secret hash or an identity's issuer or subject. Looking across companies is done only through two functions that are handed the person's own ID by the server: `cm_companies_of` and `cm_create_company`. `invitations` is a normal company table with forced row-level security.
 
 ## What it deliberately does not do
 
@@ -35,3 +35,8 @@ The new tables hold people, not companies, so four of them (`person_identities`,
 
 - **Starting the real server (increment 32):** `apps/api/src/main.ts` with settings checked by `config.ts`; see `auth0-setup.md`.
 - **Changing a person's role and films (increment 33):** `POST /v1/members/:id/role` (owners only) sets owner, director or editor. It waits in the same queue as removals; after waiting it checks again that the person asking is still an active owner (they may have been demoted while queued), then refuses yourself, a machine, someone outside the company or already removed (404), an unknown role (422) and demoting the last owner (409). Promoting to owner also gives every film and ends any "only these films" list; any other change keeps the person's film access as it is. Someone promoted into owner or director who signed in without a second step is asked for one at their next request (the sign-in rule already does this). The studio's People page has a Change button on every other person's row: role, and for non-owners all films or chosen films (the existing film-access route does the film part). It is two calls, role first and then films, so if the second fails the screen says the role changed and the films did not. Not built: a record of who changed whose role and when, and ending a person's browser sessions when their role changes (their powers change at their next request regardless).
+
+
+## Third cross-company function: waiting invitations (migration 0029)
+
+`cm_waiting_invitations_for(person)` returns a bare count of open, unexpired invitations written for the email address the person's provider has confirmed, in companies they are not already in. It takes only the person's ID from their own session, never an address or company, and says nothing about who invited them, which company, or what role. The studio uses it only to show "Join" before "Start a company". Guarded by a database-level test of each condition.

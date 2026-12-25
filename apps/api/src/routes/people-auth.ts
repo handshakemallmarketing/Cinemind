@@ -79,6 +79,8 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
     const p = requirePerson(req);
     const id = (await ctx.pool.query("SELECT email, email_verified FROM person_identities WHERE principal_id=$1", [p.principalId])).rows[0];
     return reply.header("cache-control", "no-store").send({ principal_id: p.principalId, email: id?.email ?? null, email_verified: !!id?.email_verified, second_factor: p.mfa,
+      // Only a count, so the sign-in screen can offer "Join" first to someone who was invited. It never says who invited them.
+      waiting_invitations: id?.email_verified ? (await ctx.pool.query("SELECT cm_waiting_invitations_for($1) AS n", [p.principalId])).rows[0].n as number : 0,
       active_tenant_id: p.activeTenantId, companies: await companiesOf(p.principalId, p.mfa) });
   });
 
