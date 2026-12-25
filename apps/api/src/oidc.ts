@@ -11,7 +11,7 @@ export type OidcConfig = {
   clockSkewSeconds?: number;
 };
 
-type Discovery = { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string };
+type Discovery = { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string; end_session_endpoint?: string };
 type Jwk = JsonWebKey & { kid?: string; alg?: string; use?: string };
 
 export class OidcFailure extends Error {
@@ -73,7 +73,25 @@ export class Oidc {
     const u = new URL(d.authorization_endpoint);
     u.search = new URLSearchParams({
       response_type: "code", client_id: this.cfg.clientId, redirect_uri: this.cfg.redirectUri, scope: "openid email profile",
+      // Always ask for the password (and second step) again. Without this a provider that still remembers the browser signs
+      // someone straight back in as the last person, which is wrong on a shared computer and makes switching person impossible.
+      prompt: "login",
       state: a.state, nonce: a.nonce, code_challenge: pkceChallenge(a.verifier), code_challenge_method: "S256" }).toString();
+    return u.toString();
+  }
+
+  // Where to send the browser so the provider forgets this person too (OpenID "RP-initiated logout"). The studio's own sign-out
+  // only ends the studio's session; without this the provider would still know the browser. Nothing comes back when the provider
+  // does not offer a logout address, or cannot be reached: signing out of the studio must never wait on or fail because of them.
+  // The return address is built from our own settings, never from the request, so it cannot be used to send someone elsewhere.
+  async endSessionUrl(): Promise<string | null> {
+    let d: Discovery;
+    try { d = await this.discovery(); } catch { return null; }
+    if (typeof d.end_session_endpoint !== "string") return null;
+    let u: URL;
+    try { u = new URL(this.checkUrl(d.end_session_endpoint)); } catch { return null; }
+    u.searchParams.set("client_id", this.cfg.clientId);
+    u.searchParams.set("post_logout_redirect_uri", `${new URL(this.cfg.redirectUri).origin}/`);
     return u.toString();
   }
 

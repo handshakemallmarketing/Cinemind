@@ -25,10 +25,12 @@ export class FakeProvider {
     const now = Math.floor(Date.now() / 1000);
     return { iss: ISSUER, aud: CLIENT, sub: "user-1", iat: now, exp: now + 300, nonce, email: "owner@example.test", email_verified: true, amr: ["pwd", "mfa"], ...over };
   }
+  // Set to null for a provider that offers no logout address.
+  logoutEndpoint: string | null = `${ISSUER}/logout`;
   fetch = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const u = new URL(String(url)); this.calls.push(u.pathname);
     const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
-    if (u.pathname === "/.well-known/openid-configuration") return json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/authorize`, token_endpoint: `${ISSUER}/token`, jwks_uri: `${ISSUER}/jwks` });
+    if (u.pathname === "/.well-known/openid-configuration") return json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/authorize`, token_endpoint: `${ISSUER}/token`, jwks_uri: `${ISSUER}/jwks`, ...(this.logoutEndpoint ? { end_session_endpoint: this.logoutEndpoint } : {}) });
     if (u.pathname === "/jwks") return json({ keys: [this.jwk(this.rsa.publicKey, "k1", "RS256"), this.jwk(this.ec.publicKey, "k2", "ES256")] });
     if (u.pathname === "/token") {
       const p = new URLSearchParams(String(init?.body)), c = this.codes.get(p.get("code") ?? "");

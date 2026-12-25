@@ -57,15 +57,18 @@ export function registerPeopleAuth(app: FastifyInstance, ctx: Ctx & { oidc?: Oid
     return reply.header("set-cookie", s.cookie).header("cache-control", "no-store").redirect(a.return_to, 302);
   });
 
+  // The studio's session is ended first and for certain. Then, if the provider has a logout address, the browser is told to go
+  // there so the provider forgets this person as well; the studio does that with the address in the answer.
+  const providerSignOut = async () => ctx.oidc ? await ctx.oidc.endSessionUrl() : null;
   app.post("/v1/auth/sign-out", async (req, reply) => {
     const p = requirePerson(req);
     await ctx.pool.query("UPDATE person_sessions SET revoked_at=clock_timestamp() WHERE id=$1 AND revoked_at IS NULL", [p.sessionId]);
-    return reply.header("set-cookie", setCookie("", 0)).code(204).send();
+    return reply.header("set-cookie", setCookie("", 0)).header("cache-control", "no-store").send({ provider_sign_out_url: await providerSignOut() });
   });
   app.post("/v1/auth/sign-out-everywhere", async (req, reply) => {
     const p = requirePerson(req);
     await ctx.pool.query("UPDATE person_sessions SET revoked_at=clock_timestamp() WHERE principal_id=$1 AND revoked_at IS NULL", [p.principalId]);
-    return reply.header("set-cookie", setCookie("", 0)).code(204).send();
+    return reply.header("set-cookie", setCookie("", 0)).header("cache-control", "no-store").send({ provider_sign_out_url: await providerSignOut() });
   });
 
   const companiesOf = async (principalId: string, mfa: boolean) =>

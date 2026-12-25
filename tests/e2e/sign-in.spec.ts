@@ -142,11 +142,24 @@ test("signing out returns to the sign-in screen", async ({ page }) => {
   let signedIn = true; let sentHeader = "";
   await answerMe(page, () => (signedIn ? me({ active: A, companies: [company(A, "Alpha Films")] }) : null));
   await page.route("**/api/v1/auth/status", (r) => json(r, { configured: true }));
-  await page.route("**/api/v1/auth/sign-out", (r) => { sentHeader = r.request().headers()["x-cinemind-request"] ?? ""; signedIn = false; return r.fulfill({ status: 204 }); });
+  await page.route("**/api/v1/auth/sign-out", (r) => { sentHeader = r.request().headers()["x-cinemind-request"] ?? ""; signedIn = false; return json(r, { provider_sign_out_url: null }); });
   await page.goto("/projects");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to Cinemind" })).toBeVisible();
   expect(sentHeader).toBe("1");
+});
+
+test("signing out also goes to the sign-in provider's logout address when the server gives one", async ({ page }) => {
+  let signedIn = true;
+  await answerMe(page, () => (signedIn ? me({ active: A, companies: [company(A, "Alpha Films")] }) : null));
+  await page.route("**/api/v1/auth/status", (r) => json(r, { configured: true }));
+  await page.route("**/api/v1/auth/sign-out", (r) => { signedIn = false; return json(r, { provider_sign_out_url: "https://idp.example.invalid/logout?client_id=x" }); });
+  let reached = "";
+  await page.route("https://idp.example.invalid/**", (r) => { reached = r.request().url(); return r.fulfill({ status: 200, contentType: "text/html", body: "<title>Provider</title><p>Signed out at the provider</p>" }); });
+  await page.goto("/projects");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText("Signed out at the provider")).toBeVisible();
+  expect(reached).toBe("https://idp.example.invalid/logout?client_id=x");
 });
 
 test("a server that cannot be reached is reported, with a way to try again", async ({ page }) => {

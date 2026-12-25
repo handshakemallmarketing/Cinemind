@@ -35,7 +35,14 @@ export function AccountBar() {
   if (DEV) return <nav className="account" aria-label="Account"><a href="/team">People</a><span className="note">Development session</span></nav>;
   if (state.phase !== "in") return null;
   const active = state.me.companies.find((c) => c.tenant_id === state.me.active_tenant_id);
-  const out = async () => { try { await api("/v1/auth/sign-out", { method: "POST" }); refresh(); } catch (e) { setError((e as Error).message); } };
+  // The studio forgets the person first. If the sign-in provider has a logout address the browser then goes there, so the provider
+  // forgets them too and comes back to the sign-in screen; otherwise the page just reloads.
+  const out = async () => {
+    try {
+      const r = await api<{ provider_sign_out_url?: string | null }>("/v1/auth/sign-out", { method: "POST" });
+      if (typeof r.provider_sign_out_url === "string" && /^https?:\/\//.test(r.provider_sign_out_url)) window.location.assign(r.provider_sign_out_url); else refresh();
+    } catch (e) { setError((e as Error).message); }
+  };
   return (
     <nav className="account" aria-label="Account">
       {active && <span>{active.name} <span className="note">({active.role})</span></span>}

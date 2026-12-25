@@ -33,7 +33,7 @@ No `OIDC_*` setting exists, so the server starts with "Sign-in is off" and no on
 - `OIDC_REDIRECT_URI` = `https://studio-staging-f32ae09b.up.railway.app/api/v1/auth/callback`
 - `APP_ORIGIN` = `https://studio-staging-f32ae09b.up.railway.app`
 
-And in Auth0, add that same redirect address to the application's Allowed Callback URLs (and the studio address to Allowed Logout URLs if used). The secret stays with the owner; it is never written to the repository.
+And in Auth0, add that same redirect address to the application's Allowed Callback URLs and the studio address (`https://studio-staging-f32ae09b.up.railway.app` and the same with a closing slash) to Allowed Logout URLs, which sign-out needs. The secret stays with the owner; it is never written to the repository.
 
 ## What was checked
 

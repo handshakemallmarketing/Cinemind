@@ -6,7 +6,7 @@ import pg from "pg";
 import { FsStorage } from "../src/storage";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
-import { FakeProvider, ISSUER } from "./helpers-oidc";
+import { FakeProvider, ISSUER, CLIENT } from "./helpers-oidc";
 import { oidcFromEnv } from "../src/oidc";
 
 // People signing in through an identity provider. The provider here is a stand-in inside the test: no network, no vendor account,
@@ -44,6 +44,8 @@ describe("signing in", () => {
     expect(u.searchParams.get("code_challenge_method")).toBe("S256");
     expect(u.searchParams.get("response_type")).toBe("code");
     expect(u.searchParams.get("scope")).toBe("openid email profile");
+    // So a provider that still remembers this browser cannot sign someone straight back in as the previous person.
+    expect(u.searchParams.get("prompt")).toBe("login");
     for (const k of ["state", "nonce", "code_challenge"]) expect(u.searchParams.get(k)!.length).toBeGreaterThanOrEqual(43);
     const other = new URL((await srv.inject({ method: "GET", url: "/v1/auth/sign-in" })).headers.location as string);
     expect(other.searchParams.get("state")).not.toBe(u.searchParams.get("state"));
@@ -228,13 +230,46 @@ describe("signing out and running out", () => {
   it("ends the session on sign-out, and only that one", async () => {
     const one = await idp.signIn(srv, { sub: "so" }), two = await idp.signIn(srv, { sub: "so" });
     const r = await hit(one.cookie, "POST", "/v1/auth/sign-out");
-    expect(r.statusCode).toBe(204); expect(String(r.headers["set-cookie"])).toContain("Max-Age=0");
+    expect(r.statusCode).toBe(200); expect(String(r.headers["set-cookie"])).toContain("Max-Age=0");
     expect((await hit(one.cookie, "GET", "/v1/me")).statusCode).toBe(401);
     expect((await hit(two.cookie, "GET", "/v1/me")).statusCode).toBe(200);
   });
+  it("also sends the browser to the provider's logout address, built from the server's own settings and not from the request", async () => {
+    const s = await idp.signIn(srv, { sub: "so-url" });
+    const r = await hit(s.cookie, "POST", "/v1/auth/sign-out", undefined, { ...CSRF, "x-forwarded-host": "evil.example.invalid" });
+    const u = new URL(r.json().provider_sign_out_url);
+    expect(`${u.origin}${u.pathname}`).toBe(`${ISSUER}/logout`);
+    expect(u.searchParams.get("client_id")).toBe(CLIENT);
+    expect(u.searchParams.get("post_logout_redirect_uri")).toBe("https://studio.test.invalid/");
+    expect(String(r.headers["cache-control"])).toContain("no-store");
+  });
+  it("still ends the studio session when the provider has no logout address, and says there is none", async () => {
+    const quiet = new FakeProvider(); quiet.logoutEndpoint = null;
+    const s2 = await buildServer({ pool: app, storage: new FsStorage(mkdtempSync(join(tmpdir(), "cm-people-"))), oidc: quiet.oidc(), appOrigin: ORIGIN });
+    try {
+      const s = await quiet.signIn(s2, { sub: "so-none" });
+      const r = await s2.inject({ method: "POST", url: "/v1/auth/sign-out", headers: { cookie: s.cookie, ...CSRF }, payload: {} });
+      expect(r.statusCode).toBe(200); expect(r.json()).toEqual({ provider_sign_out_url: null });
+      expect((await s2.inject({ method: "GET", url: "/v1/me", headers: { cookie: s.cookie } })).statusCode).toBe(401);
+    } finally { await s2.close(); }
+  });
+  it("still ends the studio session when the provider cannot be reached at sign-out", async () => {
+    const flaky = new FakeProvider();
+    const o = flaky.oidc();
+    const s2 = await buildServer({ pool: app, storage: new FsStorage(mkdtempSync(join(tmpdir(), "cm-people-"))), oidc: o, appOrigin: ORIGIN });
+    try {
+      const s = await flaky.signIn(s2, { sub: "so-down" });
+      // Forget the cached provider settings and make every further call fail.
+      (o as unknown as { disc?: unknown }).disc = undefined; (o.cfg as { fetch?: unknown }).fetch = async () => { throw new Error("offline"); };
+      const r = await s2.inject({ method: "POST", url: "/v1/auth/sign-out", headers: { cookie: s.cookie, ...CSRF }, payload: {} });
+      expect(r.statusCode).toBe(200); expect(r.json()).toEqual({ provider_sign_out_url: null });
+      expect((await s2.inject({ method: "GET", url: "/v1/me", headers: { cookie: s.cookie } })).statusCode).toBe(401);
+    } finally { await s2.close(); }
+  });
   it("ends every session of that person on sign-out-everywhere, and nobody else's", async () => {
     const a1 = await idp.signIn(srv, { sub: "all" }), a2 = await idp.signIn(srv, { sub: "all" }), other = await idp.signIn(srv, { sub: "not-all" });
-    expect((await hit(a1.cookie, "POST", "/v1/auth/sign-out-everywhere")).statusCode).toBe(204);
+    const all = await hit(a1.cookie, "POST", "/v1/auth/sign-out-everywhere");
+    expect(all.statusCode).toBe(200); expect(all.json().provider_sign_out_url).toContain(`${ISSUER}/logout`);
     expect((await hit(a2.cookie, "GET", "/v1/me")).statusCode).toBe(401);
     expect((await hit(other.cookie, "GET", "/v1/me")).statusCode).toBe(200);
   });
