@@ -1,19 +1,22 @@
 "use client";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { api } from "./api";
 import { useLoad } from "./useLoad";
+import { SPEND_CHANGED } from "./spend";
 
 const TABS: [string, string][] = [["", "Script"], ["screenplay", "Screenplay"], ["shots", "Shots"], ["timeline", "Timeline"], ["renders", "Renders"]];
 
 // What is switched on and what has been spent, said once at the top of every project screen.
 function Strip() {
-  const { data } = useLoad(async () => {
+  const { data, reload } = useLoad(async () => {
     const providers = await api<{ live_providers_enabled: number }>("/v1/gateway/providers");
     const budget = await api<{ committed_micros: number | string }>("/v1/budget").catch(() => null);
     return { live: providers.live_providers_enabled, spent: budget ? Number(budget.committed_micros) : null };
   }, []);
+  // A draft spends from the ceiling while this page stays open, so the strip is read again when a draft is saved.
+  useEffect(() => { window.addEventListener(SPEND_CHANGED, reload); return () => window.removeEventListener(SPEND_CHANGED, reload); }, [reload]);
   return (
     <div className="strip" role="status" aria-label="What is switched on">
       <span>Simulated only</span>

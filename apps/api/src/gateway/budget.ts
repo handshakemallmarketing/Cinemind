@@ -45,7 +45,7 @@ export async function reserve(c: PoolClient, jobId: string, quote: number | null
     // The guard rejects negative, fractional, non-finite and unsafe amounts and anything over the ceiling.
     assertSpendAllowed(e.ceiling, micros(e.committed + e.reserved + quote, "Total exposure"));
   } catch (err) {
-    if (err instanceof BudgetExceededError) throw new Problem(409, "BUDGET_EXCEEDED", "This would go over the spending ceiling", `Ceiling ${e.ceiling}, already committed ${e.committed}, reserved ${e.reserved}, requested ${quote} (micro-units).`, { ceiling_micros: e.ceiling, committed_micros: e.committed, reserved_micros: e.reserved, requested_micros: quote });
+    if (err instanceof BudgetExceededError) throw new Problem(409, "BUDGET_EXCEEDED", "This would go over the spending ceiling", `The ceiling is ${e.ceiling} micro-units, ${e.committed} is already spent, ${e.reserved} is held for other work, and this needs ${quote}.`, { ceiling_micros: e.ceiling, committed_micros: e.committed, reserved_micros: e.reserved, requested_micros: quote });
     throw err;
   }
   await c.query(`INSERT INTO ${L.table}(tenant_id, ${L.id}, kind, amount_micros) VALUES (current_setting('app.tenant_id')::uuid, $1, 'quote', $2), (current_setting('app.tenant_id')::uuid, $1, 'authorization', $2), (current_setting('app.tenant_id')::uuid, $1, 'reservation', $2)`, [jobId, quote]);

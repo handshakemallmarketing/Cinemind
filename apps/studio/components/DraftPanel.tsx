@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { useLoad } from "./useLoad";
+import { spendChanged } from "./spend";
 
 type Info = {
   enabled: boolean; can_draft: boolean; can_switch: boolean; provider_label: string; sends: string[]; script_revision: number | null;
@@ -37,7 +38,7 @@ export function DraftPanel({ projectId, onSaved }: { projectId: string; onSaved:
     inFlight.current = true; setBusy(true); setFail(null);
     try {
       const d = await api<Draft>(`/v1/projects/${projectId}/screenplay/drafts`, { method: "POST", headers: { "idempotency-key": key.current }, body: "{}" });
-      if (d.status === "succeeded") { onSaved(`Draft saved as revision ${d.result_revision_no}. ${CHECK}`); return; }
+      if (d.status === "succeeded") { spendChanged(); onSaved(`Draft saved as revision ${d.result_revision_no}. ${CHECK}`); return; }
       setFail({ message: d.last_error ?? "The draft did not finish. Nothing was charged." });
     } catch (e) { setFail(asFailure(e)); } finally { inFlight.current = false; setBusy(false); }
   }

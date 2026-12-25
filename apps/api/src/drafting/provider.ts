@@ -14,12 +14,18 @@ export interface TextProvider {
   forget(dispatchKey: string): void;
 }
 
+// A script in screenplay form is split at INT. and EXT. headings. One written as a document is split at its markdown headings instead,
+// and the marks (#, *) are dropped from the heading. This is only the stand-in writer's way of finding scenes, not a screenplay reader.
+const SCREENPLAY_HEADING = /\n(?=(?:INT|EXT)\.)/, MARKDOWN_HEADING = /\n(?=#{1,6}\s)/;
+const plainHeading = (line: string) => line.replace(/^#{1,6}\s*/, "").replace(/[*_`]+/g, "").trim();
 const validScenes = (script: string) => {
-  const heads = script.split(/\n(?=(?:INT|EXT)\.)/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+  const byScreenplay = script.split(SCREENPLAY_HEADING).map((s) => s.trim()).filter(Boolean);
+  const hasScreenplayHeadings = /(^|\n)(?:INT|EXT)\./.test(script);
+  const heads = (hasScreenplayHeadings ? byScreenplay : script.split(MARKDOWN_HEADING).map((s) => s.trim()).filter(Boolean)).slice(0, 5);
   return (heads.length ? heads : [script.trim().slice(0, 80)]).map((h, i) => ({
-    heading: (h.split("\n")[0] ?? "").slice(0, 100) || `Scene ${i + 1}`,
+    heading: plainHeading(h.split("\n")[0] ?? "").slice(0, 100) || `Scene ${i + 1}`,
     summary: "Simulated writer: not a real AI draft.",
-    beats: [{ purpose: "Open the scene", action: h.split("\n").slice(1).join(" ").slice(0, 300) || undefined }],
+    beats: [{ purpose: "Open the scene", action: h.split("\n").slice(1).join(" ").trim().slice(0, 300) || undefined }],
   }));
 };
 

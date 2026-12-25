@@ -61,3 +61,17 @@ describe("the simulated writer", () => {
     expect(w.quote({ ...buildDraftRequest(SCRIPT), script_text: "" })).toBeNull();
   });
 });
+
+describe("the simulated writer on a script that is not in screenplay form", () => {
+  const MD = "# **GOLD COAST: THE WORLD BEFORE**\nOpening words.\n\n## **Episode 1: Before the Stranger**\nThe original script has a strong premise.\n\n## **Episode 2: The Fort**\nTraders arrive.";
+  it("splits on markdown headings when there are no INT. or EXT. headings, and drops the markdown marks", async () => {
+    const out = await new SimulatedWriter().write("md1", buildDraftRequest(MD), "succeed", 1) as { scenes: { heading: string; beats: { action?: string }[] }[] };
+    expect(out.scenes.map((x) => x.heading)).toEqual(["GOLD COAST: THE WORLD BEFORE", "Episode 1: Before the Stranger", "Episode 2: The Fort"]);
+    expect(out.scenes[1]!.beats[0]!.action).toContain("strong premise");
+    expect(checkDraftOutput(out, 0).ok).toBe(true);
+  });
+  it("still uses INT. and EXT. headings when a script has them, even beside markdown headings", async () => {
+    const out = await new SimulatedWriter().write("md2", buildDraftRequest(SCRIPT + "\n## A note\nNot a scene."), "succeed", 1) as { scenes: { heading: string }[] };
+    expect(out.scenes.map((x) => x.heading)).toEqual(["INT. KITCHEN - DAY", "EXT. YARD - NIGHT\nKofi waits.\n## A note\nNot a scene.".split("\n")[0]]);
+  });
+});

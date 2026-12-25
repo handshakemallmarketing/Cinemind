@@ -10,17 +10,17 @@ const CO = "00000000-0000-0000-0000-00000000000a", PID = "00000000-0000-0000-000
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 type St = {
   role: string; enabled: boolean; scenes: number; source: "manual" | "ai_draft" | "imported"; blocked: string | null; delayMs: number;
-  posts: { headers: Record<string, string>; url: string }[]; imports: string[]; draftReply: () => { status: number; body: unknown }; switches: boolean[];
+  posts: { headers: Record<string, string>; url: string }[]; imports: string[]; draftReply: () => { status: number; body: unknown }; switches: boolean[]; spent: number;
 };
 const fresh = (o: Partial<St> = {}): St => ({
-  role: "owner", enabled: true, scenes: 0, source: "manual", blocked: null, delayMs: 0, posts: [], imports: [], switches: [],
+  role: "owner", enabled: true, scenes: 0, source: "manual", blocked: null, delayMs: 0, posts: [], imports: [], switches: [], spent: 0,
   draftReply: () => ({ status: 201, body: { id: "d1", status: "succeeded", last_error: null, result_revision_no: 1 } }), ...o,
 });
 async function serve(page: Page, S: St) {
   await page.route("**/api/v1/**", (r) => json(r, { code: "NOT_FOUND", title: "Not found" }, 404));
   await page.route("**/api/v1/me", (r) => json(r, { principal_id: "p1", email: "person@example.test", email_verified: true, second_factor: true, waiting_invitations: 0, active_tenant_id: CO, companies: [{ tenant_id: CO, name: "Studio Co", role: S.role, needs_second_factor: false }] }));
   await page.route("**/api/v1/gateway/providers", (r) => json(r, { live_providers_enabled: 0 }));
-  await page.route("**/api/v1/budget", (r) => json(r, { committed_micros: 0 }));
+  await page.route("**/api/v1/budget", (r) => json(r, { committed_micros: S.spent }));
   await page.route(`**/api/v1/projects/${PID}`, (r) => json(r, { brief: "A short film" }));
   await page.route(`**/api/v1/projects/${PID}/screenplay`, (r) => json(r, {
     revision: S.scenes ? 1 : 0, source: S.source,
@@ -32,7 +32,7 @@ async function serve(page: Page, S: St) {
     S.posts.push({ headers: r.request().headers(), url: r.request().url() });
     if (S.delayMs) await new Promise((res) => setTimeout(res, S.delayMs));
     const a = S.draftReply();
-    if (a.status < 300) { S.scenes = 2; S.source = "ai_draft"; }
+    if (a.status < 300) { S.scenes = 2; S.source = "ai_draft"; S.spent = 1500; }
     return json(r, a.body, a.status);
   });
   await page.route(`**/api/v1/projects/${PID}/screenplay/request-text`, (r) => json(r, { text: "Turn the script into a screenplay.\n\nScript:\nINT. KITCHEN" }));
@@ -158,3 +158,14 @@ test("the panel passes the accessibility scan and works by keyboard", async ({ p
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Draft saved as revision 1" })).toBeVisible();
 });
+
+test("the strip at the top reads the spend again once a draft is saved, without a reload", async ({ page }) => {
+  const S = fresh();
+  await serve(page, S);
+  const strip = page.getByRole("status", { name: "What is switched on" });
+  await expect(strip).toContainText("Nothing spent");
+  await page.getByRole("button", { name: "Draft a screenplay from this script" }).click();
+  await panel(page).getByRole("button", { name: "Send the script and draft" }).click();
+  await expect(strip).toContainText("1500 micro-units spent");
+});
+
