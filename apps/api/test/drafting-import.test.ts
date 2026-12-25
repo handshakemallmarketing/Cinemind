@@ -80,4 +80,13 @@ describe("copy a request, and paste a screenplay from elsewhere", () => {
     expect(r.statusCode).toBe(422);
     expect(r.json().code).toBe("IMPORT_TOO_LONG");
   });
+  it("reading the screenplay says where its latest revision came from", async () => {
+    const id = await film();
+    expect((await call("GET", `/v1/projects/${id}/screenplay`, OWN)).json().source).toBe("manual");
+    await imp(id, GOOD);
+    expect((await call("GET", `/v1/projects/${id}/screenplay`, OWN)).json().source).toBe("imported");
+    const r = await call("POST", `/v1/projects/${id}/screenplay/revisions`, OWN, { base_revision: 1, scenes: [{ heading: "BY HAND" }] });
+    expect(r.statusCode).toBe(201);
+    expect((await call("GET", `/v1/projects/${id}/screenplay`, OWN)).json().source).toBe("manual");
+  });
 });

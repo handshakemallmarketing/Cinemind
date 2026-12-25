@@ -30,13 +30,16 @@ export function registerScreenplay(app: FastifyInstance, ctx: Ctx) {
     return withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorizeProject(req, c, s, [...ALL], { project: id });
       if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
-      const rev = (await c.query("SELECT COALESCE(max(revision_no),0)::int n FROM screenplay_revisions WHERE project_id=$1", [id])).rows[0].n;
+      const latest = (await c.query("SELECT revision_no, source FROM screenplay_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [id])).rows[0];
+      const rev = (latest?.revision_no as number | undefined) ?? 0;
       const live = (await latestElements(c, id)).filter((e) => !e.removed);
       const content = new Map((await c.query("SELECT id, content FROM sp_element_versions WHERE id = ANY($1::uuid[])", [live.map((e) => e.version_id)])).rows.map((r) => [r.id as string, r.content]));
       const node = (e: typeof live[number]) => ({ id: e.element_id, version_id: e.version_id, version_no: e.version_no, ...(e.scene_id ? { scene_id: e.scene_id } : {}), ...content.get(e.version_id) });
       const kids = (p: string, kind: string) => live.filter((e) => e.kind === kind && e.parent_element_id === p).sort((a, b) => a.position - b.position);
       return {
         revision: rev,
+        // Where the latest revision came from: a person (manual), a draft, or a paste. The studio marks the last two as not yet reviewed.
+        source: (latest?.source as string | undefined) ?? "manual",
         scenes: live.filter((e) => e.kind === "scene").sort((a, b) => a.position - b.position).map((sc) => ({ ...node(sc),
           beats: kids(sc.element_id, "beat").map((b) => ({ ...node(b), dialogue: kids(b.element_id, "dialogue").map(node) })) })),
       };
