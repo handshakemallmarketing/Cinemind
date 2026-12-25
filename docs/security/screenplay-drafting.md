@@ -1,0 +1,51 @@
+# Screenplay drafting
+
+Status: built against a **simulated writer only**. No company is connected, no key exists, and nothing leaves the system. The feature is **provisional until a real provider has been run once**, which has not happened and needs the owner's separate approval.
+
+## What a person can do
+
+- On a film with **no scenes**, an owner or editor can ask for a draft screenplay from the film's latest saved script. A person edits and approves the result in the existing Screenplay editor. A film that already has scenes is refused (the owner chose this on 2026-12-25).
+- Or copy a ready-made request to use in any tool they already have, then paste the screenplay it returns. This sends nothing anywhere and costs nothing.
+
+## What is sent to a writer
+
+Only these three things (`SENT_FIELDS` in `apps/api/src/drafting/request.ts`, shown on screen before anyone presses the button, and checked by a test):
+
+1. the text of the chosen script version;
+2. a fixed instruction;
+3. the screenplay structure the answer must fit.
+
+Never sent: cast, voices, rights documents, other films, people's names or email addresses.
+
+## Rules the code enforces
+
+| Rule | Where | Proved by |
+|---|---|---|
+| Off for every company until an owner switches it on | `tenant_features`, `DRAFTING_OFF` | `is off until an owner switches it on…` |
+| Only an owner switches it; directors cannot draft | route roles | `only an owner can switch it`, `a director cannot draft…` |
+| No spend without a quote and room under the ceiling; ceiling starts at 0 | `reserve(..., "draft")`, one ceiling shared with video jobs | `ceiling 0 gives a plain refusal…`, `drafting-budget.test.ts` |
+| A repeated request makes one draft | `Idempotency-Key`, unique per company | `a repeated request…` |
+| The reply is untrusted: whole screenplay or nothing | `checkDraftOutput` | `bad writer output saves nothing…` |
+| A person's edit during a draft wins | base revision checked when saving | `a screenplay changed during the draft…` |
+| Marked not reviewed, with where it came from | `screenplay_revisions.source`, `source_meta` | `a successful draft charges its quote and marks…` |
+| No script text in any response, log or stored error | fixed error sentences only | `no response, log line or error contains the script text` |
+| Another company cannot see a draft | forced row-level security | `drafting-schema.test.ts`, `another company's draft is not found` |
+
+The database itself refuses any provider name other than `simulated_writer`. Video jobs keep their own `simulated`-only rule.
+
+## When a real writer is added later (not done)
+
+1. The owner chooses the company and approves that the script text of real films may leave the system.
+2. The key is added by the owner as an API-only setting on the host, never in the database, never in a response, never in the repository. Claude never sees it.
+3. A new provider name is allowed by a new migration, and an adapter implements `TextProvider` (`apps/api/src/drafting/provider.ts`).
+4. Drafts must then run in a background worker with a status page, not inline.
+5. The spend ceiling stays at 0 until the owner sets it.
+
+## Known limits
+
+- Drafts run inline in the request. That is safe for the instant simulated writer and wrong for a real one.
+- The simulated writer's answer is a fixed outline of the script's own scene headings, not writing. It exists to prove the guard rails.
+- Nothing here has met a real provider: real prices, real answer shapes, timeouts and refusals are all untested.
+- A draft that fails after the writer answered is not charged. A real provider may charge for an answer we then throw away; that cost and policy are undecided.
+- A draft interrupted by a server restart while it is running stays `running` and keeps its reservation until something clears it. There is no sweeper yet. It matters once spend is real; with the simulated writer it costs a few micro-units at most and only if a ceiling was set.
+- The "not reviewed" mark belongs to the revision it was made for. The next time a person saves the screenplay, a new revision is made and the mark is gone, whether or not they checked every scene. Approvals are separate and are never carried over to a draft.

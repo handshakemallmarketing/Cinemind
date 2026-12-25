@@ -198,6 +198,10 @@ describe("screenplay drafting", () => {
     const orig = { out: process.stdout.write.bind(process.stdout), err: process.stderr.write.bind(process.stderr) };
     process.stdout.write = ((s: string | Uint8Array) => { seen.push(String(s)); return true; }) as never;
     process.stderr.write = ((s: string | Uint8Array) => { seen.push(String(s)); return true; }) as never;
+    // Vitest collects console output itself before it reaches the stream, so the console is watched as well.
+    const levels = ["log", "info", "warn", "error", "debug"] as const;
+    const saved = levels.map((l) => [l, console[l]] as const);
+    for (const l of levels) console[l] = ((...a: unknown[]) => { seen.push(a.map(String).join(" ")); }) as never;
     const bodies: string[] = [];
     try {
       const ok = await film(), bad = await film();
@@ -209,7 +213,7 @@ describe("screenplay drafting", () => {
       }
       bodies.push((await call("GET", `/v1/projects/${ok}/screenplay/drafting`, OWN)).body);
       bodies.push((await draft(await film(null))).body);
-    } finally { process.stdout.write = orig.out as never; process.stderr.write = orig.err as never; }
+    } finally { process.stdout.write = orig.out as never; process.stderr.write = orig.err as never; for (const [l, f] of saved) console[l] = f as never; }
     expect(bodies.join("\n")).not.toContain(SECRET);
     expect(seen.join("\n")).not.toContain(SECRET);
     expect((await owner.query("SELECT last_error FROM screenplay_drafts WHERE last_error IS NOT NULL")).rows.map((r) => r.last_error).join("\n")).not.toContain(SECRET);

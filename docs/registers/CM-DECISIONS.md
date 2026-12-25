@@ -83,3 +83,12 @@ Still open and not decided by this confirmation: which identity vendor and accou
 | ID | Subject | What I chose | Cost |
 |---|---|---|---|
 | CM-002-INC34-01 | Object store | **Cloudflare R2, chosen by the owner** from R2, S3, Railway Buckets and Backblaze B2. Reason: its documentation covers the create-only upload and its atomic handling. Provisional until `r2-live.test.ts` has run against a real bucket and shown both the create-only upload and the store-side checksum. Added two pinned AWS S3 library packages (no new known vulnerabilities; the four reported ones were already in `next`'s copy of postcss). | R2's checksum behaviour and prices were not confirmed from its documentation. Lock-in is small: the six-call client is the only R2 code, and S3 would need a new wrapper of the same size. |
+
+## Screenplay drafting (2026-12-25)
+
+| ID | Subject | What I chose | Cost |
+|---|---|---|---|
+| CM-002-DRAFT-01 | AI screenplay drafting | **Built inside the spend controls against a simulated writer only, as the owner approved ("go with A and keep C as a small extra").** Drafts are quoted, reserved and settled like video jobs, count against the same ceiling (which starts at 0), are off per company until an owner switches them on, and arrive as an unreviewed revision. | Provisional until one real provider run. Real provider choice, and whether real scripts may leave the system, are the owner's and are not decided. |
+| CM-002-DRAFT-02 | A film that already has scenes | **The owner chose to refuse** drafting and importing there (not replace). | An owner who wants a redraft must remove the scenes first. |
+| CM-002-DRAFT-03 | Where the writer runs | Inline in the request. My call: the simulated writer answers at once. | A real writer needs a background worker and a status page before it is switched on. |
+| CM-002-DRAFT-04 | The paste-in extra | Not gated by the drafting switch: it sends nothing and spends nothing. Pasted ids are dropped, so pasted elements are new. My call. | An owner who wants import gated can ask. |
