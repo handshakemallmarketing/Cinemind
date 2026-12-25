@@ -12,7 +12,7 @@ One Railway project, `cinemind-staging`, environment `staging`, in the owner's o
 | `api` | `apps/api/src/main.ts`, port 4000, on a 1 GB volume at `/data` (`STORE_DIR=/data/files`) | the private network only (no public address) |
 | `studio` | the Next.js studio, port 3000, forwarding `/api/*` to `api` over the private network | public: `https://studio-staging-f32ae09b.up.railway.app` |
 
-Both services build from `handshakemallmarketing/Cinemind`, branch `claude/m2b-design`, **pinned to commit `9d35726`**. Pushing to the branch does not redeploy; moving to a newer commit is a deliberate step.
+Both services build from `handshakemallmarketing/Cinemind`, branch `claude/m2b-design`. They were connected pinned to commit `9d35726`, but when the owner saved variables in the dashboard the `api` service redeployed at the branch head (`aae6ca9`), so **do not rely on the pin**: check the deployed commit in Railway (CM-DEP-O1).
 
 Before every `api` start, a pre-deploy step runs `pnpm tsx packages/db/src/migrate-cli.ts`. It brings the schema up to date as the database owner and sets the app account's password from `APP_DB_PASSWORD`, which Railway generated itself (a 40-character random value that no one typed or saw).
 
@@ -21,7 +21,11 @@ Before every `api` start, a pre-deploy step runs `pnpm tsx packages/db/src/migra
 - `api`: `HOST`, `PORT`, `STORE_DIR`, `RAILPACK_NODE_VERSION`, `APP_DB_PASSWORD`, `OWNER_DATABASE_URL`, `DATABASE_URL`.
 - `studio`: `API_URL`, `PORT`, `NODE_ENV`, `RAILPACK_NODE_VERSION`. `NEXT_PUBLIC_DEV_SESSION` is not set, so the development sign-in bypass is absent.
 
-## Sign-in is OFF until the owner turns it on
+## Sign-in
+
+**Turned on and used once on 2026-12-25** (see CM-DEP-E1 in the defect register). The section below is how it was turned on.
+
+### How sign-in was turned on (it started OFF)
 
 No `OIDC_*` setting exists, so the server starts with "Sign-in is off" and no one can do anything (test sessions are not possible in this entry point). To turn it on, in the Railway dashboard, `api` service, Variables, add all of these together (adding only some stops the server with "half set up"):
 
