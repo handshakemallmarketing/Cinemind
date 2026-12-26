@@ -4,18 +4,20 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { micros, reserve, settle } from "../gateway/budget";
 import { latestElements, writeRevision } from "../screenplay";
-import type { DraftScenario, TextProvider } from "./provider";
+import { NotSent, type DraftScenario, type TextProvider } from "./provider";
 import { buildDraftRequest, checkDraftOutput, requestHash } from "./request";
 
 class StoppedEarly extends Error {}
 export const MAX_ATTEMPTS = 3;
 // The only reasons a draft can give. They are fixed sentences: a writer's reply or the script's own words never reach an error.
 export const REASON = {
-  writer: "The writer did not answer, so no screenplay was saved and nothing was charged.",
-  output: "The writer's answer was not a usable screenplay, so nothing was saved and nothing was charged.",
-  changed: "The screenplay changed while drafting, so nothing was saved and nothing was charged.",
-  save: "The draft could not be saved, so nothing was saved and nothing was charged.",
-  stale: "The draft did not finish, for example because the server restarted, so it was stopped. Nothing was saved and nothing was charged.",
+  notSent: "The writer could not be reached, so nothing was sent and nothing was charged.",
+  unknown: "We sent the script, but the writer's answer was lost, so we cannot tell whether it did the work. To be safe the estimate was counted as spent. Nothing was saved.",
+  output: "The writer's answer was not a usable screenplay, so nothing was saved. The estimate was counted as spent because the writer had answered.",
+  changed: "The screenplay changed while drafting, so nothing was saved. The estimate was counted as spent because the writer had answered.",
+  save: "The draft could not be saved, so nothing was saved. The estimate was counted as spent because the writer had answered.",
+  stale: "The draft did not finish, for example because the server restarted, so it was stopped. Nothing was sent, saved or charged.",
+  staleSent: "The draft did not finish, for example because the server restarted, and the script may already have been sent. It was stopped and nothing was saved. To be safe the estimate was counted as spent.",
 } as const;
 
 // A draft is answered inside one request, so one still open after this long was cut off. Its reserved spend is given back here
@@ -25,10 +27,13 @@ export const STALE_AFTER_MINUTES = 15;
 // Stops drafts that were cut off and gives back what they had reserved. Safe to repeat. Runs in the caller's transaction, so it
 // is called wherever the spend figure matters: before a draft reserves, and before the ceiling is shown.
 export async function sweepStaleDrafts(c: PoolClient): Promise<number> {
+  // A job that was marked as sent may have been paid for, so its estimate is counted; one never marked is free.
   const r = await c.query(
-    "UPDATE screenplay_drafts SET status='failed', last_error=$2, finished_at=now() WHERE status IN ('queued','running') AND created_at < now() - make_interval(mins => $1) RETURNING id",
-    [STALE_AFTER_MINUTES, REASON.stale]);
-  for (const row of r.rows) await settle(c, row.id as string, 0, "draft");
+    `UPDATE screenplay_drafts SET status='failed', last_error=CASE WHEN dispatched_at IS NULL THEN $2 ELSE $3 END, outcome_unknown=(dispatched_at IS NOT NULL), finished_at=now()
+     WHERE status IN ('queued','running') AND created_at < now() - make_interval(mins => $1)
+     RETURNING id, (dispatched_at IS NOT NULL) AS sent, quote_micros`,
+    [STALE_AFTER_MINUTES, REASON.stale, REASON.staleSent]);
+  for (const row of r.rows) await settle(c, row.id as string, row.sent ? micros(row.quote_micros, "The quote") : 0, "draft");
   return r.rowCount ?? 0;
 }
 
@@ -69,10 +74,11 @@ export async function startDraft(c: PoolClient, tenantId: string, principal: str
   return { id, status: "queued", replay: false };
 }
 
-async function failDraft(pool: Pool, tenantId: string, id: string, reason: keyof typeof REASON) {
+// `counted` settles at the quote (the writer was asked, so the work may have been billed); otherwise nothing is charged.
+async function failDraft(pool: Pool, tenantId: string, id: string, reason: keyof typeof REASON, o: { counted?: boolean; unknown?: boolean } = {}) {
   await withTenant(pool, tenantId, async (c) => {
-    const r = await c.query("UPDATE screenplay_drafts SET status='failed', last_error=$2, finished_at=now() WHERE id=$1 AND status IN ('queued','running') RETURNING id", [id, REASON[reason]]);
-    if (r.rowCount) await settle(c, id, 0, "draft");
+    const r = await c.query("UPDATE screenplay_drafts SET status='failed', last_error=$2, outcome_unknown=$3, finished_at=now() WHERE id=$1 AND status IN ('queued','running') RETURNING quote_micros", [id, REASON[reason], o.unknown === true]);
+    if (r.rowCount) await settle(c, id, o.counted ? micros(r.rows[0].quote_micros, "The quote") : 0, "draft");
   });
 }
 
@@ -88,14 +94,21 @@ export async function runDraft(pool: Pool, tenantId: string, draftId: string, wr
   if (!d) return;
   try {
     const req = buildDraftRequest(d.body);
-    let raw: unknown, answered = false;
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !answered; attempt++) {
-      await withTenant(pool, tenantId, (c) => c.query("UPDATE screenplay_drafts SET attempts=$2 WHERE id=$1", [draftId, attempt]));
-      try { raw = await writer.write(d.dispatch_key, req, d.scenario as DraftScenario, attempt); answered = true; } catch { /* try again; the writer remembers a dispatch key, so a retry never pays twice */ }
+    let raw: unknown, answered = false, maybeSent = false;
+    // Sent once. The mark is saved before the request leaves, so a restart can tell "never sent" from "possibly sent". Only a refusal
+    // that certainly never left (NotSent) is tried again; after anything else the request may have been paid for, so it is never repeated.
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !answered && !maybeSent; attempt++) {
+      await withTenant(pool, tenantId, (c) => c.query("UPDATE screenplay_drafts SET attempts=$2, dispatched_at=now() WHERE id=$1 AND status='running'", [draftId, attempt]));
+      try { raw = await writer.write(d.dispatch_key, req, d.scenario as DraftScenario, attempt); answered = true; }
+      catch (e) {
+        if (!(e instanceof NotSent)) { maybeSent = true; break; }
+        await withTenant(pool, tenantId, (c) => c.query("UPDATE screenplay_drafts SET dispatched_at=NULL WHERE id=$1 AND status='running'", [draftId]));
+      }
     }
-    if (!answered) return await failDraft(pool, tenantId, draftId, "writer");
+    if (maybeSent) return await failDraft(pool, tenantId, draftId, "unknown", { counted: true, unknown: true });
+    if (!answered) return await failDraft(pool, tenantId, draftId, "notSent");
     const checked = checkDraftOutput(raw, d.base_revision);
-    if (!checked.ok) return await failDraft(pool, tenantId, draftId, "output");
+    if (!checked.ok) return await failDraft(pool, tenantId, draftId, "output", { counted: true });
     try {
       await withTenant(pool, tenantId, async (c) => {
         // If the draft was stopped as cut off while the writer was still working, its answer arrives too late: nothing is saved.
@@ -110,8 +123,8 @@ export async function runDraft(pool: Pool, tenantId: string, draftId: string, wr
       });
     } catch (e) {
       if (e instanceof StoppedEarly) return;
-      if (e instanceof Problem && e.code === "REVISION_CONFLICT") return await failDraft(pool, tenantId, draftId, "changed");
-      await failDraft(pool, tenantId, draftId, "save");
+      if (e instanceof Problem && e.code === "REVISION_CONFLICT") return await failDraft(pool, tenantId, draftId, "changed", { counted: true });
+      await failDraft(pool, tenantId, draftId, "save", { counted: true });
       if (!(e instanceof Problem)) throw e;
     }
   } finally { writer.forget(d.dispatch_key); }

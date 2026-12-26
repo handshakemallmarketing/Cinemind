@@ -134,10 +134,10 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
 async function readDraft(ctx: Ctx, tenantId: string, id: string) {
   return withTenant(ctx.pool, tenantId, async (c) => {
     const r = (await c.query(
-      `SELECT d.id, d.project_id, d.status, d.provider, d.last_error, d.quote_micros, d.attempts, rv.revision_no AS result_revision_no
+      `SELECT d.id, d.project_id, d.status, d.provider, d.last_error, d.quote_micros, d.attempts, d.outcome_unknown, rv.revision_no AS result_revision_no
        FROM screenplay_drafts d LEFT JOIN screenplay_revisions rv ON rv.tenant_id=d.tenant_id AND rv.id=d.result_revision_id WHERE d.id=$1`, [id])).rows[0];
     if (!r) throw new Problem(404, "NOT_FOUND", "Draft not found");
-    return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: true, last_error: r.last_error, attempts: r.attempts,
+    return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: true, last_error: r.last_error, attempts: r.attempts, outcome_unknown: r.outcome_unknown,
       quote_micros: r.quote_micros === null ? null : micros(r.quote_micros, "The quote"), result_revision_no: r.result_revision_no };
   });
 }

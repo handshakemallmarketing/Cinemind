@@ -1,6 +1,8 @@
 import type { DraftRequest } from "./request";
 
 export type DraftScenario = "succeed" | "malformed" | "too_big" | "zero_scenes" | "fail_once" | "always_fail" | "lose_result";
+// Thrown by a writer only when the request certainly never left, so trying again cannot cost anything. Any other failure may have been sent.
+export class NotSent extends Error {}
 export type WriterState = "none" | "done";
 
 // A text writer. Only the stand-in exists: no company is connected and nothing leaves this machine.
@@ -45,7 +47,7 @@ export class SimulatedWriter implements TextProvider {
       return this.memory.get(key);
     }
     this.runs++;
-    if (scenario === "always_fail" || (scenario === "fail_once" && attempt === 1)) throw new Error("The simulated writer failed");
+    if (scenario === "always_fail" || (scenario === "fail_once" && attempt === 1)) throw new NotSent("The simulated writer could not be reached");
     let out: unknown;
     if (scenario === "malformed") out = { scenes: "not a list" };
     else if (scenario === "zero_scenes") out = { scenes: [] };

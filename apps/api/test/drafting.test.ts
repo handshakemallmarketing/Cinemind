@@ -134,7 +134,7 @@ describe("screenplay drafting", () => {
     expect(sv).toBeTruthy();
   });
 
-  it("bad writer output saves nothing, releases the reservation and shows no text in the error", async () => {
+  it("bad writer output saves nothing, says the estimate was counted, and shows no text in the error", async () => {
     await switchOn();
     for (const scenario of ["malformed", "too_big", "zero_scenes"]) {
       const id = await film();
@@ -142,11 +142,13 @@ describe("screenplay drafting", () => {
       const r = (await draft(id, OWN, { scenario })).json();
       expect(r.status, scenario).toBe("failed");
       expect(r.last_error).toMatch(/not a usable screenplay/);
+      expect(r.last_error).toMatch(/counted as spent/);
       expect(r.last_error).not.toContain(SECRET);
       expect(await count("SELECT count(*) n FROM screenplay_revisions WHERE project_id=$1", [id])).toBe(0);
       const after = await spend();
       expect(after.reserved, scenario).toBe(before.reserved);
-      expect(after.committed, scenario).toBe(before.committed);
+      // The writer did answer, so the estimate is counted, once.
+      expect(after.committed, scenario).toBe(before.committed + r.quote_micros);
     }
   });
 
@@ -160,15 +162,18 @@ describe("screenplay drafting", () => {
     const mid = await spend();
     const bad = (await draft(b, OWN, { scenario: "always_fail" })).json();
     expect(bad.status).toBe("failed");
-    expect(bad.last_error).toMatch(/did not answer/);
+    expect(bad.last_error).toMatch(/could not be reached/);
     const end = await spend();
     expect(end.committed).toBe(mid.committed);
     expect(mid.committed).toBeGreaterThan(before.committed);
     expect(end.reserved).toBe(before.reserved);
-    expect((await draft(await film(), OWN, { scenario: "lose_result" })).json().status).toBe("succeeded");
+    // A lost answer is never sent again: the estimate is counted and the person is told.
+    const lost = (await draft(await film(), OWN, { scenario: "lose_result" })).json();
+    expect(lost).toMatchObject({ status: "failed", outcome_unknown: true });
+    expect(lost.last_error).toBe(REASON.unknown);
   });
 
-  it("a screenplay changed during the draft fails the draft, saves nothing and charges nothing", async () => {
+  it("a screenplay changed during the draft fails the draft and saves nothing, but counts the estimate", async () => {
     await switchOn();
     const id = await film();
     const before = await spend();
@@ -188,7 +193,7 @@ describe("screenplay drafting", () => {
     const revs = (await owner.query("SELECT source FROM screenplay_revisions WHERE project_id=$1", [id])).rows;
     expect(revs).toEqual([{ source: "manual" }]);
     const after = await spend();
-    expect(after.committed).toBe(before.committed);
+    expect(after.committed).toBe(before.committed + Number((await owner.query("SELECT quote_micros FROM screenplay_drafts WHERE id=$1", [made.id])).rows[0].quote_micros));
     expect(after.reserved).toBe(before.reserved);
   });
 
@@ -296,7 +301,7 @@ describe("a draft that was cut off", () => {
     expect((await row(made.id)).status).toBe("running");
   });
 
-  it("saves nothing and charges nothing if the writer answers after the draft was stopped", async () => {
+  it("saves nothing if the writer answers after the draft was stopped, and the estimate is counted once because it had been sent", async () => {
     await switchOn();
     const f = await film();
     let answer!: () => void;
@@ -312,8 +317,9 @@ describe("a draft that was cut off", () => {
     answer();
     await running;
     expect((await row(made.id)).status).toBe("failed");
+    expect((await row(made.id)).last_error).toBe(REASON.staleSent);
     expect(await count("SELECT count(*) n FROM screenplay_revisions WHERE project_id=$1", [f])).toBe(0);
-    expect(await count("SELECT count(*) n FROM draft_spend_entries WHERE draft_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(0);
+    expect(await count("SELECT count(*) n FROM draft_spend_entries WHERE draft_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(1);
   });
 });
 
