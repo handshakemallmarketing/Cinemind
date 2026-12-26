@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { impactOfRevision, latestElements, validateDoc, writeRevision } from "../screenplay";
@@ -28,7 +29,7 @@ export function registerScreenplay(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx); const { id } = req.params as { id: string };
     if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorizeProject(req, c, s, [...ALL], { project: id });
+      const role = await authorizeProject(req, c, s, [...ALL], { project: id });
       if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
       const latest = (await c.query("SELECT revision_no, source FROM screenplay_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [id])).rows[0];
       const rev = (latest?.revision_no as number | undefined) ?? 0;
@@ -40,9 +41,26 @@ export function registerScreenplay(app: FastifyInstance, ctx: Ctx) {
         revision: rev,
         // Where the latest revision came from: a person (manual), a draft, or a paste. The studio marks the last two as not yet reviewed.
         source: (latest?.source as string | undefined) ?? "manual",
+        // Where the screenplay began, for as long as nobody has said they checked it. Unlike `source`, this survives later edits.
+        provenance: await provenanceOf(c, id, s.principalId, role),
         scenes: live.filter((e) => e.kind === "scene").sort((a, b) => a.position - b.position).map((sc) => ({ ...node(sc),
           beats: kids(sc.element_id, "beat").map((b) => ({ ...node(b), dialogue: kids(b.element_id, "dialogue").map(node) })) })),
       };
+    });
+  });
+
+  // "I have checked every scene." Only a person's own statement ends the not-reviewed mark; saving an edit never does.
+  // It approves nothing and changes no revision.
+  app.post("/v1/projects/:id/screenplay/review", async (req) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      const role = await authorizeProject(req, c, s, ["owner", "editor"], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      const origin = await originOf(c, id);
+      if (!origin) throw new Problem(409, "NOTHING_TO_REVIEW", "There is nothing to review", "Only an AI draft or a pasted screenplay needs a review.");
+      await c.query("INSERT INTO screenplay_reviews(tenant_id, project_id, revision_id, reviewed_by) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [s.tenantId, id, origin.id, s.principalId]);
+      return (await provenanceOf(c, id, s.principalId, role))!;
     });
   });
 
@@ -132,4 +150,15 @@ export function registerScreenplay(app: FastifyInstance, ctx: Ctx) {
       return (await c.query("SELECT id, take_no, status, spec_id, created_at FROM takes WHERE shot_id=$1 ORDER BY take_no", [id])).rows;
     });
   });
+}
+
+// The newest revision that did not start with a person typing it: the draft or paste the screenplay descends from.
+async function originOf(c: PoolClient, projectId: string) {
+  return (await c.query("SELECT id, revision_no, source FROM screenplay_revisions WHERE project_id=$1 AND source <> 'manual' ORDER BY revision_no DESC LIMIT 1", [projectId])).rows[0] as { id: string; revision_no: number; source: string } | undefined;
+}
+async function provenanceOf(c: PoolClient, projectId: string, principalId: string, role: string) {
+  const o = await originOf(c, projectId);
+  if (!o) return null;
+  const r = (await c.query("SELECT reviewed_by, reviewed_at FROM screenplay_reviews WHERE revision_id=$1", [o.id])).rows[0];
+  return { source: o.source, revision_no: o.revision_no, reviewed: !!r, reviewed_at: r ? (r.reviewed_at as Date).toISOString() : null, reviewed_by_you: r ? r.reviewed_by === principalId : false, can_review: role === "owner" || role === "editor" };
 }

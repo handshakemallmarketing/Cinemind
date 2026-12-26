@@ -10,10 +10,11 @@ const CO = "00000000-0000-0000-0000-00000000000a", PID = "00000000-0000-0000-000
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 type St = {
   role: string; enabled: boolean; scenes: number; source: "manual" | "ai_draft" | "imported"; blocked: string | null; delayMs: number;
+  prov?: unknown; reviews: number;
   posts: { headers: Record<string, string>; url: string }[]; imports: string[]; draftReply: () => { status: number; body: unknown }; switches: boolean[]; spent: number;
 };
 const fresh = (o: Partial<St> = {}): St => ({
-  role: "owner", enabled: true, scenes: 0, source: "manual", blocked: null, delayMs: 0, posts: [], imports: [], switches: [], spent: 0,
+  role: "owner", enabled: true, scenes: 0, source: "manual", blocked: null, delayMs: 0, posts: [], imports: [], switches: [], spent: 0, reviews: 0,
   draftReply: () => ({ status: 201, body: { id: "d1", status: "succeeded", last_error: null, result_revision_no: 1 } }), ...o,
 });
 async function serve(page: Page, S: St) {
@@ -23,7 +24,7 @@ async function serve(page: Page, S: St) {
   await page.route("**/api/v1/budget", (r) => json(r, { committed_micros: S.spent }));
   await page.route(`**/api/v1/projects/${PID}`, (r) => json(r, { brief: "A short film" }));
   await page.route(`**/api/v1/projects/${PID}/screenplay`, (r) => json(r, {
-    revision: S.scenes ? 1 : 0, source: S.source,
+    revision: S.scenes ? 1 : 0, source: S.source, ...(S.prov !== undefined ? { provenance: S.prov } : {}),
     scenes: Array.from({ length: S.scenes }, (_, i) => ({ id: `s${i}`, heading: `INT. PLACE ${i + 1} - DAY`, beats: [{ id: `b${i}`, purpose: "p", action: "Someone acts.", dialogue: [] }] })) }));
   await page.route(`**/api/v1/projects/${PID}/screenplay/drafting`, (r) => json(r, {
     enabled: S.enabled, can_draft: S.role !== "director", can_switch: S.role === "owner", provider: "simulated_writer", provider_label: "Simulated writer (not a real AI)", simulated: true,
@@ -191,3 +192,39 @@ test("a film whose scenes have no shots is offered starter shots, once, and the 
   expect(posts).toBe(1);
 });
 
+
+const unreviewed = (o: object = {}) => ({ source: "ai_draft", revision_no: 1, reviewed: false, reviewed_at: null, reviewed_by_you: false, can_review: true, ...o });
+test("the not-reviewed mark stays after the person's own edits, until they press I have checked every scene, once", async ({ page }) => {
+  // The latest revision was typed by a person (source manual), but the screenplay still began as an unreviewed AI draft.
+  const S = fresh({ scenes: 2, source: "manual", blocked: "x", prov: unreviewed() });
+  await serve(page, S);
+  await page.route(`**/api/v1/projects/${PID}/screenplay/review`, async (r) => {
+    S.reviews++;
+    await new Promise((res) => setTimeout(res, 300));
+    S.prov = unreviewed({ reviewed: true, reviewed_at: "2026-12-26T10:00:00Z", reviewed_by_you: true });
+    return json(r, S.prov);
+  });
+  await page.goto(`/projects/${PID}/screenplay`);
+  const m = page.getByRole("note", { name: "Where this revision came from" });
+  await expect(m).toContainText("AI draft, not reviewed");
+  await expect(m).toContainText("Saving your own changes does not clear this.");
+  await scan(page, "The screenplay page with an unreviewed draft");
+  await m.getByRole("button", { name: "I have checked every scene" }).dblclick();
+  await expect(m).toContainText("AI draft, reviewed");
+  await expect(m).toContainText("You said every scene was checked on 2026-12-26. Approvals are separate.");
+  await expect(m.getByRole("button")).toHaveCount(0);
+  expect(S.reviews).toBe(1);
+  await scan(page, "The screenplay page with a reviewed draft");
+});
+
+test("a person who may not review sees the mark but no button, and a screenplay a person wrote has no mark", async ({ page }) => {
+  await serve(page, fresh({ scenes: 2, source: "manual", blocked: "x", prov: unreviewed({ source: "imported", can_review: false }) }));
+  await page.goto(`/projects/${PID}/screenplay`);
+  const m = page.getByRole("note", { name: "Where this revision came from" });
+  await expect(m).toContainText("Imported, not reviewed");
+  await expect(m.getByRole("button")).toHaveCount(0);
+  const p2 = await page.context().newPage(); await serve(p2, fresh({ scenes: 2, source: "manual", blocked: "x", prov: null }));
+  await p2.goto(`/projects/${PID}/screenplay`);
+  await expect(p2.getByRole("heading", { name: "Screenplay" })).toBeVisible();
+  await expect(p2.getByRole("note", { name: "Where this revision came from" })).toHaveCount(0);
+});
