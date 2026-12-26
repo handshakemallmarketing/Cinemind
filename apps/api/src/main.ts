@@ -27,3 +27,6 @@ const pool = new pg.Pool({ connectionString: cfg.databaseUrl });
 const srv = await buildServer({ pool, storage, oidc: cfg.oidc, appOrigin: cfg.appOrigin, runInBackground: true });
 await srv.listen({ port: cfg.port, host: cfg.host });
 console.log(`Listening on ${cfg.host}:${cfg.port}. Sign-in is ${cfg.oidc ? "on" : "off"}. Files are kept in ${cfg.storage.kind === "r2" ? "Cloudflare R2" : "a folder on this machine"}.`);
+// A redeploy sends SIGTERM. Closing the server first lets a draft or suggestion that is running finish (up to 10 seconds) instead of being cut off.
+let stopping = false;
+for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { if (stopping) return; stopping = true; srv.close().finally(() => process.exit(0)); });
