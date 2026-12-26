@@ -9,13 +9,78 @@ import { registerVersion } from "../graph";
 export type Ctx = { pool: Pool; allowTestSessions: boolean };
 export type Role = "owner" | "director" | "editor";
 
-// Looks up the caller's role in the members table inside the tenant transaction.
-export async function authorize(req: FastifyRequest, c: PoolClient, s: Session, allowed: Role[]): Promise<Role> {
-  const r = await c.query("SELECT role FROM members WHERE principal_id=$1 AND status='active'", [s.principalId]);
-  const role = r.rows[0]?.role as Role | undefined;
-  if (!role) throw new Problem(403, "FORBIDDEN", "Not a member of this workspace");
-  if (!allowed.includes(role)) throw new Problem(403, "FORBIDDEN", "Your role cannot do this", `Needs one of: ${allowed.join(", ")}`);
-  return role;
+type Member = { role: Role; scope: "all" | "assigned" };
+async function memberOf(c: PoolClient, s: Session): Promise<Member> {
+  const r = await c.query("SELECT role, project_scope FROM members WHERE principal_id=$1 AND status='active'", [s.principalId]);
+  if (!r.rows[0]) throw new Problem(403, "FORBIDDEN", "Not a member of this workspace");
+  return { role: r.rows[0].role as Role, scope: r.rows[0].project_scope };
+}
+function requireRole(m: Member, allowed: Role[]) {
+  if (!allowed.includes(m.role)) throw new Problem(403, "FORBIDDEN", "Your role cannot do this", `Needs one of: ${allowed.join(", ")}`);
+}
+
+// For anything that is not inside one project (assets, actors, rights, creating
+// projects). A member limited to assigned projects is refused, so a route that
+// has not been given a project check stays closed to them.
+export async function authorize(_req: FastifyRequest, c: PoolClient, s: Session, allowed: Role[]): Promise<Role> {
+  const m = await memberOf(c, s);
+  requireRole(m, allowed);
+  if (m.scope !== "all") throw new Problem(403, "FORBIDDEN", "This needs access to all projects", "Ask a workspace owner to widen your access.");
+  return m.role;
+}
+
+export type Target =
+  | { project: string } | { script: string } | { scene: string } | { shot: string } | { version: string }
+  | { character: string } | { context: string } | { approval: string } | { contextApproval: string }
+  | { fact: string } | { request: string } | { snapshot: string } | { element: string } | { evaluation: string } | { take: string } | { job: string } | { draft: string };
+
+const TARGET_SQL: Record<string, string> = {
+  project: "SELECT id AS p FROM projects WHERE id=$1",
+  script: "SELECT project_id AS p FROM scripts WHERE id=$1",
+  scene: "SELECT project_id AS p FROM scenes WHERE id=$1",
+  shot: "SELECT sc.project_id AS p FROM shots sh JOIN scenes sc ON sc.tenant_id=sh.tenant_id AND sc.id=sh.scene_id WHERE sh.id=$1",
+  version: "SELECT cm_artifact_project(tenant_id,kind,logical_id) AS p FROM artifact_versions WHERE id=$1",
+  character: "SELECT project_id AS p FROM characters WHERE id=$1",
+  context: "SELECT project_id AS p FROM production_contexts WHERE id=$1",
+  approval: "SELECT cm_artifact_project(av.tenant_id,av.kind,av.logical_id) AS p FROM approvals a JOIN artifact_versions av ON av.tenant_id=a.tenant_id AND av.id=a.subject_version_id WHERE a.id=$1",
+  fact: "SELECT project_id AS p FROM continuity_facts WHERE id=$1",
+  request: "SELECT sc.project_id AS p FROM continuity_requests r JOIN scenes sc ON sc.tenant_id=r.tenant_id AND sc.id=r.scene_id WHERE r.id=$1",
+  snapshot: "SELECT project_id AS p FROM continuity_snapshots WHERE id=$1",
+  element: "SELECT project_id AS p FROM sp_elements WHERE id=$1",
+  evaluation: "SELECT project_id AS p FROM policy_evaluations WHERE id=$1",
+  take: "SELECT project_id AS p FROM takes WHERE id=$1",
+  job: "SELECT project_id AS p FROM gen_jobs WHERE id=$1",
+  draft: "SELECT project_id AS p FROM screenplay_drafts WHERE id=$1",
+  contextApproval: "SELECT pc.project_id AS p FROM context_approvals ca JOIN production_contexts pc ON pc.tenant_id=ca.tenant_id AND pc.id=ca.context_id WHERE ca.id=$1",
+};
+export async function projectOfTarget(c: PoolClient, t: Target): Promise<string | null> {
+  const [kind, id] = Object.entries(t)[0] as [string, string];
+  if (typeof id !== "string") return null;
+  const r = await c.query(TARGET_SQL[kind]!, [id]);
+  return (r.rows[0]?.p as string | undefined) ?? null;
+}
+
+// For anything inside a project. Members with access to all projects behave as
+// before. Members limited to assigned projects need an active assignment to
+// every project the request touches; otherwise the answer is the same 404 as a
+// project that does not exist, so another project's existence is not revealed.
+export async function authorizeProject(_req: FastifyRequest, c: PoolClient, s: Session, allowed: Role[], ...targets: Target[]): Promise<Role> {
+  const m = await memberOf(c, s);
+  requireRole(m, allowed);
+  if (m.scope === "all") return m.role;
+  for (const t of targets) {
+    const p = await projectOfTarget(c, t);
+    const ok = p && (await c.query("SELECT 1 FROM project_assignments WHERE project_id=$1 AND principal_id=$2 AND revoked_at IS NULL", [p, s.principalId])).rowCount;
+    if (!ok) throw new Problem(404, "NOT_FOUND", "Not found");
+  }
+  return m.role;
+}
+
+// Projects this caller may see: null means all of them.
+export async function visibleProjects(c: PoolClient, s: Session): Promise<string[] | null> {
+  const m = await memberOf(c, s);
+  if (m.scope === "all") return null;
+  return (await c.query("SELECT project_id FROM project_assignments WHERE principal_id=$1 AND revoked_at IS NULL", [s.principalId])).rows.map((r) => r.project_id as string);
 }
 
 export function requireSession(req: FastifyRequest, ctx: Ctx): Session {
@@ -51,7 +116,7 @@ export function registerProjects(app: FastifyInstance, ctx: Ctx) {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       const p = await c.query("SELECT id, brief, delivery, status, revision FROM projects WHERE id=$1", [id]);
       if (!p.rows[0]) throw new Problem(404, "NOT_FOUND", "Project not found");
       const sc = await c.query(
@@ -68,15 +133,16 @@ export function registerProjectLists(app: FastifyInstance, ctx: Ctx) {
   app.get("/v1/projects", async (req) => {
     const s = requireSession(req, ctx);
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
-      return (await c.query("SELECT id, brief, status, revision FROM projects ORDER BY created_at DESC")).rows;
+      await authorizeProject(req, c, s, ["owner", "director", "editor"]);
+      const vis = await visibleProjects(c, s);
+      return (await c.query("SELECT id, brief, status, revision FROM projects WHERE ($1::uuid[] IS NULL OR id = ANY($1::uuid[])) ORDER BY created_at DESC", [vis])).rows;
     });
   });
   app.get("/v1/projects/:id/scripts", async (req) => {
     const s = requireSession(req, ctx);
     const { id } = req.params as { id: string };
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv JOIN scripts s ON s.id=sv.script_id WHERE s.project_id=$1 ORDER BY sv.revision`, [id])).rows;
     });
   });
@@ -88,8 +154,9 @@ export function registerRegistryRoutes(app: FastifyInstance, ctx: Ctx) {
     const lid = (req.query as { logical_id?: string }).logical_id;
     if (!lid) throw new Problem(422, "INVALID", "logical_id is required");
     return withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
-      return (await c.query("SELECT id, kind, version_no, hash FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no", [lid])).rows;
+      await authorizeProject(req, c, s, ["owner", "director", "editor"]);
+      const vis = await visibleProjects(c, s);
+      return (await c.query("SELECT id, kind, version_no, hash FROM artifact_versions WHERE logical_id=$1 AND ($2::uuid[] IS NULL OR cm_artifact_project(tenant_id,kind,logical_id) = ANY($2::uuid[])) ORDER BY version_no", [lid, vis])).rows;
     });
   });
 }

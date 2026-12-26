@@ -8,11 +8,44 @@ import { registerDependencies } from "./routes/dependencies";
 import { registerApprovals } from "./routes/approvals";
 import { registerShots } from "./routes/shots";
 import { registerAssets } from "./routes/assets";
+import { registerRights } from "./routes/rights";
+import { registerCast } from "./routes/cast";
+import { registerProductionContexts } from "./routes/production-contexts";
+import { registerContextApprovals } from "./routes/context-approvals";
+import { registerAccess } from "./routes/access";
+import { registerContinuity } from "./routes/continuity";
+import { registerScreenplay } from "./routes/screenplay";
+import { registerDrafting } from "./routes/drafting";
+import { registerSecondFactor } from "./routes/second-factor";
+import { registerPolicy } from "./routes/policy";
+import { registerJobs } from "./routes/jobs";
+import { registerTimeline } from "./routes/timeline";
+import { registerMediaLibrary } from "./routes/media-library";
+import { registerBoard } from "./routes/board";
+import { registerRender } from "./routes/render";
+import { registerAuth } from "./routes/auth";
+import { registerRightsConsent } from "./routes/rights-consent";
+import { rememberSession } from "./auth";
+import { looksLikeCredential, sessionForCredential } from "./credentials";
 import type { Storage } from "./storage";
+import type { Oidc } from "./oidc";
+import { registerPeopleHook } from "./people";
+import { registerPeopleAuth } from "./routes/people-auth";
+import { registerMembers } from "./routes/members";
 
-export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage }) {
+// `oidc` switches people's sign-in on; without it the sign-in routes answer that sign-in is not set up. `appOrigin` is the studio's own address.
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string }) {
+  if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true };
+  // A service credential is checked before any route runs. One that does not check out leaves the request unauthenticated.
+  app.addHook("onRequest", async (req) => {
+    const h = req.headers.authorization ?? "";
+    if (!looksLikeCredential(h)) return;
+    const s = await sessionForCredential(opts.pool, h);
+    if (s) rememberSession(req, s);
+  });
+  registerPeopleHook(app, opts.pool, { appOrigin: opts.appOrigin });
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err
       : err.code === "23505" ? new Problem(409, /revision|version_no/.test(err.constraint ?? "") ? "REVISION_CONFLICT" : "STATE_CONFLICT", "That change collided with another edit")
@@ -23,6 +56,8 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     if (p.status === 500) req.log.error(err);
     reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
   });
+  registerPeopleAuth(app, { ...ctx, oidc: opts.oidc });
+  registerMembers(app, ctx);
   registerProjects(app, ctx);
   registerProjectLists(app, ctx);
   registerRegistryRoutes(app, ctx);
@@ -30,7 +65,24 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerShots(app, ctx);
   registerDependencies(app, ctx);
   registerApprovals(app, ctx);
+  registerRights(app, ctx);
+  registerRightsConsent(app, ctx);
+  registerCast(app, ctx);
+  registerProductionContexts(app, ctx);
+  registerContextApprovals(app, ctx);
+  registerAccess(app, ctx);
+  registerAuth(app, ctx);
+  registerContinuity(app, ctx);
+  registerScreenplay(app, ctx);
+  registerDrafting(app, ctx);
+  registerSecondFactor(app, ctx);
+  registerPolicy(app, ctx);
+  registerJobs(app, ctx);
+  registerTimeline(app, ctx);
+  registerMediaLibrary(app, ctx);
+  registerBoard(app, ctx);
   if (opts.storage) registerAssets(app, ctx, opts.storage);
+  if (opts.storage) registerRender(app, ctx, opts.storage);
   await app.ready();
   return app;
 }

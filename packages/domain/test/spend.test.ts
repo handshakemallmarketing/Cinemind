@@ -14,7 +14,17 @@ describe("zero-spend guard", () => {
 });
 
 describe("zero-spend guard rejects nonsense amounts", () => {
-  it("blocks NaN, negative and fractional amounts", () => {
-    for (const bad of [NaN, -1, 0.5, Infinity]) expect(() => assertSpendAllowed(100, bad)).toThrow();
+  it("blocks non-finite, negative, fractional and unsafe amounts", () => {
+    for (const bad of [NaN, -1, 0.5, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) expect(() => assertSpendAllowed(100, bad)).toThrow(BudgetExceededError);
+  });
+  it("fails closed when the configured cap is invalid", () => {
+    for (const bad of [NaN, -1, 0.5, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => assertSpendAllowed(bad, 0)).toThrow(BudgetExceededError);
+      expect(() => assertSpendAllowed(bad, 1)).toThrow(BudgetExceededError);
+    }
+  });
+  it("accepts an exact finite safe boundary and rejects overspending", () => {
+    expect(() => assertSpendAllowed(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).not.toThrow();
+    expect(() => assertSpendAllowed(100, 101)).toThrow(BudgetExceededError);
   });
 });

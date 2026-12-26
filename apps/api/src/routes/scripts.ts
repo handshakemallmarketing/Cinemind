@@ -3,7 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { checkKey, storeKey, sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
-import { authorize, requireSession, type Ctx } from "./projects";
+import { authorizeProject, requireSession, type Ctx } from "./projects";
 
 type Tx = Parameters<Parameters<typeof withTenant>[2]>[0];
 
@@ -34,7 +34,7 @@ export function registerScripts(app: FastifyInstance, ctx: Ctx) {
     const key = req.headers["idempotency-key"] as string | undefined;
     const reqHash = sha256(`POST /v1/projects/${id}/scripts` + b.content + ":" + b.base_revision);
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director", "editor"]);
+      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       const k = await checkKey(c, s.tenantId, key, reqHash);
       if ("conflict" in k) throw new Problem(409, "IDEMPOTENCY_CONFLICT", "That Idempotency-Key was used for a different request");
       if ("replay" in k) return k.replay;
@@ -52,7 +52,7 @@ export function registerScripts(app: FastifyInstance, ctx: Ctx) {
     const v = (req.body as { version?: number })?.version;
     if (!Number.isInteger(v)) throw new Problem(422, "INVALID", "version is required");
     const out = await withTenant(ctx.pool, s.tenantId, async (c) => {
-      await authorize(req, c, s, ["owner", "director"]);
+      await authorizeProject(req, c, s, ["owner", "director"], { project: id });
       const old = await c.query(
         `SELECT sv.body FROM script_versions sv JOIN scripts s ON s.id=sv.script_id WHERE s.project_id=$1 AND sv.revision=$2`, [id, v]);
       if (!old.rows[0]) throw new Problem(404, "NOT_FOUND", "That version does not exist");
