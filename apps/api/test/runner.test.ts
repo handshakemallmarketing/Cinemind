@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { JobRunner } from "../src/runner";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 describe("the background runner", () => {
   it("never runs more than its cap at once, and keeps order", async () => {

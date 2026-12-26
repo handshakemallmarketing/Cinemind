@@ -13,7 +13,7 @@ export const MAX_IMPORT_CHARS = 600_000;
 const SCENARIOS: DraftScenario[] = ["succeed", "malformed", "too_big", "zero_scenes", "fail_once", "always_fail", "lose_result"];
 
 export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
-  const writer = new SimulatedWriter();
+  const writer = new SimulatedWriter(new Map(), ctx.writerDelayMs ?? 0);
   const enabled = async (c: Parameters<typeof hasScenes>[0]) => (await c.query("SELECT screenplay_drafting FROM tenant_features")).rows[0]?.screenplay_drafting === true;
 
   // Only an owner switches drafting on or off for the company.
@@ -48,7 +48,7 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
         enabled: await enabled(c), can_draft: role === "owner" || role === "editor", can_switch: role === "owner",
         provider: writer.id, provider_label: "Simulated writer (not a real AI)", simulated: true, sends: [...SENT_FIELDS],
         script_revision: script?.revision ?? null, quote_micros: quote, ceiling_available_micros: (await exposure(c)).available,
-        has_scenes: scenes, blocked_reason: blocked,
+        has_scenes: scenes, blocked_reason: blocked, active: await activeJob(c, "screenplay_drafts", id),
       };
     });
   });
@@ -68,8 +68,9 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
       if (!(await enabled(c))) throw new Problem(403, "DRAFTING_OFF", "Screenplay drafting is switched off for this company", "An owner can switch it on.");
       return startDraft(c, s.tenantId, s.principalId, id, { key, scriptVersionId: body.script_version_id as string | undefined, scenario }, writer);
     });
-    if (!made.replay) await runDraft(ctx.pool, s.tenantId, made.id, writer);
-    return reply.code(made.replay ? 200 : 201).send(await readDraft(ctx, s.tenantId, made.id));
+    // Behind the reply when a runner is set: the person gets the queued job at once and the page follows it.
+    if (!made.replay) { if (ctx.runner) ctx.runner.submit(() => runDraft(ctx.pool, s.tenantId, made.id, writer)); else await runDraft(ctx.pool, s.tenantId, made.id, writer); }
+    return reply.code(made.replay ? 200 : ctx.runner ? 202 : 201).send(await readDraft(ctx, s.tenantId, made.id));
   });
 
   // The small extra: the same request a writer would get, as text to use in any tool the person already has.
@@ -139,4 +140,10 @@ async function readDraft(ctx: Ctx, tenantId: string, id: string) {
     return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: true, last_error: r.last_error, attempts: r.attempts,
       quote_micros: r.quote_micros === null ? null : micros(r.quote_micros, "The quote"), result_revision_no: r.result_revision_no };
   });
+}
+
+// The film's newest job that is still queued or running, so a page that was left and reopened can follow it.
+export async function activeJob(c: import("pg").PoolClient, table: "screenplay_drafts" | "shot_suggestions", projectId: string) {
+  const r = (await c.query(`SELECT id, status FROM ${table} WHERE project_id=$1 AND status IN ('queued','running') ORDER BY created_at DESC LIMIT 1`, [projectId])).rows[0];
+  return r ? { id: r.id as string, status: r.status as "queued" | "running" } : null;
 }

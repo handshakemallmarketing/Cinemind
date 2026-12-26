@@ -6,7 +6,9 @@ import { Problem } from "../problem";
 import { checkKey, storeKey, sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
 
-export type Ctx = { pool: Pool; allowTestSessions: boolean };
+import type { JobRunner } from "../runner";
+// `runner` is set only when drafts and suggestions run behind the reply. `writerDelayMs` is a test lever for the stand-in writer.
+export type Ctx = { pool: Pool; allowTestSessions: boolean; runner?: JobRunner | null; writerDelayMs?: number };
 export type Role = "owner" | "director" | "editor";
 
 type Member = { role: Role; scope: "all" | "assigned" };

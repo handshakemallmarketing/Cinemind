@@ -5,13 +5,14 @@ import { exposure, micros } from "../gateway/budget";
 import { SimulatedShotWriter, type SuggestScenario } from "../suggesting/provider";
 import { buildSuggestRequest, SUGGEST_SENT_FIELDS } from "../suggesting/request";
 import { cancelSuggestion, runSuggestion, scenesWithoutShots, startSuggestion, sweepStaleSuggestions } from "../suggesting/runner";
+import { activeJob } from "./drafting";
 import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
 
 const isUuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const SCENARIOS: SuggestScenario[] = ["succeed", "malformed", "too_big", "zero_shots", "fail_once", "always_fail", "lose_result"];
 
 export function registerSuggesting(app: FastifyInstance, ctx: Ctx) {
-  const writer = new SimulatedShotWriter();
+  const writer = new SimulatedShotWriter(new Map(), ctx.writerDelayMs ?? 0);
   const enabled = async (c: Parameters<typeof scenesWithoutShots>[0]) => (await c.query("SELECT shot_suggestions FROM tenant_features")).rows[0]?.shot_suggestions === true;
 
   // Only an owner switches shot suggestions on or off for the company.
@@ -44,6 +45,7 @@ export function registerSuggesting(app: FastifyInstance, ctx: Ctx) {
         enabled: await enabled(c), can_suggest: true, can_switch: role === "owner",
         provider: writer.id, provider_label: "Simulated writer (not a real AI)", simulated: true, sends: [...SUGGEST_SENT_FIELDS],
         scene_count: scenes.length, quote_micros: quote, ceiling_available_micros: (await exposure(c)).available, blocked_reason: blocked,
+        active: await activeJob(c, "shot_suggestions", id),
       };
     });
   });
@@ -62,8 +64,8 @@ export function registerSuggesting(app: FastifyInstance, ctx: Ctx) {
       if (!(await enabled(c))) throw new Problem(403, "SUGGESTING_OFF", "Shot suggestions are switched off for this company", "An owner can switch them on.");
       return startSuggestion(c, s.tenantId, s.principalId, id, { key, scenario }, writer);
     });
-    if (!made.replay) await runSuggestion(ctx.pool, s.tenantId, made.id, writer);
-    return reply.code(made.replay ? 200 : 201).send(await readSuggestion(ctx, s.tenantId, made.id));
+    if (!made.replay) { if (ctx.runner) ctx.runner.submit(() => runSuggestion(ctx.pool, s.tenantId, made.id, writer)); else await runSuggestion(ctx.pool, s.tenantId, made.id, writer); }
+    return reply.code(made.replay ? 200 : ctx.runner ? 202 : 201).send(await readSuggestion(ctx, s.tenantId, made.id));
   });
 
   app.get("/v1/shots/suggestions/:id", async (req) => {

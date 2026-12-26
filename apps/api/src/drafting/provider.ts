@@ -33,11 +33,13 @@ export class SimulatedWriter implements TextProvider {
   id = "simulated_writer" as const;
   runs = 0;
   // The writer's own memory of what it has answered. Pass one map to two instances to model a restart.
-  constructor(private memory: Map<string, unknown> = new Map()) {}
+  // `delayMs` makes the stand-in as slow as a real writer would be. Tests only: it proves a reply does not wait for the writer.
+  constructor(private memory: Map<string, unknown> = new Map(), private delayMs = 0) {}
   quote(r: DraftRequest) { return typeof r.script_text === "string" && r.script_text.length ? Math.ceil(r.script_text.length / 4) * 10 : null; }
   forget(key: string) { this.memory.delete(key); }
   lookup(key: string): WriterState { return this.memory.has(key) ? "done" : "none"; }
   async write(key: string, r: DraftRequest, scenario: DraftScenario, attempt: number): Promise<unknown> {
+    if (this.delayMs) await new Promise((res) => setTimeout(res, this.delayMs));
     if (this.memory.has(key)) {
       if (scenario === "lose_result" && attempt === 1) throw new Error("The simulated writer lost its answer");
       return this.memory.get(key);

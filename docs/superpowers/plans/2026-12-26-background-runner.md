@@ -92,3 +92,8 @@
 
 - Spec coverage: reply at once (Task 2); progress and rejoin (Tasks 2, 3); same charges and marks (Task 2 tests); cut-off stop unchanged (existing tests stay green); cap, drain, cancel (Tasks 1, 2); option off by default so existing tests stay (Task 2); docs (Task 4).
 - No migration, so no staging step beyond a redeploy.
+
+## Rulings made while building
+
+- **Task 2, the slow writer.** The plan said a new `slow` scenario. Scenarios are stored in a database column with a fixed list of allowed values, so a new one needs a migration, which the plan rules out. Instead the stand-in writers take an optional delay, set only through a server test option (`simulatedWriterDelayMs`, ignored unless test sign-in is on). Cost if wrong: none for the real server; tests set the delay per server instead of per request.
+- **Task 2, double start.** The "run twice" break was not repeated: the atomic queued-to-running step is older code already covered by the drafting and suggesting suites. The new tests cover the same key twice instead.

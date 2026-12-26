@@ -35,12 +35,12 @@ export class JobRunner {
     while (!this.closed && this.running < this.cap && this.waitingRuns.length) {
       const run = this.waitingRuns.shift()!;
       this.running++;
-      const p: Promise<void> = (async () => {
+      const job = (async () => {
         try { await run(); }
         // The reason is never printed: a job's error can carry the person's text.
         catch { console.error("A background run stopped with an error."); }
-        finally { this.running--; this.inFlight.delete(p); this.pump(); this.release(); }
       })();
+      const p: Promise<void> = job.finally(() => { this.running--; this.inFlight.delete(p); this.pump(); this.release(); });
       this.inFlight.add(p);
     }
   }
