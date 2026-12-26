@@ -4,7 +4,7 @@ import { freshDb } from "../../../packages/db/test/helpers";
 import { withTenant } from "../../../packages/db/src/withTenant";
 import { buildServer } from "../src/server";
 import { exposure, reserve } from "../src/gateway/budget";
-import { startDraft, runDraft } from "../src/drafting/runner";
+import { startDraft, runDraft, REASON } from "../src/drafting/runner";
 import { SimulatedWriter } from "../src/drafting/provider";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>;
@@ -254,3 +254,66 @@ describe("screenplay drafting", () => {
     void reserve;
   });
 });
+
+describe("a draft that was cut off", () => {
+  const stale = (id: string, minutes = 30) => owner.query("UPDATE screenplay_drafts SET status='running', created_at = now() - make_interval(mins => $2) WHERE id=$1", [id, minutes]);
+  const row = async (id: string) => (await owner.query("SELECT status, last_error, finished_at FROM screenplay_drafts WHERE id=$1", [id])).rows[0];
+
+  it("is stopped and its reserved spend given back the next time anyone starts a draft", async () => {
+    await switchOn();
+    const before = await spend();
+    const f0 = await film();
+    const made = await withTenant(app, A, (c) => startDraft(c, A, OWN, f0, { key: key() }, new SimulatedWriter()));
+    await stale(made.id);
+    expect((await spend()).reserved).toBeGreaterThan(before.reserved);
+    expect((await draft(await film())).statusCode).toBe(201);
+    const r = await row(made.id);
+    expect(r.status).toBe("failed");
+    expect(r.last_error).toBe(REASON.stale);
+    expect(r.finished_at).not.toBeNull();
+    // Only the new, finished draft's charge remains: the stopped one cost nothing.
+    expect((await spend()).reserved).toBe(before.reserved);
+    expect(await count("SELECT count(*) n FROM draft_spend_entries WHERE draft_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(0);
+  });
+
+  it("is also stopped when someone only looks at the drafting box, so the figure shown is right", async () => {
+    await switchOn();
+    const f = await film();
+    const made = await withTenant(app, A, (c) => startDraft(c, A, OWN, f, { key: key() }, new SimulatedWriter()));
+    await stale(made.id);
+    const held = (await spend()).reserved;
+    await call("GET", `/v1/projects/${f}/screenplay/drafting`, OWN);
+    expect((await row(made.id)).status).toBe("failed");
+    expect((await spend()).reserved).toBeLessThan(held);
+  });
+
+  it("leaves a draft that is still recent alone", async () => {
+    await switchOn();
+    const f0 = await film();
+    const made = await withTenant(app, A, (c) => startDraft(c, A, OWN, f0, { key: key() }, new SimulatedWriter()));
+    await stale(made.id, 2);
+    await draft(await film());
+    expect((await row(made.id)).status).toBe("running");
+  });
+
+  it("saves nothing and charges nothing if the writer answers after the draft was stopped", async () => {
+    await switchOn();
+    const f = await film();
+    let answer!: () => void;
+    const slow = new SimulatedWriter();
+    const real = slow.write.bind(slow);
+    slow.write = async (...a: Parameters<typeof real>) => { await new Promise<void>((res) => { answer = res; }); return real(...a); };
+    const made = await withTenant(app, A, (c) => startDraft(c, A, OWN, f, { key: key() }, slow));
+    const running = runDraft(app, A, made.id, slow);
+    for (let i = 0; i < 50 && !answer; i++) await new Promise((r) => setTimeout(r, 20));
+    await stale(made.id);
+    await draft(await film());
+    expect((await row(made.id)).status).toBe("failed");
+    answer();
+    await running;
+    expect((await row(made.id)).status).toBe("failed");
+    expect(await count("SELECT count(*) n FROM screenplay_revisions WHERE project_id=$1", [f])).toBe(0);
+    expect(await count("SELECT count(*) n FROM draft_spend_entries WHERE draft_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(0);
+  });
+});
+

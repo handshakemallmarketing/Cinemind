@@ -7,6 +7,7 @@ import { latestElements, writeRevision } from "../screenplay";
 import type { DraftScenario, TextProvider } from "./provider";
 import { buildDraftRequest, checkDraftOutput, requestHash } from "./request";
 
+class StoppedEarly extends Error {}
 export const MAX_ATTEMPTS = 3;
 // The only reasons a draft can give. They are fixed sentences: a writer's reply or the script's own words never reach an error.
 export const REASON = {
@@ -14,7 +15,22 @@ export const REASON = {
   output: "The writer's answer was not a usable screenplay, so nothing was saved and nothing was charged.",
   changed: "The screenplay changed while drafting, so nothing was saved and nothing was charged.",
   save: "The draft could not be saved, so nothing was saved and nothing was charged.",
+  stale: "The draft did not finish, for example because the server restarted, so it was stopped. Nothing was saved and nothing was charged.",
 } as const;
+
+// A draft is answered inside one request, so one still open after this long was cut off. Its reserved spend is given back here
+// rather than held for ever. A real writer that is allowed to take longer must raise this first.
+export const STALE_AFTER_MINUTES = 15;
+
+// Stops drafts that were cut off and gives back what they had reserved. Safe to repeat. Runs in the caller's transaction, so it
+// is called wherever the spend figure matters: before a draft reserves, and before the ceiling is shown.
+export async function sweepStaleDrafts(c: PoolClient): Promise<number> {
+  const r = await c.query(
+    "UPDATE screenplay_drafts SET status='failed', last_error=$2, finished_at=now() WHERE status IN ('queued','running') AND created_at < now() - make_interval(mins => $1) RETURNING id",
+    [STALE_AFTER_MINUTES, REASON.stale]);
+  for (const row of r.rows) await settle(c, row.id as string, 0, "draft");
+  return r.rowCount ?? 0;
+}
 
 export async function latestScript(c: PoolClient, projectId: string, versionId?: string) {
   const r = await c.query(
@@ -31,6 +47,7 @@ export type StartOpts = { key: string; scriptVersionId?: string; scenario?: Draf
 // One transaction: check, price, reserve and record. If anything refuses, nothing at all is written.
 export async function startDraft(c: PoolClient, tenantId: string, principal: string, projectId: string, o: StartOpts, writer: TextProvider): Promise<{ id: string; status: string; replay: boolean }> {
   await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`draft-start:${tenantId}:${o.key}`]);
+  await sweepStaleDrafts(c);
   const script = await latestScript(c, projectId, o.scriptVersionId);
   if (!script) throw new Problem(422, "SCRIPT_EMPTY", "This film has no script text to draft from", "Save a script first, then ask for a draft.");
   const req = buildDraftRequest(script.body);
@@ -81,6 +98,9 @@ export async function runDraft(pool: Pool, tenantId: string, draftId: string, wr
     if (!checked.ok) return await failDraft(pool, tenantId, draftId, "output");
     try {
       await withTenant(pool, tenantId, async (c) => {
+        // If the draft was stopped as cut off while the writer was still working, its answer arrives too late: nothing is saved.
+        const now = (await c.query("SELECT status FROM screenplay_drafts WHERE id=$1 FOR UPDATE", [draftId])).rows[0]?.status;
+        if (now !== "running") throw new StoppedEarly();
         const rev = await writeRevision(c, tenantId, d.created_by, d.project_id, checked.doc, {
           source: "ai_draft",
           meta: { draft_id: draftId, provider: writer.id, simulated: true, instruction_version: d.instruction_version, script_version_id: d.script_version_id, script_revision: d.script_revision },
@@ -89,6 +109,7 @@ export async function runDraft(pool: Pool, tenantId: string, draftId: string, wr
         await c.query("UPDATE screenplay_drafts SET status='succeeded', result_revision_id=$2, finished_at=now() WHERE id=$1", [draftId, rev.revision_id]);
       });
     } catch (e) {
+      if (e instanceof StoppedEarly) return;
       if (e instanceof Problem && e.code === "REVISION_CONFLICT") return await failDraft(pool, tenantId, draftId, "changed");
       await failDraft(pool, tenantId, draftId, "save");
       if (!(e instanceof Problem)) throw e;

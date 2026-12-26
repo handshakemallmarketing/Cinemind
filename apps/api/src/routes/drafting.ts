@@ -4,7 +4,7 @@ import { Problem } from "../problem";
 import { exposure, micros } from "../gateway/budget";
 import { SimulatedWriter, type DraftScenario } from "../drafting/provider";
 import { buildDraftRequest, requestAsText, SENT_FIELDS } from "../drafting/request";
-import { cancelDraft, currentRevision, hasScenes, latestScript, runDraft, startDraft } from "../drafting/runner";
+import { cancelDraft, currentRevision, hasScenes, latestScript, runDraft, startDraft, sweepStaleDrafts } from "../drafting/runner";
 import { validateDoc, writeRevision } from "../screenplay";
 import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
 
@@ -37,6 +37,7 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
     return withTenant(ctx.pool, s.tenantId, async (c) => {
       const role = await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      await sweepStaleDrafts(c); // so the ceiling shown does not include spend held by a draft that was cut off
       const script = await latestScript(c, id);
       let quote: number | null = null, blocked: string | null = null;
       if (!script) blocked = "This film has no script text to draft from.";
