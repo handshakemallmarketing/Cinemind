@@ -5,10 +5,11 @@ import { plural, short, timecode } from "../../../../components/format";
 import { useLoad } from "../../../../components/useLoad";
 import { JobChip, type Job } from "../../../../components/JobChip";
 import { AddShot, EditShot, MoveShot } from "../../../../components/ShotEdit";
+import { SuggestPanel } from "../../../../components/SuggestPanel";
 import type { Screenplay } from "../../../../components/types";
 
 type Take = { id: string; take_no: number; status: string; job: Job | null };
-type Shot = { shot_id: string; scene_id: string; position: number; version_no: number; duration_frames: number | null; spec: { revision: number; narrative_purpose: string | null; framing: { shot_size?: string; angle?: string; movement?: string } | null } | null; takes: Take[] };
+type Shot = { shot_id: string; scene_id: string; position: number; version_no: number; duration_frames: number | null; instructions?: string; suggested?: boolean; spec: { revision: number; narrative_purpose: string | null; framing: { shot_size?: string; angle?: string; movement?: string } | null } | null; takes: Take[] };
 
 export default function ShotsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -49,6 +50,7 @@ export default function ShotsPage({ params }: { params: Promise<{ id: string }> 
           {startErr && <div className="error" role="alert">{startErr}</div>}
         </section>
       )}
+      <SuggestPanel projectId={id} shotCount={data?.board.shots.length ?? -1} onDone={(n) => { setNote(n); reload(); }} />
       {running && <p className="note" role="status">Some jobs are still running. This list updates by itself. <button className="quiet" onClick={reload}>Refresh now</button></p>}
       {error && <div className="error" role="alert">The shots could not be loaded. {error} <button className="quiet" onClick={reload}>Try again</button></div>}
       {loading && !data && <p role="status">Loading the shots</p>}
@@ -67,7 +69,7 @@ export default function ShotsPage({ params }: { params: Promise<{ id: string }> 
                   <tr key={s.shot_id}>
                     <th scope="row">Shot {i + 1}<br /><span className="note mono">{short(s.shot_id)}</span></th>
                     <td className="mono">{s.duration_frames ? <>{timecode(s.duration_frames)}<br />{plural(s.duration_frames, "frame")}</> : "Not set"}</td>
-                    <td>{s.spec ? <>{s.spec.narrative_purpose ?? "No purpose written"}<br /><span className="note">{[s.spec.framing?.shot_size, s.spec.framing?.angle, s.spec.framing?.movement].filter(Boolean).join(", ").replace(/_/g, " ")}</span></> : <span className="note">No specification yet</span>}</td>
+                    <td>{s.spec ? <>{s.spec.narrative_purpose ?? "No purpose written"}<br /><span className="note">{[s.spec.framing?.shot_size, s.spec.framing?.angle, s.spec.framing?.movement].filter(Boolean).join(", ").replace(/_/g, " ")}</span></> : <>{s.instructions ? <>{s.instructions.slice(0, 300)}<br /></> : null}<span className="note">No specification yet</span></>}{s.suggested && <><br /><span className="chip">Suggested, not reviewed</span></>}</td>
                     <td>{s.takes.length === 0 ? <span className="note">No takes yet</span> : <div className="takes">{s.takes.map((t) => <span key={t.id}>Take {t.take_no} <JobChip job={t.job} /></span>)}</div>}</td>
                   <td><EditShot shotId={s.shot_id} label={`${sc.heading}, shot ${i + 1}`} versionNo={s.version_no} frames={s.duration_frames} onDone={(n) => { setNote(n); reload(); }} /><MoveShot shotId={s.shot_id} label={`${sc.heading}, shot ${i + 1}`} sceneId={s.scene_id} scenes={scenes} onDone={(n) => { setNote(n); reload(); }} /></td>
                   </tr>
