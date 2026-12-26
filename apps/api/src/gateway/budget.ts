@@ -11,8 +11,8 @@ export const micros = (v: unknown, what: string): number => {
 };
 
 // Which ledger an entry belongs to. Callers pass a name, never a table, so no input can reach the SQL.
-export type Ledger = "gen" | "draft";
-const LEDGERS: Record<Ledger, { table: string; id: string }> = { gen: { table: "spend_entries", id: "job_id" }, draft: { table: "draft_spend_entries", id: "draft_id" } };
+export type Ledger = "gen" | "draft" | "suggest";
+const LEDGERS: Record<Ledger, { table: string; id: string }> = { gen: { table: "spend_entries", id: "job_id" }, draft: { table: "draft_spend_entries", id: "draft_id" }, suggest: { table: "suggestion_spend_entries", id: "suggestion_id" } };
 
 export type Exposure = { ceiling: number; committed: number; reserved: number; available: number };
 
@@ -20,7 +20,7 @@ export type Exposure = { ceiling: number; committed: number; reserved: number; a
 // A reservation stays open until its job is settled, so an unresolved job keeps counting.
 export async function exposure(c: PoolClient): Promise<Exposure> {
   const ceiling = micros((await c.query("SELECT COALESCE((SELECT ceiling_micros FROM spend_ceilings LIMIT 1), 0)::text AS v")).rows[0].v, "The spend ceiling");
-  // Video jobs and screenplay drafts spend from the same ceiling, so both ledgers are read together.
+  // Video jobs, screenplay drafts and shot suggestions spend from the same ceiling, so all three ledgers are read together.
   const r = (await c.query(
     `SELECT COALESCE(sum(chg),0)::text AS committed, COALESCE(sum(GREATEST(res - rel - LEAST(chg, res), 0)),0)::text AS reserved FROM (
        SELECT id,
@@ -28,7 +28,8 @@ export async function exposure(c: PoolClient): Promise<Exposure> {
          COALESCE(sum(amount_micros) FILTER (WHERE kind='release'),0) AS rel,
          COALESCE(sum(amount_micros) FILTER (WHERE kind='charge'),0) AS chg
        FROM (SELECT job_id AS id, kind, amount_micros FROM spend_entries
-             UNION ALL SELECT draft_id AS id, kind, amount_micros FROM draft_spend_entries) both_ledgers GROUP BY id) j`)).rows[0];
+             UNION ALL SELECT draft_id AS id, kind, amount_micros FROM draft_spend_entries
+             UNION ALL SELECT suggestion_id AS id, kind, amount_micros FROM suggestion_spend_entries) all_ledgers GROUP BY id) j`)).rows[0];
   const committed = micros(r.committed, "Committed spend"), reserved = micros(r.reserved, "Reserved spend");
   return { ceiling, committed, reserved, available: Math.max(ceiling - committed - reserved, 0) };
 }
