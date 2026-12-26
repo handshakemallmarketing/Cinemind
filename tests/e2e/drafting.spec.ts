@@ -33,7 +33,8 @@ async function serve(page: Page, S: St) {
     S.posts.push({ headers: r.request().headers(), url: r.request().url() });
     if (S.delayMs) await new Promise((res) => setTimeout(res, S.delayMs));
     const a = S.draftReply();
-    if (a.status < 300) { S.scenes = 2; S.source = "ai_draft"; S.spent = 1500; }
+    // A failed draft answers 201 with status "failed" and must leave the film as it was.
+    if (a.status < 300 && (a.body as { status?: string }).status !== "failed") { S.scenes = 2; S.source = "ai_draft"; S.spent = 1500; }
     return json(r, a.body, a.status);
   });
   await page.route(`**/api/v1/projects/${PID}/screenplay/request-text`, (r) => json(r, { text: "Turn the script into a screenplay.\n\nScript:\nINT. KITCHEN" }));

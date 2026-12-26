@@ -35,7 +35,8 @@ async function serve(page: Page, S: St) {
     S.posts.push({ headers: r.request().headers() });
     if (S.delayMs) await new Promise((res) => setTimeout(res, S.delayMs));
     const a = S.reply();
-    if (a.status < 300) {
+    // Only a finished suggestion adds shots. A failed one answers 201 with status "failed" and must leave the film as it was.
+    if (a.status < 300 && (a.body as { status?: string }).status === "succeeded") {
       S.shots = [0, 1].map((i) => ({ shot_id: `sh${i}`, scene_id: `s${i}`, position: 1, version_no: 1, duration_frames: 120, suggested: true, spec: null, takes: [],
         instructions: "Wide, eye level, static. Someone acts." }));
       S.spent = 1500;
