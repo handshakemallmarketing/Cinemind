@@ -45,6 +45,7 @@ describe("checking a writer's answer", () => {
     expect(ok({ scenes: [{ scene_id: S1, shots: [shot()] }] })).toBe(false); // a scene asked about is missing
     expect(ok({ scenes: [{ scene_id: S1, shots: [shot()] }, { scene_id: S2, shots: [shot()] }, { scene_id: "33333333-3333-4333-8333-333333333333", shots: [shot()] }] })).toBe(false); // one that was not asked about
     expect(ok({ scenes: [{ scene_id: S1, shots: [shot()] }, { scene_id: S1, shots: [shot()] }] })).toBe(false);
+    expect(ok({ scenes: [{ scene_id: S1, shots: [shot()] }, { scene_id: "33333333-3333-4333-8333-333333333333", shots: [shot()] }] })).toBe(false); // the right number of scenes, but one is not the one asked about
   });
   it("holds each shot to its limits", () => {
     expect(ok(answer([]))).toBe(false);

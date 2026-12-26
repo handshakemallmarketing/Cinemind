@@ -112,6 +112,10 @@ export async function runSuggestion(pool: Pool, tenantId: string, id: string, wr
         // If it was stopped as cut off while the writer was still working, its answer arrives too late: nothing is saved.
         const now = (await c.query("SELECT status FROM shot_suggestions WHERE id=$1 FOR UPDATE", [id])).rows[0]?.status;
         if (now !== "running") throw new StoppedEarly();
+        // Wait for anyone adding a shot to these scenes right now (the same per-scene lock a new shot takes, in a fixed order so two
+        // runs cannot wait on each other), and for starter shots on this film, so the check below is still true when the shots are saved.
+        await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`starter-shots:${row.project_id}`]);
+        for (const sid of [...new Set(checked.shots.map((x) => x.scene_id))].sort()) await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`scene:${sid}`]);
         // A scene that gained a shot while the writer worked is left alone: suggestions never add to a scene a person has started.
         const taken = new Set((await c.query("SELECT DISTINCT scene_id FROM shots WHERE scene_id = ANY($1::uuid[])", [askedIds])).rows.map((r) => r.scene_id as string));
         const keep = checked.shots.filter((s) => !taken.has(s.scene_id));
