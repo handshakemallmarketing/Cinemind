@@ -2,6 +2,8 @@ import { ANGLES, MOVEMENTS, SHOT_SIZES } from "../shot-spec";
 import { MAX_SHOTS_PER_SCENE, textLength, type SuggestRequest } from "./request";
 
 export type SuggestScenario = "succeed" | "malformed" | "too_big" | "zero_shots" | "fail_once" | "always_fail" | "lose_result";
+// Thrown by a writer only when the request certainly never left, so trying again cannot cost anything. Any other failure may have been sent.
+export class NotSent extends Error {}
 export type WriterState = "none" | "done";
 
 // A writer of shot suggestions. Only the stand-in exists: no company is connected and nothing leaves this machine.
@@ -43,7 +45,7 @@ export class SimulatedShotWriter implements ShotWriter {
       return this.memory.get(key);
     }
     this.runs++;
-    if (scenario === "always_fail" || (scenario === "fail_once" && attempt === 1)) throw new Error("The simulated writer failed");
+    if (scenario === "always_fail" || (scenario === "fail_once" && attempt === 1)) throw new NotSent("The simulated writer could not be reached");
     let out: unknown;
     if (scenario === "malformed") out = { scenes: "not a list" };
     else if (scenario === "zero_shots") out = { scenes: r.scenes.map((s) => ({ scene_id: s.scene_id, shots: [] })) };

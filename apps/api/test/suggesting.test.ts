@@ -155,7 +155,7 @@ describe("suggested shots", () => {
     expect((await call("POST", `/v1/projects/${id}/shots/suggestions`, OWN, {})).statusCode).toBe(422);
   });
 
-  it("an answer that is not usable saves nothing and charges nothing, for each way it can be wrong", async () => {
+  it("an answer that is not usable saves nothing and counts the estimate; a writer never reached charges nothing", async () => {
     await switchOn();
     for (const scenario of ["malformed", "too_big", "zero_shots", "always_fail"]) {
       const id = await film();
@@ -163,24 +163,26 @@ describe("suggested shots", () => {
       const r = await suggest(id, OWN, { scenario });
       expect(r.statusCode, scenario).toBe(201);
       expect(r.json().status, scenario).toBe("failed");
-      expect(r.json().last_error, scenario).toMatch(/nothing was charged/);
+      // The writer answered (so the estimate is counted) except when it was never reached (so nothing is charged).
+      expect(r.json().last_error, scenario).toMatch(scenario === "always_fail" ? /nothing was charged/ : /counted as spent/);
       expect(await board(id), scenario).toHaveLength(0);
       const after = await spend();
-      expect(after.committed, scenario).toBe(before.committed);
+      expect(after.committed, scenario).toBe(before.committed + (scenario === "always_fail" ? 0 : Number(r.json().quote_micros)));
       expect(after.reserved, scenario).toBe(before.reserved);
     }
   });
 
-  it("a writer that fails once, or loses its answer, is tried again and still charges once", async () => {
+  it("a writer that refuses once is tried again and charges once; one that loses its answer is never asked again", async () => {
     await switchOn();
-    for (const scenario of ["fail_once", "lose_result"]) {
-      const id = await film();
-      const r = await suggest(id, OWN, { scenario });
-      expect(r.json().status, scenario).toBe("succeeded");
-      expect(r.json().attempts, scenario).toBe(2);
-      expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge'", [r.json().id])).toBe(1);
-      expect(await board(id)).toHaveLength(3);
-    }
+    const id = await film();
+    const r = await suggest(id, OWN, { scenario: "fail_once" });
+    expect(r.json().status).toBe("succeeded");
+    expect(r.json().attempts).toBe(2);
+    expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge'", [r.json().id])).toBe(1);
+    expect(await board(id)).toHaveLength(3);
+    const lost = (await suggest(await film(), OWN, { scenario: "lose_result" })).json();
+    expect(lost).toMatchObject({ status: "failed", attempts: 1, outcome_unknown: true });
+    expect(lost.last_error).toBe(REASON.unknown);
   });
 
   it("a scene that gains a shot by hand while the writer works is skipped, never added to", async () => {
@@ -197,7 +199,7 @@ describe("suggested shots", () => {
     expect(shots.filter((s) => s.scene_id === first)[0]!.suggested).toBe(false);
   });
 
-  it("if every scene gained shots meanwhile, nothing is saved and nothing is charged", async () => {
+  it("if every scene gained shots meanwhile, nothing is saved but the estimate is counted because the writer was asked", async () => {
     await switchOn();
     const id = await film();
     const writer = new SimulatedShotWriter();
@@ -208,7 +210,7 @@ describe("suggested shots", () => {
     expect(row.status).toBe("failed");
     expect(row.last_error).toBe(REASON.changed);
     expect(await count("SELECT count(*) n FROM suggested_shots WHERE suggestion_id=$1", [made.id])).toBe(0);
-    expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(0);
+    expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(1);
   });
 
   it("an edit to a suggested shot takes the mark off", async () => {
@@ -301,7 +303,7 @@ describe("a suggestion that was cut off", () => {
     expect((await spend()).reserved).toBe(before.reserved);
   });
 
-  it("a late answer from the writer after the stop saves nothing and charges nothing", async () => {
+  it("a late answer from the writer after the stop saves nothing; the estimate was counted once, when it was stopped as sent", async () => {
     await switchOn();
     const id = await film();
     const writer = new SimulatedShotWriter();
@@ -312,7 +314,8 @@ describe("a suggestion that was cut off", () => {
     await runSuggestion(app, A, made.id, slow as unknown as SimulatedShotWriter);
     expect((await row(made.id)).status).toBe("failed");
     expect(await board(id)).toHaveLength(0);
-    expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(0);
+    expect((await row(made.id)).last_error).toBe(REASON.staleSent);
+    expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(1);
   });
 });
 

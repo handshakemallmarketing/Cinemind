@@ -90,11 +90,11 @@ export function registerSuggesting(app: FastifyInstance, ctx: Ctx) {
 async function readSuggestion(ctx: Ctx, tenantId: string, id: string) {
   return withTenant(ctx.pool, tenantId, async (c) => {
     const r = (await c.query(
-      `SELECT d.id, d.project_id, d.status, d.provider, d.last_error, d.quote_micros, d.attempts,
+      `SELECT d.id, d.project_id, d.status, d.provider, d.last_error, d.quote_micros, d.attempts, d.outcome_unknown,
               (SELECT count(*) FROM suggested_shots ss WHERE ss.suggestion_id=d.id)::int AS shots_added
          FROM shot_suggestions d WHERE d.id=$1`, [id])).rows[0];
     if (!r) throw new Problem(404, "NOT_FOUND", "Suggestion not found");
-    return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: true, last_error: r.last_error, attempts: r.attempts,
+    return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: true, last_error: r.last_error, attempts: r.attempts, outcome_unknown: r.outcome_unknown,
       quote_micros: r.quote_micros === null ? null : micros(r.quote_micros, "The quote"), shots_added: r.shots_added };
   });
 }
