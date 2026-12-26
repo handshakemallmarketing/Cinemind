@@ -6,6 +6,7 @@ import { buildServer } from "../src/server";
 import { exposure } from "../src/gateway/budget";
 import { startSuggestion, runSuggestion, REASON } from "../src/suggesting/runner";
 import { SimulatedShotWriter } from "../src/suggesting/provider";
+import { insertShot } from "../src/routes/shots";
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string;
 const OWN = "00000000-0000-0000-0000-0000000000a1", ED = "00000000-0000-0000-0000-0000000000a2", DIR = "00000000-0000-0000-0000-0000000000a3", OB = "00000000-0000-0000-0000-0000000000b1";
@@ -312,5 +313,29 @@ describe("a suggestion that was cut off", () => {
     expect((await row(made.id)).status).toBe("failed");
     expect(await board(id)).toHaveLength(0);
     expect(await count("SELECT count(*) n FROM suggestion_spend_entries WHERE suggestion_id=$1 AND kind='charge' AND amount_micros>0", [made.id])).toBe(0);
+  });
+});
+
+describe("a shot added by hand at the very moment the suggestion is saved", () => {
+  it("is waited for, and the scene is then skipped rather than added to", async () => {
+    await switchOn();
+    const id = await film();
+    const writer = new SimulatedShotWriter();
+    const made = await withTenant(app, A, (c) => startSuggestion(c, A, OWN, id, { key: key() }, writer));
+    const [first, second] = await sceneIds(id);
+    let handHeld!: () => void, release!: () => void;
+    const held = new Promise<void>((r) => { handHeld = r; });
+    const letGo = new Promise<void>((r) => { release = r; });
+    // A person's shot is half-way in: inserted, holding the scene's lock, not yet committed.
+    const hand = withTenant(app, A, async (c) => { await insertShot(c, A, OWN, first!, 48, "By hand."); handHeld(); await letGo; });
+    await held;
+    const run = runSuggestion(app, A, made.id, writer);
+    await new Promise((r) => setTimeout(r, 400)); // the save is now waiting on the lock
+    release();
+    await hand; await run;
+    const shots = await board(id);
+    expect(shots.filter((x) => x.scene_id === first)).toHaveLength(1);
+    expect(shots.filter((x) => x.scene_id === first)[0]!.suggested).toBe(false);
+    expect(shots.filter((x) => x.scene_id === second)).toHaveLength(1);
   });
 });
