@@ -1,6 +1,6 @@
 # At-most-once sending to a writer: design
 
-Status: **waiting for the owner's approval.** Nothing here is built. No provider is enabled, no key exists and nothing real is spent. This is step 2 of `2026-12-26-real-writer-options.md`, proved with the simulated writer only.
+Status: **approved by the owner on 2026-12-26, with option A.** Nothing here is built. No provider is enabled, no key exists and nothing real is spent. This is step 2 of `2026-12-26-real-writer-options.md`, proved with the simulated writer only.
 
 ## Intent and why
 
