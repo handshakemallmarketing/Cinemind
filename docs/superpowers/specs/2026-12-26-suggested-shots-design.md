@@ -1,6 +1,6 @@
 # Suggested shots from a writer: design
 
-Status: **waiting for the owner's approval.** Nothing here is built. No provider is enabled, no key exists and nothing real is spent.
+Status: **approved by the owner on 2026-12-26.** Nothing here is built. No provider is enabled, no key exists and nothing real is spent.
 
 ## Intent and why
 
