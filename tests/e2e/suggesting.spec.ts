@@ -44,6 +44,8 @@ async function serve(page: Page, S: St) {
   });
 }
 async function scan(page: Page, what: string) {
+  // Wait for the page's own heading first, so the scan never runs against a page that has not drawn yet.
+  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
   await page.waitForFunction(() => document.getAnimations().length === 0);
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"]).analyze();
   expect(r.violations.map((v) => `${v.id}: ${v.help} ${v.nodes.slice(0, 2).map((n) => n.target.join(" ")).join(" | ")}`), `${what} has accessibility problems`).toEqual([]);
