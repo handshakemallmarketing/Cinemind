@@ -1,6 +1,6 @@
 # Background runs for drafts and suggestions: design
 
-Status: **waiting for the owner's approval.** Nothing here is built. No provider is enabled, no key exists and nothing real is spent. This is step 1 of `2026-12-26-real-writer-options.md`.
+Status: **approved by the owner on 2026-12-26.** Nothing here is built. No provider is enabled, no key exists and nothing real is spent. This is step 1 of `2026-12-26-real-writer-options.md`.
 
 ## Intent and why
 
