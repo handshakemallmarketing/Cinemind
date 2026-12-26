@@ -13,7 +13,7 @@ function frames(v: unknown): number {
 }
 
 // The shot, its first version and its place in the version graph, in the caller's transaction.
-async function insertShot(c: PoolClient, tenantId: string, principalId: string, sceneId: string, d: number, instructions: string) {
+export async function insertShot(c: PoolClient, tenantId: string, principalId: string, sceneId: string, d: number, instructions: string) {
   // One creation at a time per scene, so the position counted here is not claimed twice.
   await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`scene:${sceneId}`]);
   // The next position after the highest one, not after the count: a shot moved out of a scene leaves a gap, and counting would reuse a taken position.

@@ -17,7 +17,10 @@ export function registerBoard(app: FastifyInstance, ctx: Ctx) {
       const shots = (await c.query(
         `SELECT sh.id, sh.scene_id, sh.position,
                 (SELECT v.duration_frames FROM shot_versions v WHERE v.shot_id=sh.id ORDER BY v.version_no DESC LIMIT 1) AS duration_frames,
-                (SELECT v.version_no FROM shot_versions v WHERE v.shot_id=sh.id ORDER BY v.version_no DESC LIMIT 1) AS version_no
+                (SELECT v.version_no FROM shot_versions v WHERE v.shot_id=sh.id ORDER BY v.version_no DESC LIMIT 1) AS version_no,
+                -- A suggested shot keeps its mark only while nobody has changed it: any later version means a person has been at it.
+                (EXISTS (SELECT 1 FROM suggested_shots ss WHERE ss.shot_id=sh.id)
+                 AND (SELECT count(*) FROM shot_versions v WHERE v.shot_id=sh.id) = 1) AS suggested
            FROM shots sh JOIN scenes sc ON sc.tenant_id=sh.tenant_id AND sc.id=sh.scene_id
           WHERE sc.project_id=$1 ORDER BY sc.position, sh.position, sh.created_at`, [id])).rows;
       const specs = (await c.query("SELECT DISTINCT ON (shot_id) shot_id, id, revision, spec FROM shot_specs WHERE project_id=$1 ORDER BY shot_id, revision DESC", [id])).rows;
@@ -27,7 +30,7 @@ export function registerBoard(app: FastifyInstance, ctx: Ctx) {
         shots: shots.map((sh) => {
           const sp = specs.find((x) => x.shot_id === sh.id);
           return {
-            shot_id: sh.id, scene_id: sh.scene_id, position: sh.position, duration_frames: sh.duration_frames, version_no: sh.version_no,
+            shot_id: sh.id, scene_id: sh.scene_id, position: sh.position, duration_frames: sh.duration_frames, version_no: sh.version_no, suggested: sh.suggested,
             spec: sp ? { id: sp.id, revision: sp.revision, narrative_purpose: sp.spec?.narrative_purpose ?? null, framing: sp.spec?.framing ?? null } : null,
             takes: takes.filter((t) => t.shot_id === sh.id).map((t) => ({
               id: t.id, take_no: t.take_no, status: t.status,
