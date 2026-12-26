@@ -4,10 +4,11 @@ import { api } from "./api";
 import { useLoad } from "./useLoad";
 import { spendChanged } from "./spend";
 import { plural } from "./format";
+import { useJobPoll } from "./useJobPoll";
 
 type Info = {
   enabled: boolean; can_suggest: boolean; can_switch: boolean; provider_label: string; sends: string[]; scene_count: number;
-  quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null;
+  quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null;
 };
 type Made = { id: string; status: string; last_error: string | null; shots_added: number };
 type Failure = { message: string; detail?: string };
@@ -24,12 +25,19 @@ export function SuggestPanel({ projectId, shotCount, onDone }: { projectId: stri
   // One key per opening of the panel, so pressing twice (or retrying a lost reply) can only ever make one suggestion.
   const key = useRef(""), inFlight = useRef(false), send = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (open) send.current?.focus(); }, [open]);
+  // Suggestions are made behind the reply, so the page follows the job, and picks it up again if the person left and came back.
+  const finished = (m: Made) => { spendChanged(); setOpen(false); onDone(`Added ${plural(m.shots_added, "suggested shot")}. Check them before you rely on them.`); };
+  const stopped = (m: Made) => { reload(); setFail({ message: m.status === "cancelled" ? "The suggestion was cancelled. Nothing was charged." : m.last_error ?? "The suggestion did not finish. Nothing was charged." }); };
+  const { follow, following } = useJobPoll<Made>((id) => `/v1/shots/suggestions/${id}`, finished, stopped);
+  const activeId = info?.active?.id;
+  useEffect(() => { if (activeId) follow(activeId); }, [activeId, follow]);
+  const working = busy || following;
 
   if (error) return <section aria-labelledby="suggest-h"><h2 id="suggest-h">Suggest shots</h2><div className="error" role="alert">Shot suggestions could not be checked. {error} <button className="quiet" onClick={reload}>Try again</button></div></section>;
   if (loading && !info) return null;
   if (!info || !info.can_suggest) return null;
   // Nothing to suggest for once every scene has shots; the panel returns by itself if a scene is left without.
-  if (info.scene_count === 0 && !busy) return null;
+  if (info.scene_count === 0 && !working) return null;
 
   async function toggle(on: boolean) {
     setFail(null);
@@ -40,8 +48,8 @@ export function SuggestPanel({ projectId, shotCount, onDone }: { projectId: stri
     inFlight.current = true; setBusy(true); setFail(null);
     try {
       const m = await api<Made>(`/v1/projects/${projectId}/shots/suggestions`, { method: "POST", headers: { "idempotency-key": key.current }, body: "{}" });
-      if (m.status === "succeeded") { spendChanged(); setOpen(false); onDone(`Added ${plural(m.shots_added, "suggested shot")}. Check them before you rely on them.`); return; }
-      setFail({ message: m.last_error ?? "The suggestion did not finish. Nothing was charged." });
+      if (m.status === "queued" || m.status === "running") { follow(m.id); return; }
+      if (m.status === "succeeded") finished(m); else stopped(m);
     } catch (e) { setFail(asFailure(e)); } finally { inFlight.current = false; setBusy(false); }
   }
   const shown = (f: Failure) => <div className="error" role="alert"><p>{f.message}{f.detail ? ` ${f.detail}` : ""}</p></div>;
@@ -56,7 +64,7 @@ export function SuggestPanel({ projectId, shotCount, onDone }: { projectId: stri
         </>
       )}
       {info.enabled && info.blocked_reason && <p className="note">{info.blocked_reason}</p>}
-      {info.enabled && !info.blocked_reason && !open && (
+      {info.enabled && !info.blocked_reason && !open && !working && (
         <p><button className="act" onClick={() => { key.current = crypto.randomUUID(); setFail(null); setOpen(true); }}>Suggest shots for these scenes</button></p>
       )}
       {info.enabled && !info.blocked_reason && open && (
@@ -65,12 +73,12 @@ export function SuggestPanel({ projectId, shotCount, onDone }: { projectId: stri
           <p>Scenes: {info.scene_count}. Estimated cost: {info.quote_micros === null ? "not known" : `${info.quote_micros} micro-units`}. Spending ceiling left: {info.ceiling_available_micros} micro-units.</p>
           <p className="note">The shots are only a start. Each is marked not reviewed until you change it, and nothing is generated.</p>
           <p>
-            <button className="act" ref={send} disabled={busy || info.quote_micros === null} onClick={suggest}>Send the scenes and suggest shots</button>{" "}
-            <button className="quiet" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+            <button className="act" ref={send} disabled={working || info.quote_micros === null} onClick={suggest}>Send the scenes and suggest shots</button>{" "}
+            <button className="quiet" disabled={working} onClick={() => setOpen(false)}>Cancel</button>
           </p>
-          {busy && <p role="status">Working on it. You can leave this page.</p>}
         </div>
       )}
+      {working && <p role="status">Working on it. You can leave this page.</p>}
       {fail && shown(fail)}
       {info.enabled && info.can_switch && !open && <p><button className="quiet" onClick={() => toggle(false)}>Switch off shot suggestions</button></p>}
     </section>

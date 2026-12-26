@@ -228,3 +228,15 @@ test("a person who may not review sees the mark but no button, and a screenplay 
   await expect(p2.getByRole("heading", { name: "Screenplay" })).toBeVisible();
   await expect(p2.getByRole("note", { name: "Where this revision came from" })).toHaveCount(0);
 });
+
+test("a draft made behind the reply says it is working, then gives the same saved note when it finishes", async ({ page }) => {
+  const S = fresh({ draftReply: () => ({ status: 202, body: { id: "d1", status: "queued", last_error: null, result_revision_no: null } }) });
+  await serve(page, S);
+  await page.route("**/api/v1/screenplay/drafts/d1", (r) => json(r, { id: "d1", status: "succeeded", last_error: null, result_revision_no: 1 }));
+  await page.getByRole("button", { name: "Draft a screenplay from this script" }).click();
+  await panel(page).getByRole("button", { name: "Send the script and draft" }).dblclick();
+  await expect(panel(page).getByRole("status")).toContainText("Working on it. You can leave this page.");
+  await scan(page, "The drafting panel while a draft is working");
+  await expect(page.getByRole("status").filter({ hasText: "Draft saved as revision 1" })).toContainText("Check every scene before you approve.", { timeout: 15_000 });
+  expect(S.posts).toHaveLength(1);
+});

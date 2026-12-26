@@ -47,7 +47,7 @@ The database itself refuses any provider name other than `simulated_writer`, and
 
 ## Known limits
 
-- Runs inline in the request. Safe for the instant simulated writer; wrong for a real one.
+- In the real server a suggestion runs behind the reply, inside the server process (`apps/api/src/runner.ts`, at most 2 at a time), and the page follows it. This is not a durable queue: a restart loses one that was waiting or running, and the 15-minute stop gives its held money back.
 - The simulated writer's answer is a fixed pattern: one five-second shot per beat with framing taken in turn from the lists. It is not a reading of the scene.
 - Nothing here has met a real provider: prices, answer shapes, timeouts and refusals are all untested.
 - A suggestion that fails after the writer answered is not charged. A real provider may charge for an answer thrown away; that policy is undecided.

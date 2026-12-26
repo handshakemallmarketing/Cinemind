@@ -43,7 +43,7 @@ The database itself refuses any provider name other than `simulated_writer`. Vid
 
 ## Known limits
 
-- Drafts run inline in the request. That is safe for the instant simulated writer and wrong for a real one.
+- In the real server a draft runs behind the reply, inside the server process (`apps/api/src/runner.ts`, at most 2 at a time), and the page follows it. This is not a durable queue: a restart loses a draft that was waiting or running, and the 15-minute stop gives its held money back. A real writer also needs at-most-once sending first (see `docs/superpowers/specs/2026-12-26-real-writer-options.md`).
 - The simulated writer's answer is a fixed outline of the script's own scene headings, not writing. It exists to prove the guard rails.
 - Nothing here has met a real provider: real prices, real answer shapes, timeouts and refusals are all untested.
 - A draft that fails after the writer answered is not charged. A real provider may charge for an answer we then throw away; that cost and policy are undecided.
