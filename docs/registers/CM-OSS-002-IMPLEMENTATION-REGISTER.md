@@ -83,3 +83,15 @@ A database superuser or the table owner can still disable a trigger, rewrite a r
 ## CM-OSS-003 P0: database lifecycle
 
 Commit `3bbabb4`, CI green on that exact commit including the restart-recovery test with `CINEMIND_REQUIRE_PG_RECOVERY=1`. The pool survives a lost connection, start-up waits a bounded time and says plainly why it gave up, `GET /v1/health` answers 503 while the database is down, and `scripts/dev-db.sh` starts a database in its own session. Whether it survives a real worker restart in this sandbox cannot be proved from inside it; the test setup restarts it when needed.
+
+## CM-OSS-003 Phase C: inference gateway (migration 0039, `apps/api/src/inference/`)
+
+Status: **implemented and tested against a real PostgreSQL**, synthetic provider only. Not independently verified. No real model, network call or GPU is involved anywhere.
+
+What it does: one door (`submit`, `cancel`, `progressOf`, `runNext`, `recoverLost`) for text, image, image edit, text-to-video, image-to-video and video extension. It checks, in one transaction, the project in the caller's company, rights on every input, model eligibility (approval, license, territory, use, role, pinned manifest), what the model can do and for how long, the mode, and the company's simulated budget. Idempotent by key and request hash. Progress, cancellation, timeouts, structured failures, estimated cost in whole micro-dollars and an immutable receipt for every decision, refusals included.
+
+Live inference is denied at five places: the API (`mode` other than `simulation`), the gateway's re-check, the worker's dispatch re-check, the queue table (`mode` and `provider` are constrained to `simulation` and `synthetic`), and the database trigger that calls `assert_checkpoint_usable` on insert and on dispatch.
+
+Acceptance tests covered at integration level so far (all in `apps/api/test/inference-gateway.test.ts`): T03, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16, T17, T22. Break checks: removing the dispatch re-check failed T08; removing the budget check failed T10.
+
+Not done: the HTTP routes that expose the gateway, the router (Phase D), and any tie from a take or shot to a request. The synthetic prices are invented placeholders, not provider quotes.
