@@ -241,3 +241,15 @@ test("a draft made behind the reply says it is working, then gives the same save
   await expect(page.getByRole("status").filter({ hasText: "Draft saved as revision 1" })).toContainText("Check every scene before you approve.", { timeout: 15_000 });
   expect(S.posts).toHaveLength(1);
 });
+
+test("a draft whose answer was lost says the estimate was counted, and shows the amount", async ({ page }) => {
+  const S = fresh({ draftReply: () => ({ status: 202, body: { id: "d1", status: "queued", last_error: null, result_revision_no: null } }) });
+  await serve(page, S);
+  await page.route("**/api/v1/screenplay/drafts/d1", (r) => json(r, { id: "d1", status: "failed", last_error: "We sent the script, but the writer's answer was lost, so we cannot tell whether it did the work. To be safe the estimate was counted as spent. Nothing was saved.", outcome_unknown: true, quote_micros: 1500, result_revision_no: null }));
+  await page.getByRole("button", { name: "Draft a screenplay from this script" }).click();
+  await panel(page).getByRole("button", { name: "Send the script and draft" }).click();
+  const alert = page.locator("main [role=alert]");
+  await expect(alert).toContainText("cannot tell whether it did the work", { timeout: 15_000 });
+  await expect(alert).toContainText("Counted as spent: 1500 micro-units.");
+  await scan(page, "The drafting panel after an unknown outcome");
+});

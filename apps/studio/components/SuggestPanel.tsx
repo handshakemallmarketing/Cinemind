@@ -10,7 +10,7 @@ type Info = {
   enabled: boolean; can_suggest: boolean; can_switch: boolean; provider_label: string; sends: string[]; scene_count: number;
   quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null;
 };
-type Made = { id: string; status: string; last_error: string | null; shots_added: number };
+type Made = { id: string; status: string; last_error: string | null; shots_added: number; outcome_unknown?: boolean; quote_micros?: number | null };
 type Failure = { message: string; detail?: string };
 
 const SENT: Record<string, string> = { scenes: "the text of the scenes below that have no shots", instruction: "a fixed instruction", shot_shape: "the shot structure" };
@@ -27,7 +27,7 @@ export function SuggestPanel({ projectId, shotCount, onDone }: { projectId: stri
   useEffect(() => { if (open) send.current?.focus(); }, [open]);
   // Suggestions are made behind the reply, so the page follows the job, and picks it up again if the person left and came back.
   const finished = (m: Made) => { spendChanged(); setOpen(false); onDone(`Added ${plural(m.shots_added, "suggested shot")}. Check them before you rely on them.`); };
-  const stopped = (m: Made) => { reload(); setFail({ message: m.status === "cancelled" ? "The suggestion was cancelled. Nothing was charged." : m.last_error ?? "The suggestion did not finish. Nothing was charged." }); };
+  const stopped = (m: Made) => { reload(); setFail({ message: m.status === "cancelled" ? "The suggestion was cancelled. Nothing was charged." : (m.last_error ?? "The suggestion did not finish. Nothing was charged.") + (m.outcome_unknown && m.quote_micros ? ` Counted as spent: ${m.quote_micros} micro-units.` : "") }); };
   const { follow, following } = useJobPoll<Made>((id) => `/v1/shots/suggestions/${id}`, finished, stopped);
   const activeId = info?.active?.id;
   useEffect(() => { if (activeId) follow(activeId); }, [activeId, follow]);

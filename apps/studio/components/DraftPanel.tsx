@@ -9,7 +9,7 @@ type Info = {
   enabled: boolean; can_draft: boolean; can_switch: boolean; provider_label: string; sends: string[]; script_revision: number | null;
   quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null;
 };
-type Draft = { id: string; status: string; last_error: string | null; result_revision_no: number | null };
+type Draft = { id: string; status: string; last_error: string | null; result_revision_no: number | null; outcome_unknown?: boolean; quote_micros?: number | null };
 type Failure = { message: string; detail?: string; problems?: { path: string; message: string }[] };
 
 const SENT: Record<string, string> = { script_text: "the text of your script", instruction: "a fixed instruction", screenplay_shape: "the screenplay structure" };
@@ -27,7 +27,7 @@ export function DraftPanel({ projectId, onSaved }: { projectId: string; onSaved:
   useEffect(() => { if (open) send.current?.focus(); }, [open]);
   // A draft is made behind the reply, so the page follows it, and picks it up again if the person left and came back.
   const finished = (d: Draft) => { spendChanged(); onSaved(`Draft saved as revision ${d.result_revision_no}. ${CHECK}`); };
-  const stopped = (d: Draft) => { reload(); setFail({ message: d.status === "cancelled" ? "The draft was cancelled. Nothing was charged." : d.last_error ?? "The draft did not finish. Nothing was charged." }); };
+  const stopped = (d: Draft) => { reload(); setFail({ message: d.status === "cancelled" ? "The draft was cancelled. Nothing was charged." : (d.last_error ?? "The draft did not finish. Nothing was charged.") + (d.outcome_unknown && d.quote_micros ? ` Counted as spent: ${d.quote_micros} micro-units.` : "") }); };
   const { follow, following } = useJobPoll<Draft>((id) => `/v1/screenplay/drafts/${id}`, finished, stopped);
   const activeId = info?.active?.id;
   useEffect(() => { if (activeId) follow(activeId); }, [activeId, follow]);
