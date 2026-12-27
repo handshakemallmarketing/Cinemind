@@ -51,3 +51,35 @@ The domain rule `assertUsable` now also requires a well-formed 40-character revi
 
 ## License verification
 Still leads only; see `CM-MODEL-LICENSE-REGISTER.md`. All nine checkpoints remain `discovered` and unavailable. Checkpoint revisions and checksums need a person (or an approved fetch) reading the publisher's exact revision; no model was downloaded.
+
+## CM-OSS-003: registry closure (OSS-R01 to OSS-R09) and infrastructure
+
+Both registers are kept: OSS-R01..R09 are the reviewer's findings, REG-01..REG-07 are my own earlier adversarial findings. The table says which closes which.
+
+Status words: **implemented** means the code is in the branch; **tested** means a test that failed when the protection was removed; **independently verified** means someone other than the author checked it. Nothing here is independently verified yet, because no reviewer is available. Nothing is production-qualified.
+
+| Finding | What closes it | Migration / code | Status |
+|---|---|---|---|
+| R01 insert bypasses lifecycle checks (REG-01) | Insert guard: rows enter as `discovered` with nothing verified, including rules, manifest, version and source; checkpoint must match its model | 0037, 0038 `model_checkpoints_insert_guard` | tested |
+| R02 one row per publisher | `models` separate from `model_checkpoints`; unique on (model, revision label) and on (model, pinned revision); `add_checkpoint` | 0038 | tested |
+| R03 rules editable after approval | Structured `rules_status`, `excluded_territories`, `permitted_uses`, `prohibited_uses`; unknown or ambiguous fails closed; all governed columns frozen from simulation approval, and any column not on a short free list is governed by default | 0038 guard, `assert_checkpoint_usable`, `model-selection.ts` | tested |
+| R04 benchmark is a status field | `plan_benchmark` (thresholds, dataset, workflow, manifest) then `record_benchmark` (GPU, runtime, results); the pass or fail is computed from the plan's thresholds, not typed; qualification needs a passed run for the current manifest recorded after any suspension; plans and runs cannot be changed or removed | 0038 | tested |
+| R05 typed actor name | Every registry function takes the signed-in session's secret hash; the database checks a live, second-step session of an active reviewer or administrator; history stores the person and session; the old two functions that took a name are dropped | 0038 `registry_actor` | tested |
+| R06 formats (REG-05) | Revision 40 hex and checksum 64 hex in the database and in `model-selection.ts` | 0036, 0038 | tested |
+| R07 stale snapshot | `assert_checkpoint_usable` re-reads the checkpoint with a shared lock inside the accepting or dispatching transaction; a suspension waits for work being accepted, then wins | 0038 | tested; the gateway that calls it is Phase C and not yet built |
+| R08 privileged roles, truncation (REG-02, REG-03) | Roles `cinemind_app` (read and re-check only) and `cinemind_registry` (functions only); history is hash-chained; `registry_integrity_check()` reports switched-off protections, altered or missing history, a manifest that no longer matches its hash, and any direct write privilege; `registry_chain_head()` for an external anchor | 0038 | tested |
+| R09 no manifest | Per-file kind, path, sha256, size, source repo, source revision; engine, version and precision; the hash is computed in the database and in `model-manifest.ts` and a test requires them to agree; sealed manifests cannot change | 0038, `model-manifest.ts` | tested |
+
+### Trust boundary, stated plainly
+
+A database superuser or the table owner can still disable a trigger, rewrite a row or delete the newest history. The design makes that **detectable** by `registry_integrity_check()`, and removal of the newest events detectable only if someone has recorded `registry_chain_head()` somewhere the database cannot reach. Recording that value in each release record is a manual step that is **not yet automated**. The first administrator is added by the database owner, which is the one place a human with database rights is trusted by design.
+
+### Known gaps in this closure
+
+- The session secret hash is passed by the application; a compromised application process could replay a signed-in person's hash while it is live. Short sessions and the second-step requirement limit this; they do not remove it.
+- Removing the manifest-match condition from the benchmark-approval check changed no test result, because a sealed manifest cannot change anyway. The condition is kept as a second guard.
+- No gateway, router or worker calls `assert_checkpoint_usable` yet.
+
+## CM-OSS-003 P0: database lifecycle
+
+Commit `3bbabb4`, CI green on that exact commit including the restart-recovery test with `CINEMIND_REQUIRE_PG_RECOVERY=1`. The pool survives a lost connection, start-up waits a bounded time and says plainly why it gave up, `GET /v1/health` answers 503 while the database is down, and `scripts/dev-db.sh` starts a database in its own session. Whether it survives a real worker restart in this sandbox cannot be proved from inside it; the test setup restarts it when needed.
