@@ -4,8 +4,16 @@
 import { oidcFromEnv, type Oidc } from "./oidc";
 import { anyR2Set, r2ConfigFromEnv, R2ConfigError, type R2Config } from "./r2-config";
 
-export type ServerConfig = { databaseUrl: string; host: string; port: number; storage: { kind: "folder"; dir: string } | { kind: "r2"; r2: R2Config }; appOrigin?: string; oidc?: Oidc };
+export type ServerConfig = { databaseUrl: string; host: string; port: number; storage: { kind: "folder"; dir: string } | { kind: "r2"; r2: R2Config }; appOrigin?: string; oidc?: Oidc; writerKey?: string };
 export class ConfigError extends Error {}
+
+// The live writer's key. Only its presence is ever shown; a wrong one is described without quoting it.
+export function readWriterKey(env: Record<string, string | undefined>): string | undefined {
+  const k = env.WRITER_API_KEY;
+  if (k === undefined || k === "") return undefined;
+  if (k.length < 20 || k.length > 400 || /\s/.test(k)) throw new ConfigError("WRITER_API_KEY is not a usable key: it must be 20 to 400 characters with no spaces. Remove it to run without a live writer.");
+  return k;
+}
 
 export function loadServerConfig(env: Record<string, string | undefined>): ServerConfig {
   const databaseUrl = env.DATABASE_URL;
@@ -48,5 +56,6 @@ export function loadServerConfig(env: Record<string, string | undefined>): Serve
     if (new URL(env.OIDC_REDIRECT_URI!).origin !== appOrigin) throw new ConfigError("OIDC_REDIRECT_URI must be on the same address as APP_ORIGIN.");
   }
   // Test sessions (Bearer test:...) are deliberately not readable from the environment: they exist only in the dev server.
-  return { databaseUrl, host, port, storage, appOrigin, oidc };
+  const writerKey = readWriterKey(env);
+  return { databaseUrl, host, port, storage, appOrigin, oidc, writerKey };
 }

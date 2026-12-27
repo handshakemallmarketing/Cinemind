@@ -2,13 +2,14 @@ import { ANGLES, MOVEMENTS, SHOT_SIZES } from "../shot-spec";
 import { MAX_SHOTS_PER_SCENE, textLength, type SuggestRequest } from "./request";
 
 export type SuggestScenario = "succeed" | "malformed" | "too_big" | "zero_shots" | "fail_once" | "always_fail" | "lose_result";
-// Thrown by a writer only when the request certainly never left, so trying again cannot cost anything. Any other failure may have been sent.
-export class NotSent extends Error {}
+// One "never left" error for every writer, so a refusal is recognised the same way whichever runner sees it.
+import { NotSent } from "../drafting/provider";
+export { NotSent };
 export type WriterState = "none" | "done";
 
 // A writer of shot suggestions. Only the stand-in exists: no company is connected and nothing leaves this machine.
 export interface ShotWriter {
-  id: "simulated_writer";
+  id: "simulated_writer" | "live_writer";
   quote(r: SuggestRequest): number | null;
   // Asked twice with one dispatch key it runs once, as a real one would, so a retry never pays twice.
   write(dispatchKey: string, r: SuggestRequest, scenario: SuggestScenario, attempt: number): Promise<unknown>;
@@ -30,7 +31,7 @@ const validShots = (r: SuggestRequest) => {
 };
 
 export class SimulatedShotWriter implements ShotWriter {
-  id = "simulated_writer" as const;
+  id: "simulated_writer" | "live_writer" = "simulated_writer";
   runs = 0;
   // The writer's own memory of what it has answered. Pass one map to two instances to model a restart.
   // `delayMs` makes the stand-in as slow as a real writer would be. Tests only: it proves a reply does not wait for the writer.

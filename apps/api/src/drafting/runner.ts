@@ -11,6 +11,7 @@ class StoppedEarly extends Error {}
 export const MAX_ATTEMPTS = 3;
 // The only reasons a draft can give. They are fixed sentences: a writer's reply or the script's own words never reach an error.
 export const REASON = {
+  gateClosed: "Sending to a live writer was switched off before this job ran, so nothing was sent and nothing was charged.",
   notSent: "The writer could not be reached, so nothing was sent and nothing was charged.",
   unknown: "We sent the script, but the writer's answer was lost, so we cannot tell whether it did the work. To be safe the estimate was counted as spent. Nothing was saved.",
   output: "The writer's answer was not a usable screenplay, so nothing was saved. The estimate was counted as spent because the writer had answered.",
@@ -84,14 +85,19 @@ async function failDraft(pool: Pool, tenantId: string, id: string, reason: keyof
 
 // Runs a queued draft to its end. The writer is asked outside any transaction; saving, charging and
 // marking done happen together, so a draft is either fully there and paid for, or not there and free.
-export async function runDraft(pool: Pool, tenantId: string, draftId: string, writer: TextProvider): Promise<void> {
+// A job for the live writer is only sent while every gate is still open: a switch turned off after the job was made stops it before anything is sent.
+export type Gate = (c: PoolClient) => Promise<"open" | "no_key" | "company_off" | "film_not_marked">;
+export async function runDraft(pool: Pool, tenantId: string, draftId: string, writer: TextProvider, gate?: Gate): Promise<void> {
   const d = await withTenant(pool, tenantId, async (c) => {
     const took = await c.query("UPDATE screenplay_drafts SET status='running' WHERE id=$1 AND status='queued' RETURNING id", [draftId]);
     if (!took.rowCount) return null;
-    return (await c.query(
+    const row = (await c.query(
       "SELECT d.*, sv.body, sv.revision AS script_revision FROM screenplay_drafts d JOIN script_versions sv ON sv.tenant_id=d.tenant_id AND sv.id=d.script_version_id WHERE d.id=$1", [draftId])).rows[0];
+    if (row.provider === "live_writer" && (!gate || (await gate(c)) !== "open")) return { closed: true as const };
+    return row;
   });
   if (!d) return;
+  if ("closed" in d) return await failDraft(pool, tenantId, draftId, "gateClosed");
   try {
     const req = buildDraftRequest(d.body);
     let raw: unknown, answered = false, maybeSent = false;

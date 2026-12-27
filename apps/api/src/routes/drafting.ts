@@ -3,6 +3,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { exposure, micros } from "../gateway/budget";
 import { SimulatedWriter, type DraftScenario } from "../drafting/provider";
+import { LiveDraftWriter, liveGate, liveInfo, refuseIfClosed, registerLiveSwitches } from "../live-writer";
 import { buildDraftRequest, requestAsText, SENT_FIELDS } from "../drafting/request";
 import { cancelDraft, currentRevision, hasScenes, latestScript, runDraft, startDraft, sweepStaleDrafts } from "../drafting/runner";
 import { validateDoc, writeRevision } from "../screenplay";
@@ -14,6 +15,8 @@ const SCENARIOS: DraftScenario[] = ["succeed", "malformed", "too_big", "zero_sce
 
 export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
   const writer = new SimulatedWriter(new Map(), ctx.writerDelayMs ?? 0);
+  const live = new LiveDraftWriter();
+  registerLiveSwitches(app, ctx);
   const enabled = async (c: Parameters<typeof hasScenes>[0]) => (await c.query("SELECT screenplay_drafting FROM tenant_features")).rows[0]?.screenplay_drafting === true;
 
   // Only an owner switches drafting on or off for the company.
@@ -48,7 +51,7 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
         enabled: await enabled(c), can_draft: role === "owner" || role === "editor", can_switch: role === "owner",
         provider: writer.id, provider_label: "Simulated writer (not a real AI)", simulated: true, sends: [...SENT_FIELDS],
         script_revision: script?.revision ?? null, quote_micros: quote, ceiling_available_micros: (await exposure(c)).available,
-        has_scenes: scenes, blocked_reason: blocked, active: await activeJob(c, "screenplay_drafts", id),
+        has_scenes: scenes, blocked_reason: blocked, active: await activeJob(c, "screenplay_drafts", id), live_writer: await liveInfo(c, ctx, role, id),
       };
     });
   });
@@ -58,7 +61,8 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
     if (!isUuid(id)) throw new Problem(404, "NOT_FOUND", "Project not found");
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string" || key.length < 8 || key.length > 100) throw new Problem(422, "INVALID", "An Idempotency-Key of 8 to 100 characters is required");
-    const body = (req.body ?? {}) as { script_version_id?: unknown; scenario?: unknown };
+    const body = (req.body ?? {}) as { script_version_id?: unknown; scenario?: unknown; writer?: unknown };
+    const wantsLive = body.writer === "live";
     if (body.script_version_id !== undefined && !isUuid(body.script_version_id)) throw new Problem(422, "INVALID", "script_version_id must be an ID");
     // A scenario is a test lever on the stand-in writer. It is ignored unless the server was started for tests.
     const scenario = ctx.allowTestSessions && typeof body.scenario === "string" && SCENARIOS.includes(body.scenario as DraftScenario) ? (body.scenario as DraftScenario) : "succeed";
@@ -66,10 +70,12 @@ export function registerDrafting(app: FastifyInstance, ctx: Ctx) {
       await authorizeProject(req, c, s, ["owner", "editor"], { project: id });
       if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
       if (!(await enabled(c))) throw new Problem(403, "DRAFTING_OFF", "Screenplay drafting is switched off for this company", "An owner can switch it on.");
-      return startDraft(c, s.tenantId, s.principalId, id, { key, scriptVersionId: body.script_version_id as string | undefined, scenario }, writer);
+      if (wantsLive) await refuseIfClosed(c, ctx, id);
+      return startDraft(c, s.tenantId, s.principalId, id, { key, scriptVersionId: body.script_version_id as string | undefined, scenario }, wantsLive ? live : writer);
     });
+    const chosen = wantsLive ? live : writer, gate = wantsLive ? (c: Parameters<typeof liveGate>[0]) => liveGate(c, !!ctx.writerKey, id) : undefined;
     // Behind the reply when a runner is set: the person gets the queued job at once and the page follows it.
-    if (!made.replay) { if (ctx.runner) ctx.runner.submit(() => runDraft(ctx.pool, s.tenantId, made.id, writer)); else await runDraft(ctx.pool, s.tenantId, made.id, writer); }
+    if (!made.replay) { if (ctx.runner) ctx.runner.submit(() => runDraft(ctx.pool, s.tenantId, made.id, chosen, gate)); else await runDraft(ctx.pool, s.tenantId, made.id, chosen, gate); }
     return reply.code(made.replay ? 200 : ctx.runner ? 202 : 201).send(await readDraft(ctx, s.tenantId, made.id));
   });
 
@@ -137,7 +143,7 @@ async function readDraft(ctx: Ctx, tenantId: string, id: string) {
       `SELECT d.id, d.project_id, d.status, d.provider, d.last_error, d.quote_micros, d.attempts, d.outcome_unknown, rv.revision_no AS result_revision_no
        FROM screenplay_drafts d LEFT JOIN screenplay_revisions rv ON rv.tenant_id=d.tenant_id AND rv.id=d.result_revision_id WHERE d.id=$1`, [id])).rows[0];
     if (!r) throw new Problem(404, "NOT_FOUND", "Draft not found");
-    return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: true, last_error: r.last_error, attempts: r.attempts, outcome_unknown: r.outcome_unknown,
+    return { id: r.id, project_id: r.project_id, status: r.status, provider: r.provider, simulated: r.provider !== "live_writer", last_error: r.last_error, attempts: r.attempts, outcome_unknown: r.outcome_unknown,
       quote_micros: r.quote_micros === null ? null : micros(r.quote_micros, "The quote"), result_revision_no: r.result_revision_no };
   });
 }

@@ -6,6 +6,23 @@ const base = { DATABASE_URL: "postgres://cinemind_app:pw@db.example.test:5432/ci
 const sign = { OIDC_ISSUER: "https://films.eu.auth0.com/", OIDC_CLIENT_ID: "id", OIDC_CLIENT_SECRET: "s", OIDC_REDIRECT_URI: "https://studio.example.test/api/v1/auth/callback", APP_ORIGIN: "https://studio.example.test" };
 const bad = (env: Record<string, string | undefined>, re: RegExp) => { let e: unknown; try { loadServerConfig(env); } catch (x) { e = x; } expect(e).toBeInstanceOf(ConfigError); expect((e as Error).message).toMatch(re); };
 
+describe("the live writer key setting", () => {
+  const KEY = "SENTINEL-KEY-0123456789abcdef";
+  it("is optional, and a usable one is kept", () => {
+    expect(loadServerConfig(base).writerKey).toBeUndefined();
+    expect(loadServerConfig({ ...base, WRITER_API_KEY: "" }).writerKey).toBeUndefined();
+    expect(loadServerConfig({ ...base, WRITER_API_KEY: KEY }).writerKey).toBe(KEY);
+  });
+  it("stops the start, without quoting the value, when it is too short, too long or has a space", () => {
+    for (const k of ["short-key", "x".repeat(401), "has a space in it 0123456789"]) {
+      let e: unknown; try { loadServerConfig({ ...base, WRITER_API_KEY: k }); } catch (x) { e = x; }
+      expect(e).toBeInstanceOf(ConfigError);
+      expect((e as Error).message).toMatch(/WRITER_API_KEY/);
+      expect((e as Error).message).not.toContain(k);
+    }
+  });
+});
+
 describe("the real server's settings", () => {
   it("start with sign-in off when none is set, and with it on when all are", () => {
     const off = loadServerConfig(base); expect(off.oidc).toBeUndefined(); expect([off.host, off.port]).toEqual(["127.0.0.1", 4000]);
@@ -57,7 +74,7 @@ describe("the real server's settings", () => {
   });
   it("never read test sessions from the environment", () => {
     const c = loadServerConfig({ ...base, ALLOW_TEST_SESSIONS: "1", allowTestSessions: "true" }) as Record<string, unknown>;
-    expect(Object.keys(c).sort()).toEqual(["appOrigin", "databaseUrl", "host", "oidc", "port", "storage"]);
+    expect(Object.keys(c).sort()).toEqual(["appOrigin", "databaseUrl", "host", "oidc", "port", "storage", "writerKey"]);
   });
   it("never put a password or secret in an error message", () => {
     // Each of these stops the start; the second is half-set sign-in, which passes the provider's own message through.

@@ -7,7 +7,7 @@ export type WriterState = "none" | "done";
 
 // A text writer. Only the stand-in exists: no company is connected and nothing leaves this machine.
 export interface TextProvider {
-  id: "simulated_writer";
+  id: "simulated_writer" | "live_writer";
   quote(r: DraftRequest): number | null;
   // Asked twice with one dispatch key it runs once, as a real one would, so a retry never pays twice.
   write(dispatchKey: string, r: DraftRequest, scenario: DraftScenario, attempt: number): Promise<unknown>;
@@ -32,7 +32,7 @@ const validScenes = (script: string) => {
 };
 
 export class SimulatedWriter implements TextProvider {
-  id = "simulated_writer" as const;
+  id: "simulated_writer" | "live_writer" = "simulated_writer";
   runs = 0;
   // The writer's own memory of what it has answered. Pass one map to two instances to model a restart.
   // `delayMs` makes the stand-in as slow as a real writer would be. Tests only: it proves a reply does not wait for the writer.

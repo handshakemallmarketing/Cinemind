@@ -37,12 +37,12 @@ import { registerMembers } from "./routes/members";
 
 // `oidc` switches people's sign-in on; without it the sign-in routes answer that sign-in is not set up. `appOrigin` is the studio's own address.
 export type Server = FastifyInstance & { idle(): Promise<void> };
-export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number }): Promise<Server> {
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number; writerKey?: string }): Promise<Server> {
   if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   // Drafts and suggestions run behind the reply only when asked (the real server asks); tests otherwise keep the one-call behaviour.
   const runner = opts.runInBackground ? new JobRunner() : null;
-  const ctx = { pool: opts.pool, allowTestSessions: opts.allowTestSessions === true, runner, writerDelayMs: opts.allowTestSessions === true ? (opts.simulatedWriterDelayMs ?? 0) : 0 };
+  const ctx = { writerKey: opts.writerKey, pool: opts.pool, allowTestSessions: opts.allowTestSessions === true, runner, writerDelayMs: opts.allowTestSessions === true ? (opts.simulatedWriterDelayMs ?? 0) : 0 };
   app.addHook("onClose", async () => { await runner?.close(); });
   // A service credential is checked before any route runs. One that does not check out leaves the request unauthenticated.
   app.addHook("onRequest", async (req) => {

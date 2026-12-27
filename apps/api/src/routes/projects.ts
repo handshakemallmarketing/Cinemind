@@ -8,7 +8,7 @@ import { registerVersion } from "../graph";
 
 import type { JobRunner } from "../runner";
 // `runner` is set only when drafts and suggestions run behind the reply. `writerDelayMs` is a test lever for the stand-in writer.
-export type Ctx = { pool: Pool; allowTestSessions: boolean; runner?: JobRunner | null; writerDelayMs?: number };
+export type Ctx = { pool: Pool; allowTestSessions: boolean; runner?: JobRunner | null; writerDelayMs?: number; writerKey?: string };
 export type Role = "owner" | "director" | "editor";
 
 type Member = { role: Role; scope: "all" | "assigned" };

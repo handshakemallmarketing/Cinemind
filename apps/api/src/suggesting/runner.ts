@@ -12,6 +12,7 @@ class StoppedEarly extends Error {}
 export const MAX_ATTEMPTS = 3;
 // The only reasons a suggestion can give. They are fixed sentences: a writer's reply or a scene's own words never reach an error.
 export const REASON = {
+  gateClosed: "Sending to a live writer was switched off before this job ran, so nothing was sent and nothing was charged.",
   notSent: "The writer could not be reached, so nothing was sent and nothing was charged.",
   unknown: "We sent the scenes, but the writer's answer was lost, so we cannot tell whether it did the work. To be safe the estimate was counted as spent. No shots were saved.",
   output: "The writer's answer was not a usable list of shots, so nothing was saved. The estimate was counted as spent because the writer had answered.",
@@ -90,17 +91,20 @@ async function failSuggestion(pool: Pool, tenantId: string, id: string, reason: 
 
 // Runs a queued suggestion to its end. The writer is asked outside any transaction; saving, charging and marking done happen
 // together, so a suggestion is either fully there and paid for, or not there and free.
-export async function runSuggestion(pool: Pool, tenantId: string, id: string, writer: ShotWriter): Promise<void> {
+export type Gate = (c: PoolClient) => Promise<"open" | "no_key" | "company_off" | "film_not_marked">;
+export async function runSuggestion(pool: Pool, tenantId: string, id: string, writer: ShotWriter, gate?: Gate): Promise<void> {
   const d = await withTenant(pool, tenantId, async (c) => {
     const took = await c.query("UPDATE shot_suggestions SET status='running' WHERE id=$1 AND status='queued' RETURNING id", [id]);
     if (!took.rowCount) return null;
     const row = (await c.query("SELECT * FROM shot_suggestions WHERE id=$1", [id])).rows[0];
+    if (row.provider === "live_writer" && (!gate || (await gate(c)) !== "open")) return { closed: true as const };
     const asked = new Set(row.scene_ids as string[]);
     // The scenes are read again by their saved ids, so the writer is asked about exactly the scenes that were quoted.
     const scenes = await scenesWithoutShots(c, row.project_id, asked);
     return { row, scenes };
   });
   if (!d) return;
+  if ("closed" in d) return await failSuggestion(pool, tenantId, id, "gateClosed");
   const { row } = d;
   try {
     const askedIds = row.scene_ids as string[];
