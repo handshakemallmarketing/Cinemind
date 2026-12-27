@@ -54,3 +54,7 @@ The database itself refuses any provider name other than `simulated_writer`, and
 - If a scene gets a shot by hand while the writer works, the quote is still charged for the other scenes' shots (the writer was asked about all of them). If every scene did, nothing is saved or charged.
 - The framing lives in each shot's instruction text, not in a shot specification, which needs cast and script inputs a suggestion does not create.
 - The "Suggested, not reviewed" mark goes at the first edit, whether or not the person checked the rest.
+
+## Sending once (added 2026-12-26)
+
+Suggestions follow the same rule as drafts: mark before sending, one send after any failure that may have left, retries only for a refusal that never left, and the full estimate counted as spent when the outcome is unknown or the answer could not be saved. See `screenplay-drafting.md` and CM-SEND-L1.
