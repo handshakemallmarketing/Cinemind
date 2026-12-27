@@ -1,4 +1,5 @@
 import { JobRunner } from "./runner";
+import { databaseAnswers } from "../../../packages/db/src/pool";
 import Fastify, { type FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -51,6 +52,8 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     const s = await sessionForCredential(opts.pool, h);
     if (s) rememberSession(req, s);
   });
+  // A yes-or-no for the host to ask, with no company data in it. 503 while the database does not answer, so a host holds traffic back.
+  app.get("/v1/health", async (_req, reply) => { const ok = await databaseAnswers(opts.pool); return reply.code(ok ? 200 : 503).send({ ok, database: ok ? "up" : "down" }); });
   registerPeopleHook(app, opts.pool, { appOrigin: opts.appOrigin });
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err

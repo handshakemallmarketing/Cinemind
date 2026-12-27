@@ -1,6 +1,6 @@
 // The real server. Unlike dev.ts it seeds nothing, resets nothing, never allows test sessions and does not run migrations
 // (those are a separate, deliberate step). It reads everything from the environment, see config.ts.
-import pg from "pg";
+import { createPool, waitForDatabase, DatabaseUnavailable } from "../../../packages/db/src/pool";
 import { mkdirSync } from "node:fs";
 import { buildServer } from "./server";
 import { FsStorage, type Storage } from "./storage";
@@ -23,7 +23,12 @@ else {
   }
   storage = new ObjectStorage(client);
 }
-const pool = new pg.Pool({ connectionString: cfg.databaseUrl });
+// Health-gated start: wait a bounded time for the database, say plainly if it never answers, and keep running if it later goes away and returns.
+try { await waitForDatabase(cfg.databaseUrl); } catch (e) {
+  if (e instanceof DatabaseUnavailable) { console.error(`Cannot start: ${e.message}`); process.exit(1); }
+  throw e;
+}
+const pool = createPool(cfg.databaseUrl);
 const srv = await buildServer({ pool, storage, oidc: cfg.oidc, appOrigin: cfg.appOrigin, runInBackground: true, writerKey: cfg.writerKey });
 await srv.listen({ port: cfg.port, host: cfg.host });
 console.log(`Listening on ${cfg.host}:${cfg.port}. Sign-in is ${cfg.oidc ? "on" : "off"}. Files are kept in ${cfg.storage.kind === "r2" ? "Cloudflare R2" : "a folder on this machine"}.`);

@@ -25,7 +25,9 @@ jobs:
         run: ffmpeg -version | head -1 && ffprobe -version | head -1 && prlimit --version | head -1
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm typecheck
+      # The restart and recovery test starts and kills a disposable PostgreSQL of its own, so here it must run and may not quietly skip.
       - run: pnpm test
+        env: { PG_BIN: /usr/lib/postgresql/16/bin, CINEMIND_REQUIRE_PG_RECOVERY: "1" }
       - uses: gitleaks/gitleaks-action@v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
       - run: pnpm exec playwright install --with-deps chromium
