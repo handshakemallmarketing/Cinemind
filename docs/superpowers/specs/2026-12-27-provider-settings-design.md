@@ -1,6 +1,6 @@
 # Provider settings, off by default: design
 
-Status: **waiting for the owner's approval.** Nothing here is built. Follows `2026-12-26-real-writer-options.md`, step 3 of its build order (the runner and at-most-once sending, steps 1 and 2, are done).
+Status: **approved by the owner on 2026-12-27, with option A.** Nothing here is built. Follows `2026-12-26-real-writer-options.md`, step 3 of its build order (the runner and at-most-once sending, steps 1 and 2, are done).
 
 ## What this is for
 
