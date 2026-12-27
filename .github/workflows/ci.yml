@@ -19,6 +19,10 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
+      - name: Install FFmpeg (media decoding tests and runtime)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg util-linux
+      - name: Verify decoder tooling
+        run: ffmpeg -version | head -1 && ffprobe -version | head -1 && prlimit --version | head -1
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm typecheck
       - run: pnpm test

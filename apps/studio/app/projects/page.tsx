@@ -16,7 +16,7 @@ export default function Projects() {
     catch (err: any) { setStatus(err.message); }
   }
   return (
-    <>
+    <main className="content">
       <h1>Projects</h1>
       <form onSubmit={create}>
         <label>New production brief <input value={brief} onChange={(e) => setBrief(e.target.value)} style={{ width: 360 }} /></label>{" "}
@@ -24,6 +24,6 @@ export default function Projects() {
       </form>
       <p role="status" aria-live="polite">{status}</p>
       <ul>{items.map((p) => <li key={p.id}><a href={`/projects/${p.id}`}>{p.brief}</a> (revision {p.revision})</li>)}</ul>
-    </>
+    </main>
   );
 }

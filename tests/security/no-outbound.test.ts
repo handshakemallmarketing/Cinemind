@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { FsStorage } from "../../apps/api/src/storage";
 import { createHash } from "node:crypto";
+import { media } from "../../apps/api/test/media-fixtures";
 import { freshDb } from "../../packages/db/test/helpers";
 import { buildServer } from "../../apps/api/src/server";
 
@@ -37,7 +38,8 @@ describe("zero-spend guarantee (M1)", () => {
     const h = { authorization: `Bearer test:${t}:${p}` };
     const proj = (await srv.inject({ method: "POST", url: "/v1/projects", headers: h, payload: { brief: "b" } })).json();
     await srv.inject({ method: "POST", url: `/v1/projects/${proj.id}/scripts`, headers: h, payload: { content: "INT. ROOM", base_revision: 0 } });
-    const data = Buffer.from("asset bytes");
+    // A real PNG, because the decoder now rejects bytes that are not valid media.
+    const data = media("png", 99);
     const up = (await srv.inject({ method: "POST", url: "/v1/assets/uploads", headers: h, payload: { mime: "image/png", bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") } })).json();
     await store.putBytes(up.object_key, data);
     expect((await srv.inject({ method: "POST", url: `/v1/assets/uploads/${up.upload_id}/complete`, headers: h })).statusCode).toBe(201);

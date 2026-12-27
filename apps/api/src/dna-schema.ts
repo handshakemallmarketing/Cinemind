@@ -1,0 +1,174 @@
+// Strict, versioned shape of a character's identity manifest. The manifest says
+// who the character is, independent of any generation provider. Nothing in it
+// promises how a provider will render the character; provider bindings are
+// opaque references kept outside the identity hash.
+
+export const DNA_SCHEMA = "cm.character-dna.v1";
+export const IMAGE_ROLES = ["front", "profile_left", "profile_right", "three_quarter", "full_body", "expression"] as const;
+export const ROLES = [...IMAGE_ROLES, "voice_sample"] as const;
+// A character cannot be approved without at least these reference roles.
+export const REQUIRED_ROLES: readonly string[] = ["front"];
+export const ORIGINS = ["human_authored", "licensed_reference", "ai_proposed"] as const;
+
+export type DnaReference = { asset_version_id: string; role: (typeof ROLES)[number]; expression?: string; note?: string };
+export type DnaManifest = {
+  schema: typeof DNA_SCHEMA;
+  identity: { display_name: string; permanent_attributes?: Record<string, string> };
+  physical?: { height_cm?: number; build?: string; skin_tone?: string; hair?: string; eyes?: string; distinguishing_marks?: string[] };
+  age_portrayal?: { apparent_age_min: number; apparent_age_max: number };
+  references: DnaReference[];
+  performance?: { movement?: string; speech_pattern?: string; mannerisms?: string[] };
+  wardrobe?: { name: string; description: string; makeup?: string }[];
+  voice?: { description?: string; language?: string; pronunciations?: { text: string; respelling: string }[] };
+  prohibited_changes?: string[];
+  provenance: { origin: (typeof ORIGINS)[number]; source_note?: string; ai_proposed_paths?: string[] };
+  provider_bindings?: { provider: string; binding_ref: string }[];
+};
+export type Problem = { path: string; message: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export function validateManifest(input: unknown): { ok: true; value: DnaManifest } | { ok: false; problems: Problem[] } {
+  const problems: Problem[] = [];
+  const bad = (path: string, message: string) => { problems.push({ path, message }); };
+
+  const exact = (o: Obj, path: string, allowed: string[]) => {
+    for (const k of Object.keys(o)) if (!allowed.includes(k)) bad(`${path}/${k}`, "This field is not part of the character schema");
+  };
+  const str = (v: unknown, path: string, max = 500, required = false): string | undefined => {
+    if (v === undefined) { if (required) bad(path, "Required"); return undefined; }
+    if (typeof v !== "string" || !v.trim()) { bad(path, "Must be non-empty text"); return undefined; }
+    if (v.length > max) { bad(path, `Must be at most ${max} characters`); return undefined; }
+    if (CONTROL.test(v)) { bad(path, "Contains a control character"); return undefined; }
+    return v;
+  };
+  const int = (v: unknown, path: string, min: number, max: number): number | undefined => {
+    if (v === undefined) return undefined;
+    if (!Number.isInteger(v) || (v as number) < min || (v as number) > max) { bad(path, `Must be a whole number from ${min} to ${max}`); return undefined; }
+    return v as number;
+  };
+  const list = (v: unknown, path: string, max: number): unknown[] | undefined => {
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v)) { bad(path, "Must be a list"); return undefined; }
+    if (v.length > max) { bad(path, `Must have at most ${max} items`); return undefined; }
+    return v;
+  };
+  const obj = (v: unknown, path: string, required = false): Obj | undefined => {
+    if (v === undefined) { if (required) bad(path, "Required"); return undefined; }
+    if (!isObj(v)) { bad(path, "Must be an object"); return undefined; }
+    return v;
+  };
+
+  const m = obj(input, "", true);
+  if (!m) return { ok: false, problems };
+  exact(m, "", ["schema", "identity", "physical", "age_portrayal", "references", "performance", "wardrobe", "voice", "prohibited_changes", "provenance", "provider_bindings"]);
+  if (m.schema !== DNA_SCHEMA) bad("/schema", `Must be "${DNA_SCHEMA}"`);
+
+  const id = obj(m.identity, "/identity", true);
+  if (id) {
+    exact(id, "/identity", ["display_name", "permanent_attributes"]);
+    str(id.display_name, "/identity/display_name", 120, true);
+    const pa = obj(id.permanent_attributes, "/identity/permanent_attributes");
+    if (pa) {
+      if (Object.keys(pa).length > 32) bad("/identity/permanent_attributes", "At most 32 attributes");
+      for (const [k, v] of Object.entries(pa)) { if (!/^[a-z][a-z0-9_]{0,39}$/.test(k)) bad(`/identity/permanent_attributes/${k}`, "Names are lowercase letters, digits and underscores"); str(v, `/identity/permanent_attributes/${k}`, 300); }
+    }
+  }
+  const ph = obj(m.physical, "/physical");
+  if (ph) {
+    exact(ph, "/physical", ["height_cm", "build", "skin_tone", "hair", "eyes", "distinguishing_marks"]);
+    int(ph.height_cm, "/physical/height_cm", 50, 260);
+    for (const k of ["build", "skin_tone", "hair", "eyes"]) str(ph[k], `/physical/${k}`, 200);
+    list(ph.distinguishing_marks, "/physical/distinguishing_marks", 20)?.forEach((x, i) => str(x, `/physical/distinguishing_marks/${i}`, 200));
+  }
+  const ap = obj(m.age_portrayal, "/age_portrayal");
+  if (ap) {
+    exact(ap, "/age_portrayal", ["apparent_age_min", "apparent_age_max"]);
+    const lo = int(ap.apparent_age_min, "/age_portrayal/apparent_age_min", 0, 120), hi = int(ap.apparent_age_max, "/age_portrayal/apparent_age_max", 0, 120);
+    if (lo === undefined || hi === undefined) bad("/age_portrayal", "Both apparent_age_min and apparent_age_max are required");
+    else if (lo > hi) bad("/age_portrayal", "apparent_age_min cannot be above apparent_age_max");
+  }
+
+  const refs = list(m.references, "/references", 64);
+  if (m.references === undefined) bad("/references", "Required (use an empty list for a draft with no pictures yet)");
+  const seen = new Set<string>();
+  refs?.forEach((r, i) => {
+    const p = `/references/${i}`, o = obj(r, p, true);
+    if (!o) return;
+    exact(o, p, ["asset_version_id", "role", "expression", "note"]);
+    if (typeof o.asset_version_id !== "string" || !UUID.test(o.asset_version_id)) bad(`${p}/asset_version_id`, "Must be an asset version ID");
+    else if (seen.has(o.asset_version_id.toLowerCase())) bad(`${p}/asset_version_id`, "Each file can appear once");
+    else seen.add(o.asset_version_id.toLowerCase());
+    if (!(ROLES as readonly string[]).includes(o.role as string)) bad(`${p}/role`, `Must be one of ${ROLES.join(", ")}`);
+    if (o.role === "expression") str(o.expression, `${p}/expression`, 40, true);
+    else if (o.expression !== undefined) bad(`${p}/expression`, "Only for the expression role");
+    str(o.note, `${p}/note`, 300);
+  });
+
+  const pf = obj(m.performance, "/performance");
+  if (pf) {
+    exact(pf, "/performance", ["movement", "speech_pattern", "mannerisms"]);
+    str(pf.movement, "/performance/movement", 500); str(pf.speech_pattern, "/performance/speech_pattern", 500);
+    list(pf.mannerisms, "/performance/mannerisms", 20)?.forEach((x, i) => str(x, `/performance/mannerisms/${i}`, 200));
+  }
+  list(m.wardrobe, "/wardrobe", 32)?.forEach((w, i) => {
+    const p = `/wardrobe/${i}`, o = obj(w, p, true);
+    if (!o) return;
+    exact(o, p, ["name", "description", "makeup"]);
+    str(o.name, `${p}/name`, 100, true); str(o.description, `${p}/description`, 1000, true); str(o.makeup, `${p}/makeup`, 500);
+  });
+  const vo = obj(m.voice, "/voice");
+  if (vo) {
+    exact(vo, "/voice", ["description", "language", "pronunciations"]);
+    str(vo.description, "/voice/description", 500);
+    if (vo.language !== undefined && (typeof vo.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(vo.language))) bad("/voice/language", "Must be a language tag such as en or en-GB");
+    list(vo.pronunciations, "/voice/pronunciations", 64)?.forEach((x, i) => {
+      const p = `/voice/pronunciations/${i}`, o = obj(x, p, true);
+      if (!o) return;
+      exact(o, p, ["text", "respelling"]);
+      str(o.text, `${p}/text`, 100, true); str(o.respelling, `${p}/respelling`, 200, true);
+    });
+  }
+  list(m.prohibited_changes, "/prohibited_changes", 64)?.forEach((x, i) => str(x, `/prohibited_changes/${i}`, 300));
+
+  const pr = obj(m.provenance, "/provenance", true);
+  if (pr) {
+    exact(pr, "/provenance", ["origin", "source_note", "ai_proposed_paths"]);
+    if (!(ORIGINS as readonly string[]).includes(pr.origin as string)) bad("/provenance/origin", `Must be one of ${ORIGINS.join(", ")}`);
+    str(pr.source_note, "/provenance/source_note", 500);
+    list(pr.ai_proposed_paths, "/provenance/ai_proposed_paths", 64)?.forEach((x, i) => {
+      if (typeof x !== "string" || !/^\/[A-Za-z0-9_/]{0,120}$/.test(x)) bad(`/provenance/ai_proposed_paths/${i}`, "Must be a path into this manifest such as /physical/hair");
+    });
+    if (pr.origin === "ai_proposed" && !(Array.isArray(pr.ai_proposed_paths) && pr.ai_proposed_paths.length)) bad("/provenance/ai_proposed_paths", "List what the AI proposed so a person can confirm it");
+  }
+  list(m.provider_bindings, "/provider_bindings", 16)?.forEach((x, i) => {
+    const p = `/provider_bindings/${i}`, o = obj(x, p, true);
+    if (!o) return;
+    exact(o, p, ["provider", "binding_ref"]);
+    if (typeof o.provider !== "string" || !/^[a-z0-9_-]{2,40}$/.test(o.provider)) bad(`${p}/provider`, "Must be a short lowercase provider name");
+    str(o.binding_ref, `${p}/binding_ref`, 200, true);
+  });
+
+  return problems.length ? { ok: false, problems } : { ok: true, value: m as unknown as DnaManifest };
+}
+
+// What must be true before a character can be approved, beyond the manifest being well formed.
+export function approvalProblems(m: DnaManifest): Problem[] {
+  const out: Problem[] = [];
+  const roles = new Set(m.references.map((r) => r.role));
+  for (const r of REQUIRED_ROLES) if (!roles.has(r as never)) out.push({ path: "/references", message: `A ${r} reference is required` });
+  if (m.provenance.ai_proposed_paths?.length) out.push({ path: "/provenance/ai_proposed_paths", message: "Some details were proposed by AI and have not been confirmed by a person; save a new version without them listed once confirmed" });
+  return out;
+}
+
+// The identity digest leaves provider bindings out, so changing how a provider
+// is addressed never changes who the character is.
+export function identityPart(m: DnaManifest): Omit<DnaManifest, "provider_bindings"> {
+  const { provider_bindings: _ignored, ...rest } = m;
+  void _ignored;
+  return rest;
+}

@@ -1,0 +1,5 @@
+# CM Elmina 1482 pilot register — workflow certification pending
+
+The 60-second Elmina 1482 simulated sequence is an M2 gating workflow, not the original ten-minute pilot or a demonstration of photographic performance. Preserve established character identities Diogo de Azambuja and Caramansa and any authorized supporting references. Do not generate or alter approved character assets. Rights, historical sources, reconstruction labels and consent must be inspected rather than inferred; no character media imported into this increment.
+
+Evidence required: persisted screenplay/scene/beat/dialogue/shot IDs, character and location versions, wardrobe/flashback state, exact context lineage, targeted replacement, authorized fixture media with checksums, take decisions, frozen EDL/audio/caption tracks, private 60-second local render, QC, export manifest, reproducibility, no paid provider interaction. No film has been rendered or exported in this increment. Status: BLOCKED on persistent memory, production policy/lineage, verified media and local rendering integration.
