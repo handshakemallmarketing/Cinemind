@@ -42,3 +42,9 @@ Local Node 24 standalone smoke harness: 10/10 checks passed for the pure module.
 5. M5/M6: verified private assembly, then historical pilot with independently approved rights, research and quality evidence.
 
 No merge, deploy, rental, model generation, data transfer, provider activation or cost incurred.
+
+## OSS-02a — disconnected GPU fleet fixture
+
+The pure domain FleetFixture uses fixed synthetic job and worker identifiers, an explicit logical clock, bounded map and integer micro-USD hypothetical cap. A reservation is idempotent for matching input; collisions, rival workers and expired leases are rejected. Lost provisioning, running or stopping leases retain exposure; new reservations and claims pause until synthetic reconciliation. Cancellation before provisioning settles zero; cancellation after intent does not release forecast. A matching stop receipt is required, and conflicting receipts or actual overruns cannot silently free capacity. Actual charge is always zero. No cloud SDK, network, application wiring or external provider exists.
+
+Local Node 24 smoke harness: 7/7 scenario checks passed. Seven repository Vitest cases also supplied, including an accessor-receipt rejection assertion. Full exact-head CI remains required. The map, worker labels, logical clock and self-supplied synthetic receipts are intentionally not production-grade durability, authentication, fencing or provider billing attestations. Next gated increment must demonstrate transactional persistence, independent authenticated reconciliation and network-denial tests in non-live integration; it must not provision any GPU.
