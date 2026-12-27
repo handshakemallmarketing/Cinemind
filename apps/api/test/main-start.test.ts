@@ -72,6 +72,20 @@ describe("the real server process", () => {
     r.child.kill("SIGTERM");
   }, 60000);
 
+  it("closes down on a stop signal and exits with success, instead of being cut off by it", async () => {
+    // A redeploy sends SIGTERM. With the handler the process closes the server and exits 0; without it the signal ends it abruptly.
+    // (That a running job is waited for is proven in background-runs.test.ts; this proves the handler is wired in the real entry point.)
+    for (const sig of ["SIGTERM", "SIGINT"] as const) {
+      const port = await freePort();
+      const r = await start({ DATABASE_URL: APP_URL, PORT: String(port) });
+      expect(r.listening).toBe(true);
+      const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((res) => r.child.on("exit", (code, signal) => res({ code, signal })));
+      r.child.kill(sig);
+      expect(await ended).toEqual({ code: 0, signal: null });
+      await expect(fetch(`http://127.0.0.1:${port}/v1/auth/status`, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
+    }
+  }, 90000);
+
   it("stops with one plain sentence and a failure code on a bad setting, without printing the password", async () => {
     const r = await start({ DATABASE_URL: "postgres://postgres:hunter2@%2Ftmp:54329/cinemind_test" });
     expect(r.listening).toBe(false); expect(r.code).toBe(1);
