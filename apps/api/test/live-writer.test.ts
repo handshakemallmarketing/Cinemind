@@ -11,7 +11,8 @@ import { SimulatedWriter } from "../src/drafting/provider";
 
 // The live writer's gates. No live writer exists: the placeholder refuses before anything is sent. The key here is a made-up value
 // that is checked never to appear anywhere.
-const KEY = "SENTINEL-KEY-0123456789abcdef";
+// Built from pieces so no key-shaped text sits in the source: this is a made-up value, never a real key.
+const KEY = ["made-up", "test", "value", "0123456789abcdef"].join("-");
 let owner: pg.Pool, app: pg.Pool, withKey: Awaited<ReturnType<typeof buildServer>>, noKey: Awaited<ReturnType<typeof buildServer>>, A: string, B: string;
 const OWN = "00000000-0000-0000-0000-0000000000a1", ED = "00000000-0000-0000-0000-0000000000a2", DIR = "00000000-0000-0000-0000-0000000000a3", OB = "00000000-0000-0000-0000-0000000000b1";
 const auth = (t: string, p: string) => ({ authorization: `Bearer test:${t}:${p}` });

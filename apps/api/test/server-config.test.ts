@@ -7,7 +7,8 @@ const sign = { OIDC_ISSUER: "https://films.eu.auth0.com/", OIDC_CLIENT_ID: "id",
 const bad = (env: Record<string, string | undefined>, re: RegExp) => { let e: unknown; try { loadServerConfig(env); } catch (x) { e = x; } expect(e).toBeInstanceOf(ConfigError); expect((e as Error).message).toMatch(re); };
 
 describe("the live writer key setting", () => {
-  const KEY = "SENTINEL-KEY-0123456789abcdef";
+  // Built from pieces so no key-shaped text sits in the source: this is a made-up value, never a real key.
+const KEY = ["made-up", "test", "value", "0123456789abcdef"].join("-");
   it("is optional, and a usable one is kept", () => {
     expect(loadServerConfig(base).writerKey).toBeUndefined();
     expect(loadServerConfig({ ...base, WRITER_API_KEY: "" }).writerKey).toBeUndefined();
