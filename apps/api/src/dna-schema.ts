@@ -21,7 +21,7 @@ export type DnaManifest = {
   wardrobe?: { name: string; description: string; makeup?: string }[];
   voice?: { description?: string; language?: string; pronunciations?: { text: string; respelling: string }[] };
   prohibited_changes?: string[];
-  provenance: { origin: (typeof ORIGINS)[number]; source_note?: string; ai_proposed_paths?: string[] };
+  provenance: { origin: (typeof ORIGINS)[number]; source_note?: string; ai_proposed_paths?: string[]; ai_confirmed?: boolean };
   provider_bindings?: { provider: string; binding_ref: string }[];
 };
 export type Problem = { path: string; message: string };
@@ -137,13 +137,18 @@ export function validateManifest(input: unknown): { ok: true; value: DnaManifest
 
   const pr = obj(m.provenance, "/provenance", true);
   if (pr) {
-    exact(pr, "/provenance", ["origin", "source_note", "ai_proposed_paths"]);
+    exact(pr, "/provenance", ["origin", "source_note", "ai_proposed_paths", "ai_confirmed"]);
     if (!(ORIGINS as readonly string[]).includes(pr.origin as string)) bad("/provenance/origin", `Must be one of ${ORIGINS.join(", ")}`);
     str(pr.source_note, "/provenance/source_note", 500);
     list(pr.ai_proposed_paths, "/provenance/ai_proposed_paths", 64)?.forEach((x, i) => {
       if (typeof x !== "string" || !/^\/[A-Za-z0-9_/]{0,120}$/.test(x)) bad(`/provenance/ai_proposed_paths/${i}`, "Must be a path into this manifest such as /physical/hair");
     });
-    if (pr.origin === "ai_proposed" && !(Array.isArray(pr.ai_proposed_paths) && pr.ai_proposed_paths.length)) bad("/provenance/ai_proposed_paths", "List what the AI proposed so a person can confirm it");
+    // The origin is history and stays "ai_proposed" for good. What a person has confirmed is a separate fact: the list holds what is
+    // still waiting for them, and `ai_confirmed: true` says the list is empty because they checked it, not because nobody looked.
+    if (pr.ai_confirmed !== undefined && typeof pr.ai_confirmed !== "boolean") bad("/provenance/ai_confirmed", "Must be true or false");
+    const waiting = Array.isArray(pr.ai_proposed_paths) ? pr.ai_proposed_paths.length : 0;
+    if (pr.ai_confirmed === true && waiting) bad("/provenance/ai_confirmed", "Cannot be confirmed while proposals are still listed; remove them once checked");
+    else if (pr.origin === "ai_proposed" && !waiting && pr.ai_confirmed !== true) bad("/provenance/ai_proposed_paths", "List what the AI proposed so a person can confirm it, or mark them confirmed");
   }
   list(m.provider_bindings, "/provider_bindings", 16)?.forEach((x, i) => {
     const p = `/provider_bindings/${i}`, o = obj(x, p, true);
