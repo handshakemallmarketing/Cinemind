@@ -4,10 +4,11 @@ import { api } from "./api";
 import { useLoad } from "./useLoad";
 import { spendChanged } from "./spend";
 import { useJobPoll } from "./useJobPoll";
+import { LiveWriterSetting, type LiveWriterInfo } from "./LiveWriterSetting";
 
 type Info = {
   enabled: boolean; can_draft: boolean; can_switch: boolean; provider_label: string; sends: string[]; script_revision: number | null;
-  quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null;
+  quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null; live_writer?: LiveWriterInfo;
 };
 type Draft = { id: string; status: string; last_error: string | null; result_revision_no: number | null; outcome_unknown?: boolean; quote_micros?: number | null };
 type Failure = { message: string; detail?: string; problems?: { path: string; message: string }[] };
@@ -99,6 +100,8 @@ export function DraftPanel({ projectId, onSaved }: { projectId: string; onSaved:
       {working && <p role="status">Working on it. You can leave this page.</p>}
       {fail && shown(fail)}
       {info.enabled && info.can_switch && <p><button className="quiet" onClick={() => toggle(false)}>Switch off drafting</button></p>}
+
+      {info.live_writer && <LiveWriterSetting projectId={projectId} info={info.live_writer} reload={reload} />}
 
       <h3>Or use another tool</h3>
       <p className="note">This sends nothing anywhere and costs nothing. Copy the request, use it in any tool you already have, then paste the screenplay it gives back.</p>

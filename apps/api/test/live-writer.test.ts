@@ -158,7 +158,7 @@ describe("who can change the switches, and what leaks", () => {
     await company(true);
     const id = await film(withKey, true);
     const o = (await call(withKey, "GET", `/v1/projects/${id}/screenplay/drafting`, OWN)).json().live_writer;
-    expect(o).toEqual({ state: "film_not_marked", key_connected: true, can_switch: true, film_marked: false });
+    expect(o).toEqual({ state: "film_not_marked", key_connected: true, can_switch: true, company_on: true, film_marked: false });
     const e = (await call(withKey, "GET", `/v1/projects/${id}/shots/suggesting`, ED)).json().live_writer;
     expect(e).toMatchObject({ can_switch: false, key_connected: true });
     expect((await call(noKey, "GET", `/v1/projects/${id}/screenplay/drafting`, OWN)).json().live_writer).toMatchObject({ state: "no_key", key_connected: false });

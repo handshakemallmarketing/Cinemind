@@ -34,6 +34,7 @@ export class LiveShotWriter extends SimulatedShotWriter {
 // What a panel shows. Never the key, only whether there is one.
 export async function liveInfo(c: PoolClient, ctx: Ctx, role: string, projectId: string) {
   return { state: await liveGate(c, !!ctx.writerKey, projectId), key_connected: !!ctx.writerKey, can_switch: role === "owner",
+    company_on: (await c.query("SELECT live_writer FROM tenant_features")).rows[0]?.live_writer === true,
     film_marked: (await c.query("SELECT live_writer_ok FROM projects WHERE id=$1", [projectId])).rows[0]?.live_writer_ok === true };
 }
 

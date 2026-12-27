@@ -5,10 +5,11 @@ import { useLoad } from "./useLoad";
 import { spendChanged } from "./spend";
 import { plural } from "./format";
 import { useJobPoll } from "./useJobPoll";
+import { LiveWriterSetting, type LiveWriterInfo } from "./LiveWriterSetting";
 
 type Info = {
   enabled: boolean; can_suggest: boolean; can_switch: boolean; provider_label: string; sends: string[]; scene_count: number;
-  quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null;
+  quote_micros: number | null; ceiling_available_micros: number; blocked_reason: string | null; active?: { id: string; status: string } | null; live_writer?: LiveWriterInfo;
 };
 type Made = { id: string; status: string; last_error: string | null; shots_added: number; outcome_unknown?: boolean; quote_micros?: number | null };
 type Failure = { message: string; detail?: string };
@@ -81,6 +82,7 @@ export function SuggestPanel({ projectId, shotCount, onDone }: { projectId: stri
       {working && <p role="status">Working on it. You can leave this page.</p>}
       {fail && shown(fail)}
       {info.enabled && info.can_switch && !open && <p><button className="quiet" onClick={() => toggle(false)}>Switch off shot suggestions</button></p>}
+      {info.live_writer && <LiveWriterSetting projectId={projectId} info={info.live_writer} reload={reload} />}
     </section>
   );
 }
