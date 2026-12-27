@@ -2,7 +2,7 @@
 
 Status: **registry built in the database; nine candidates, all `discovered`; none approved for anything.**
 
-The registry lives in `model_checkpoints` (migration 0036) with an append-only `model_lifecycle_events` history and one `inference_gate` row. The app can read them and cannot change them; the platform's owner connection changes a step only through `advance_model(id, to_state, evidence, actor)`.
+Hardened by migration 0037 (see the implementation register). The registry lives in `model_checkpoints` (migration 0036) with an append-only `model_lifecycle_events` history and one `inference_gate` row. The app can read them and cannot change them; the platform's owner connection changes a step only through `advance_model(id, to_state, evidence, actor)` or `record_model_facts(id, evidence, actor, changes)`; both need evidence, a name, and are logged.
 
 ## What the database enforces
 - Steps run one at a time, forward: discovered, license review, technical review, simulation approved, benchmark approved, qualified, production approved. Suspended and retired sit outside the order. A suspended model goes back only to license review. A retired model never returns.

@@ -47,13 +47,13 @@ const start = async (page: Page) => { await page.goto(`/projects/${PID}/shots`);
 
 type Live = { state: string; key_connected: boolean; can_switch: boolean; company_on: boolean; film_marked: boolean };
 const LIVE_NO_KEY: Live = { state: "no_key", key_connected: false, can_switch: true, company_on: false, film_marked: false };
-async function withLive(page: Page, live: () => Live, posts: string[] = []) {
+async function withLive(page: Page, live: () => Live, posts: string[] = [], onPost: (kind: "company" | "film") => void = () => {}) {
   const S = fresh(); await serve(page, S);
   await page.route(`**/api/v1/projects/${PID}/shots/suggesting`, (r) => json(r, {
     enabled: true, can_suggest: true, can_switch: true, provider: "simulated_writer", provider_label: "Simulated writer (not a real AI)", simulated: true,
     sends: ["scenes", "instruction", "shot_shape"], scene_count: 2, quote_micros: 1500, ceiling_available_micros: 98000, blocked_reason: null, active: null, live_writer: live() }));
-  await page.route("**/api/v1/features/live-writer", async (r) => { posts.push(`company ${r.request().postData()}`); return json(r, { on: true }); });
-  await page.route(`**/api/v1/projects/${PID}/live-writer`, async (r) => { posts.push(`film ${r.request().postData()}`); return json(r, { allowed: true }); });
+  await page.route("**/api/v1/features/live-writer", async (r) => { posts.push(`company ${r.request().postData()}`); onPost("company"); return json(r, { on: true }); });
+  await page.route(`**/api/v1/projects/${PID}/live-writer`, async (r) => { posts.push(`film ${r.request().postData()}`); onPost("film"); return json(r, { allowed: true }); });
 }
 
 test("with no key the owner sees 'not connected' and that nothing is sent, and no way to send live", async ({ page }) => {
@@ -69,13 +69,13 @@ test("with no key the owner sees 'not connected' and that nothing is sent, and n
 test("the owner switches the company on and allows the film, each asking the server once", async ({ page }) => {
   let live: Live = { state: "company_off", key_connected: true, can_switch: true, company_on: false, film_marked: false };
   const posts: string[] = [];
-  await withLive(page, () => live, posts);
+  // The fake server changes its answer only when it receives the person's request, as the real one would. Changing it earlier let
+  // a late page refresh read the new state before the click, which turned the click into the opposite request.
+  await withLive(page, () => live, posts, (kind) => { live = kind === "company" ? { ...live, state: "film_not_marked", company_on: true } : { ...live, state: "open", film_marked: true }; });
   await page.goto(`/projects/${PID}/shots`);
   await expect(panel(page)).toContainText("connected, but switched off for this company");
-  live = { ...live, state: "film_not_marked", company_on: true };
   await panel(page).getByRole("button", { name: "Switch the live writer on for this company" }).click();
   await expect(panel(page)).toContainText("switched on for this company, but this film is not allowed to go to it");
-  live = { ...live, state: "open", film_marked: true };
   await panel(page).getByRole("button", { name: "Allow this film to go to a live writer" }).click();
   await expect(panel(page)).toContainText("switched on for this company and allowed for this film");
   expect(posts).toEqual(['company {"on":true}', 'film {"allowed":true}']);

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { assertUsable, usableModels, ModelRefused, type RegistryModel } from "../src/model-selection";
 
 const REV = "a".repeat(40), SUM = "b".repeat(64);
-const m = (o: Partial<RegistryModel> = {}): RegistryModel => ({ publisherId: "x/y", role: "preview", lifecycle: "simulation_approved", commercialUse: "allowed", artifactRevision: REV, artifactChecksum: SUM, ...o });
+const m = (o: Partial<RegistryModel> = {}): RegistryModel => ({ publisherId: "x/y", role: "preview", alsoRoles: [], lifecycle: "simulation_approved", commercialUse: "allowed", artifactRevision: REV, artifactChecksum: SUM, ...o });
 const code = (f: () => unknown) => { try { f(); } catch (e) { return (e as ModelRefused).code; } return "no refusal"; };
 
 describe("which registered model may be used", () => {
@@ -23,6 +23,11 @@ describe("which registered model may be used", () => {
     expect(code(() => assertUsable(m({ artifactRevision: null }), "preview", "simulation"))).toBe("MODEL_NOT_PINNED");
     expect(code(() => assertUsable(m({ artifactChecksum: null }), "preview", "simulation"))).toBe("MODEL_NOT_PINNED");
     expect(code(() => assertUsable(m(), "hero", "simulation"))).toBe("MODEL_ROLE");
+  });
+  it("a model that serves a second role can be used for it, and a malformed pin is not a pin", () => {
+    expect(assertUsable(m({ alsoRoles: ["suggest"] }), "suggest", "simulation").publisherId).toBe("x/y");
+    expect(code(() => assertUsable(m({ artifactRevision: "main" }), "preview", "simulation"))).toBe("MODEL_NOT_PINNED");
+    expect(code(() => assertUsable(m({ artifactChecksum: "abc" }), "preview", "simulation"))).toBe("MODEL_NOT_PINNED");
   });
   it("CM-OSS-T13: with no approved model there is an error, not a fallback to something else", () => {
     expect(code(() => usableModels([m({ lifecycle: "discovered" }), m({ commercialUse: "restricted" })], "preview", "simulation"))).toBe("NO_MODEL_AVAILABLE");
