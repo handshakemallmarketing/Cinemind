@@ -95,3 +95,11 @@ Live inference is denied at five places: the API (`mode` other than `simulation`
 Acceptance tests covered at integration level so far (all in `apps/api/test/inference-gateway.test.ts`): T03, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16, T17, T22. Break checks: removing the dispatch re-check failed T08; removing the budget check failed T10.
 
 Not done: the HTTP routes that expose the gateway, the router (Phase D), and any tie from a take or shot to a request. The synthetic prices are invented placeholders, not provider quotes.
+
+## CM-OSS-003 Phase D: model routing (`apps/api/src/inference/router.ts`)
+
+Status: **implemented and tested** (`apps/api/test/inference-router.test.ts`, 5 tests, synthetic checkpoints in the real database). The family assignments (Qwen for text, DeepSeek for critique, Qwen Image for images, Wan for preview, HunyuanVideo for cinematic, SkyReels for extension) are **proposals from the plan, not measured quality and not a license endorsement**.
+
+The router reads the registry, filters with the same `assertUsable` rules the gateway uses (approval, license, territory, use, role, pin), then by what the model can do, the length, the hardware on offer and which checkpoints are available, and only then ranks by family preference. Every candidate gets a recorded verdict and reason. When nothing is left it throws `NoRoute` with those reasons; it never reaches for an unapproved model. The gateway and database re-check the chosen model at submission and dispatch. The nine real candidates are all rejected as `MODEL_NOT_APPROVED`.
+
+Not done: cost is only the simulated estimate and is not yet a ranking factor; "availability" is a caller-supplied list until the GPU fleet (Phase F) exists.

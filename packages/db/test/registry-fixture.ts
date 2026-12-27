@@ -17,11 +17,11 @@ export async function reviewers(owner: pg.Pool): Promise<{ admin: Reviewer; revi
   return { admin: await make("fixture-admin", "administrator"), reviewer: await make("fixture-reviewer", "reviewer") };
 }
 export type Fixture = { id: string; manifest: string };
-export async function syntheticCheckpoint(owner: pg.Pool, who: Reviewer, name: string, o: { modes?: string[]; role?: string; territories?: string[]; uses?: string[]; maxSeconds?: number } = {}): Promise<Fixture> {
+export async function syntheticCheckpoint(owner: pg.Pool, who: Reviewer, name: string, o: { modes?: string[]; role?: string; territories?: string[]; uses?: string[]; maxSeconds?: number; family?: string; vram?: number } = {}): Promise<Fixture> {
   const q = (sql: string, a: unknown[]) => owner.query(sql, a);
-  const id = (await q("SELECT register_model($1,$2,'wan',$3,true,$4) AS id", [who.secret, `cinemind-fixture/${name}`, o.role ?? "preview", EV])).rows[0].id as string;
+  const id = (await q("SELECT register_model($1,$2,$5,$3,true,$4) AS id", [who.secret, `cinemind-fixture/${name}`, o.role ?? "preview", EV, o.family ?? "wan"])).rows[0].id as string;
   const facts = { license_name: "Fixture License", license_version: "1.0", commercial_use: "allowed", source_repo: "fixture/source", artifact_revision: REV, manifest_runtime: { engine: "fixture-engine", engine_version: "1.0", precision: "fp16" },
-    usage_restrictions: "Fixture only.", rules_status: "structured", permitted_uses: o.uses ?? ["internal_testing"], excluded_territories: o.territories ?? ["KP"], min_vram_gb: 12, engines: ["fixture-engine"], precisions: ["fp16"],
+    usage_restrictions: "Fixture only.", rules_status: "structured", permitted_uses: o.uses ?? ["internal_testing"], excluded_territories: o.territories ?? ["KP"], min_vram_gb: o.vram ?? 12, engines: ["fixture-engine"], precisions: ["fp16"],
     modes: o.modes ?? ["text_to_video", "image_to_video"], max_seconds: o.maxSeconds ?? 10 };
   await q("SELECT record_model_facts($1,$2,$3,$4)", [who.secret, id, EV, JSON.stringify(facts)]);
   await q("SELECT add_manifest_file($1,$2,'weights','model.safetensors',$3,1000,'fixture/source',$4)", [who.secret, id, SUM("1"), REV]);

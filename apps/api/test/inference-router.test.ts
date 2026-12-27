@@ -1,0 +1,69 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
+import { freshDb } from "../../../packages/db/test/helpers";
+import { reviewers, syntheticCheckpoint, type Fixture, type Reviewer } from "../../../packages/db/test/registry-fixture";
+import { loadRegistry, route, routeAndSubmit, NoRoute } from "../src/inference/router";
+import { runNext } from "../src/inference/gateway";
+
+let owner: pg.Pool, app: pg.Pool, A: string, P: string, rev: Reviewer, wan: Fixture, hunyuan: Fixture, sky: Fixture, qwen: Fixture, bigVram: Fixture;
+const USER = "00000000-0000-0000-0000-0000000000a1";
+const want = { kind: "text_to_video" as const, seconds: 4, territory: "GH", use: "internal_testing" as const, availableVramGb: 24 };
+const sub = (o = {}) => ({ tenantId: A, principalId: USER, projectId: P, kind: "text_to_video" as const, mode: "simulation", territory: "GH", use: "internal_testing" as const, idempotencyKey: `rk-${Math.random().toString(36).slice(2)}-xx`, payload: { seconds: 4 }, availableVramGb: 24, ...o });
+
+beforeAll(async () => {
+  ({ owner, app } = await freshDb());
+  A = (await owner.query("INSERT INTO tenants(name) VALUES('A') RETURNING id")).rows[0].id;
+  P = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [A])).rows[0].id;
+  await owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1, 100000000)", [A]);
+  ({ reviewer: rev } = await reviewers(owner));
+  wan = await syntheticCheckpoint(owner, rev, "wan", { family: "wan", role: "preview" });
+  hunyuan = await syntheticCheckpoint(owner, rev, "hunyuan", { family: "hunyuan", role: "hero" });
+  sky = await syntheticCheckpoint(owner, rev, "sky", { family: "skyreels", role: "extend", modes: ["video_extension"] });
+  qwen = await syntheticCheckpoint(owner, rev, "qwen", { family: "qwen", role: "draft", modes: ["text"] });
+  bigVram = await syntheticCheckpoint(owner, rev, "wan-big", { family: "wan", role: "preview", vram: 80 });
+}, 60000);
+afterAll(async () => { await owner.end(); await app.end(); });
+
+describe("capability-based routing over the registry (proposed assignments, not verified quality)", () => {
+  it("CM-OSS-T04/T05/T06: each kind of work goes to the family assigned to it, and only among models the registry allows", async () => {
+    const reg = await loadRegistry(app, A);
+    expect(route(reg, want).chosen.family).toBe("wan");
+    expect(route(reg, { ...want, quality: "cinematic" }).chosen.family).toBe("hunyuan"); // hero-role model preferred for cinematic work
+    expect(route(reg, { ...want, kind: "video_extension", seconds: undefined }).chosen.family).toBe("skyreels");
+    expect(route(reg, { ...want, kind: "text", seconds: undefined }).chosen).toMatchObject({ family: "qwen", role: "draft" });
+  });
+  it("the real candidates are never chosen: they are discovered, so every one is rejected for approval", async () => {
+    const reg = await loadRegistry(app, A);
+    const real = reg.filter((m) => !m.isSynthetic);
+    expect(real).toHaveLength(9);
+    const d = route(reg, want);
+    for (const r of d.considered.filter((c) => real.some((m) => m.checkpointId === c.checkpointId))) expect(r).toMatchObject({ verdict: "rejected", reason: "MODEL_NOT_APPROVED" });
+  });
+  it("hardware, duration, territory and use each remove a candidate, with the reason recorded", async () => {
+    const reg = await loadRegistry(app, A);
+    const d = route(reg, want); const big = d.considered.find((c) => c.checkpointId === bigVram.id);
+    expect(big).toMatchObject({ verdict: "rejected", reason: "HARDWARE" });
+    expect(route(reg, { ...want, availableVramGb: 100, quality: "preview" }).considered.find((c) => c.checkpointId === bigVram.id)?.verdict).toBe("rejected"); // still lower preference than the smaller one
+    expect(() => route(reg, { ...want, seconds: 60 })).toThrow(NoRoute);
+    expect(() => route(reg, { ...want, territory: "KP" })).toThrow(NoRoute);
+    expect(() => route(reg, { ...want, use: "commercial_film_production" })).toThrow(NoRoute);
+    expect(() => route(reg, { ...want, availableVramGb: 4 })).toThrow(NoRoute);
+  });
+  it("CM-OSS-T13: when the preferred model is not available the router does not reach for an unapproved one", async () => {
+    const reg = await loadRegistry(app, A);
+    expect(() => route(reg, { ...want, kind: "image", seconds: undefined })).toThrow(NoRoute); // no image model is approved; the real Qwen Image candidate is not
+    try { route(reg, { ...want, kind: "image", seconds: undefined }); } catch (e) { expect((e as NoRoute).considered.every((c) => c.verdict === "rejected")).toBe(true); }
+    expect(route(reg, { ...want, availableCheckpointIds: [hunyuan.id] }).chosen.checkpointId).toBe(hunyuan.id); // only a model that is both available and approved
+    expect(() => route(reg, { ...want, availableCheckpointIds: [] })).toThrow(NoRoute);
+  });
+  it("routing and submitting run through the gateway: the chosen job is queued and runs; a model suspended after routing is refused with no substitute", async () => {
+    const r = await routeAndSubmit(app, sub());
+    expect(r.decision.chosen.family).toBe("wan");
+    expect((await runNext(app, A, { workerId: "r1" }))?.outcome).toBe("succeeded");
+    // Suspend the preferred model, then route afresh: the next approved family is used, because the registry now says so, not as a guess.
+    await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [rev.secret, wan.id, "Suspended for the router test."]);
+    const r2 = await routeAndSubmit(app, sub());
+    expect(r2.decision.chosen.family).toBe("hunyuan");
+    expect(r2.decision.considered.find((c) => c.checkpointId === wan.id)).toMatchObject({ verdict: "rejected", reason: "MODEL_NOT_APPROVED" });
+  });
+});
