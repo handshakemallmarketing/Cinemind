@@ -94,3 +94,19 @@ the lease lapsing, recovers the job, lets a second process finish it, and finds 
 - No independent review of this branch has taken place.
 
 **Readiness: NOT READY FOR SUPERVISED GPU BENCHMARKING.** M2 and M3 remain NOT CERTIFIED.
+
+
+## CM-006 state (2026-12-28) at the commit named in the closing report
+
+| Item | State | Evidence |
+|---|---|---|
+| Decision manifests, DB-side chain and role checks | Done, local | `cm-test-003` steps 16–17; deliberate break (trigger removed) failed 7 of 18 steps |
+| Worker heartbeat, stale-worker recovery | Done, local | `worker-process.test.ts` (process-group SIGKILL, 300 s lease, recovered after 15 s) |
+| Real PostgreSQL outage | Done at database level only | `restart-recovery.test.ts`, needs `PG_BIN` and `CINEMIND_REQUIRE_PG_RECOVERY=1` (2 passed) |
+| Storage interruption, emergency suspension | Done in `cm-test-003` step 18, storage faked locally | step 18 |
+| Backup and restore | Done on local Postgres 16 | `packages/db/test/backup-restore.test.ts` |
+| Isolation fails closed | Done | `egress.test.ts`; host-dependent on Railway, unverified |
+| Nine checkpoints: revisions, license hashes, manifests | Recorded for read-only metadata; **no license verified, none qualified** | `CM-MODEL-QUALIFICATION-PACKAGE.md`, `evidence/hf-metadata-2026-12-28.json` |
+| R2 live tests | Procedure written, **not run** | `docs/deploy/r2-isolated-test-procedure.md` |
+| Railway/Cloudflare deployment verification | **Not done** (no deploy authorized) | `docs/deploy/operations-readiness.md` |
+| Independent review | Outstanding | — |
