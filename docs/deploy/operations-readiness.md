@@ -1,6 +1,6 @@
 # Operations readiness: Railway and Cloudflare (CM-005-R1)
 
-Status: **written, not verified in a deployed environment.** No deployment, spend or GPU was authorized, so every "expected" below is a design statement or a statement about local tests, and each says which.
+Status: **partly verified in one temporary hosted run on 2026-12-28 (see the CM-007 hosted section at the end); otherwise written, not verified.** No deployment, spend or GPU was authorized, so every "expected" below is a design statement or a statement about local tests, and each says which.
 
 ## Shape (standard: Railway for compute and Postgres, Cloudflare for object storage and the edge)
 
@@ -50,3 +50,14 @@ Health has three public, sign-in-free answers that carry no company or worker da
 - **Lost is not stopped:** a lost worker's synthetic work is requeued with recorded evidence; any other work is `quarantined` (GPU held, money counted) until `confirmTermination` records provider or operator evidence (migration 0050). There is no real provider yet, so the non-synthetic path is tested by relabelling a row in a test database.
 - **Worker recovery:** database or storage trouble makes the worker log `recovering` and retry with bounded backoff (0.5 s doubling to 30 s with jitter); SIGTERM stops it (exit 0); the supervisor (Railway) restarts it on crash. Real Postgres kill and restart proven locally.
 - **Not proven on Railway:** any of the above in the hosted environment. See `CM-DEPLOYMENT-AUTHORIZATION-REQUEST.md`.
+
+
+## CM-007 hosted run (2026-12-28), what it changed in this document
+
+One temporary Railway project plus one private R2 bucket ran the exact commit b7d0c50 for about six hours and were then deleted. Results (table in `docs/registers/CM-007-HOSTED-CERTIFICATION-RESULT.md`):
+
+- **Verified hosted:** the six live R2 tests (after a test defect was fixed); company separation at database and storage level; worker restart with new incarnation and zero duplicate successes; Postgres restart recovery of the worker; storage secret replaced with a wrong value (reversible): new API deployment refused to start, old one kept serving; spend ceiling at zero refused submissions.
+- **Failed hosted:** egress isolation. Railway containers cannot create a network namespace, so `CM_REQUIRE_EGRESS_ISOLATION=1` makes readiness 503 and media checks refuse. The earlier line "Railway's container permissions for that are unverified" is now resolved: they do not permit it. The worker therefore cannot finish a job on Railway.
+- **Blocked or not tested:** hosted artifact delivery and checksum across recovery, Railway-native backup (Pro plan), studio forwarding.
+- **Still true:** the API, studio and Postgres belong on Railway; the inference worker does not. See CM-008.
+- The "What must happen before this is called ready" list above is superseded by `docs/deploy/CM-008-DEPLOYMENT-AUTHORIZATION-REQUEST.md`.

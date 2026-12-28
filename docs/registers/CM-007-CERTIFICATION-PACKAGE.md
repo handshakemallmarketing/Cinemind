@@ -40,8 +40,18 @@ Details: `CM-PRIORITY-MODEL-DOSSIER.md`.
 | B | License approvals | BLOCKED on William |
 | C | Benchmark specification | VERIFIED as a document; **not run** |
 | C | Executive spend cap, provider | BLOCKED |
-| D | Deployment authorization request | Written; **BLOCKED on approval** |
-| D | Deploy, R2 live, backup on Railway, hosted isolation, interruption tests, cleanup | NOT TESTED (no authorization) |
+| D | Deployment authorization request | Approved 2026-12-28 by the account owner (commit b7d0c50, $25, seven days); executed and torn down the same day |
+| D | Six live R2 tests (hosted, real bucket) | **VERIFIED** (the sixth failed first on a defect in the committed test, fixed in d48cd7f; passed on rerun) |
+| D | Hosted company isolation | **VERIFIED at database and storage level only.** The API-level cross-company checks inside the end-to-end test did not run (blocked below) |
+| D | Hosted network-egress isolation | **FAILED on Railway.** The container cannot create a network namespace; readiness reports 503; the control held and was not weakened |
+| D | API-to-worker shared storage, artifact checksum and approval integrity across recovery | **BLOCKED** by the egress failure: no artifact could be produced hosted |
+| D | Worker termination and recovery | **PARTIAL.** Restart, supersede and zero duplicate successes seen hosted; completion of recovered work not seen |
+| D | Database interruption | **PARTIAL.** Postgres restart: worker recovered in about 5 seconds, API stayed live. No in-flight work was involved |
+| D | Storage interruption | **PARTIAL.** Wrong-secret injection (reversible): the new API deployment refused to start and the previous one kept serving; the "storage down" readiness answer was not observed; secret restored |
+| D | Emergency suspension and dispatch prevention | **PARTIAL.** Spend-ceiling path verified hosted (409 BUDGET_EXHAUSTED); model suspension not exercised hosted. Company-wide stop is new in CM-008 and local only |
+| D | Railway database backup and independent scratch restore | **BLOCKED** (manual backups need a Pro workspace; plan not changed). Local restore tests pass |
+| D | Studio forwarding | **NOT TESTED** (studio service was used as the test runner) |
+| D | Teardown and cost | Cloudflare token revoked, bucket deleted; Railway services and volume deleted (empty project shell remains). Workspace usage $3.29 to $3.39, about $0.10, an estimate not an itemized charge |
 | E | 34 PR #4 findings reconciled to tests | VERIFIED as a document (`CM-PR4-REVIEW-DISPOSITION.md`) |
 | E | Independent code and security review | **BLOCKED** (must be done by someone other than the author; self-review is not counted) |
 | E | Deliberate-break checks | VERIFIED for CM-006/007 protections (see section 1) |
@@ -54,8 +64,8 @@ Company separation (forced row-level security) is covered by the existing suites
 ## 5. Executive approvals outstanding
 
 1. William: license decisions 1–8 in the dossier.
-2. Account owner: signature on `CM-DEPLOYMENT-AUTHORIZATION-REQUEST.md` (SHA, spend limit).
-3. Account owner: create the R2 test bucket and scoped key (or authorize me to), for the six live tests.
+2. ~~Account owner: signature on the deployment request~~ Done 2026-12-28 for that run only; it has been used and does not carry over.
+3. ~~R2 test bucket and scoped key~~ Done and removed. A new run needs a new authorization (CM-008 request).
 4. Executive: separate written authorization for GPU rental and weight download (provider, configs, spend cap, dates).
 5. A reviewer independent of the author: code and security review.
 
@@ -66,3 +76,8 @@ Local code: revert the commit range on `claude/cm-oss-002`; migrations 0049–00
 ## 7. Why the gate stays RED
 
 Supervised GPU benchmarking needs, at minimum: a recorded license decision for at least one checkpoint per needed role; a verified hosted environment (isolation, backup, R2, interruptions) or an accepted private-worker architecture; an independent review; and the executive's authorization. None exists yet.
+
+
+## 8. Hosted results and where CM-008 continues (added 2026-12-28)
+
+Full hosted table: `CM-007-HOSTED-CERTIFICATION-RESULT.md`. The previous partial tests are not operational certification. The gate stays RED for these reasons, in this order: (1) hosted egress isolation FAILED on Railway; (2) no hosted artifact was produced end to end; (3) hosted backup restore was not done; (4) studio forwarding not tested; (5) no license decisions; (6) no independent review. CM-008 (`CM-008-PRIVATE-WORKER-ARCHITECTURE.md`) designs a private inference worker so (1) and (2) can be tested without weakening the requirement. Nothing in CM-008 has been provisioned.

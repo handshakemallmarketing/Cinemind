@@ -19,7 +19,7 @@ export type Submission = Readonly<{
 }>;
 export type Failure = "LIVE_INFERENCE_DISABLED" | "UNKNOWN_PROJECT" | "RIGHTS_NOT_CLEARED" | "MODEL_UNKNOWN" | "MODEL_NOT_APPROVED" | "MODEL_LICENSE_HELD" | "MODEL_TERRITORY" | "MODEL_USE"
   | "MODEL_ROLE" | "MODEL_NOT_PINNED" | "MODEL_MANIFEST_CHANGED" | "MODEL_CAPABILITY" | "BUDGET_EXHAUSTED" | "IDEMPOTENCY_CONFLICT" | "BAD_REQUEST"
-  | "ARTIFACT_CHECKSUM_MISMATCH" | "ARTIFACT_NOT_PLAYABLE" | "RIGHTS_REVOKED" | "EXTERNAL_TRANSMISSION_REFUSED" | "BILLING_CONFLICT" | "BILLING_INVALID" | "BILLING_NOT_YOURS" | "BILLING_NOTHING_OPEN" | "BILLING_EXCEEDS_ESTIMATE" | "SYNTHETIC_PROVIDER_ERROR" | "TIMED_OUT" | "CANCELLED";
+  | "ARTIFACT_CHECKSUM_MISMATCH" | "ARTIFACT_NOT_PLAYABLE" | "RIGHTS_REVOKED" | "EXTERNAL_TRANSMISSION_REFUSED" | "BILLING_CONFLICT" | "BILLING_INVALID" | "BILLING_NOT_YOURS" | "BILLING_NOTHING_OPEN" | "BILLING_EXCEEDS_ESTIMATE" | "SYNTHETIC_PROVIDER_ERROR" | "TIMED_OUT" | "CANCELLED" | "INFERENCE_SUSPENDED";
 export class GatewayRefused extends Error { constructor(readonly code: Failure, message: string) { super(message); } }
 
 const MODE_OF: Record<Kind, string> = { text: "text", image: "image", image_edit: "image_edit", text_to_video: "text_to_video", image_to_video: "image_to_video", video_extension: "video_extension" };
@@ -34,7 +34,7 @@ export function estimateMicros(kind: Kind, payload: Record<string, unknown>): nu
   return base[kind];
 }
 
-const MAP: [RegExp, Failure][] = [[/LIVE_INFERENCE_DISABLED/, "LIVE_INFERENCE_DISABLED"], [/MODEL_UNKNOWN/, "MODEL_UNKNOWN"], [/MODEL_NOT_APPROVED/, "MODEL_NOT_APPROVED"], [/MODEL_LICENSE_HELD/, "MODEL_LICENSE_HELD"],
+const MAP: [RegExp, Failure][] = [[/INFERENCE_SUSPENDED/, "INFERENCE_SUSPENDED"], [/LIVE_INFERENCE_DISABLED/, "LIVE_INFERENCE_DISABLED"], [/MODEL_UNKNOWN/, "MODEL_UNKNOWN"], [/MODEL_NOT_APPROVED/, "MODEL_NOT_APPROVED"], [/MODEL_LICENSE_HELD/, "MODEL_LICENSE_HELD"],
   [/MODEL_TERRITORY/, "MODEL_TERRITORY"], [/MODEL_USE/, "MODEL_USE"], [/MODEL_ROLE/, "MODEL_ROLE"], [/MODEL_NOT_PINNED/, "MODEL_NOT_PINNED"], [/MODEL_MANIFEST_CHANGED/, "MODEL_MANIFEST_CHANGED"], [/BUDGET_EXHAUSTED/, "BUDGET_EXHAUSTED"]];
 export function structured(e: unknown): GatewayRefused | null {
   if (e instanceof GatewayRefused) return e;
@@ -197,6 +197,8 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
   const lease = Math.max(5, o.leaseSeconds ?? 60);
   // Dispatch: queued -> running. The database re-checks the model here, so a suspension after acceptance stops the work.
   const taken = await withTenant(pool, tenantId, async (c) => {
+    // A stopped company dispatches nothing: queued work waits, running work finishes. The database refuses the start as well (migration 0052).
+    if ((await c.query("SELECT 1 FROM inference_halts")).rowCount) return null;
     const q = await c.query("SELECT i.id, i.kind, i.request_hash, i.payload, i.deadline_at < now() AS late, m.min_vram_gb FROM inference_requests i JOIN model_checkpoints m ON m.id = i.checkpoint_id WHERE i.status='queued' ORDER BY i.created_at LIMIT 20 FOR UPDATE OF i SKIP LOCKED");
     if (!q.rowCount) return null;
     let waiting = false;
@@ -282,4 +284,25 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
 export async function reconcileExposure(pool: Pool, tenantId: string, id: string, report: { source: string; amountMicros: number }): Promise<number> {
   try { return Number((await withTenant(pool, tenantId, (c) => c.query("SELECT reconcile_exposure($1,$2,$3) AS v", [id, report.source, report.amountMicros]))).rows[0].v); }
   catch (e) { const m = /(BILLING_[A-Z_]+)/.exec(String((e as Error).message)); if (m) throw new GatewayRefused(m[1] as Failure, `The billing report was refused: ${m[1]}.`); throw e; }
+}
+
+// Emergency stop for one company: nothing new is accepted, nothing queued starts, and every worker grant it holds is revoked at once.
+// Work already running is not killed (its result is still checked for rights and checksum); cancel it separately if it must stop.
+export async function suspendInference(pool: Pool, tenantId: string, by: string, reason: string): Promise<{ revokedGrants: number }> {
+  return withTenant(pool, tenantId, async (c) => {
+    await c.query("INSERT INTO inference_halts(tenant_id, halted_by, reason) VALUES ($1,$2,$3) ON CONFLICT (tenant_id) DO NOTHING", [tenantId, by, reason.slice(0, 500)]);
+    const r = await c.query("UPDATE worker_token_grants SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL");
+    await receipt(c, tenantId, null, "inference_suspended", null, { by, grants_revoked: r.rowCount });
+    return { revokedGrants: r.rowCount ?? 0 };
+  });
+}
+export async function resumeInference(pool: Pool, tenantId: string, by: string): Promise<boolean> {
+  return withTenant(pool, tenantId, async (c) => {
+    const r = await c.query("DELETE FROM inference_halts");
+    if (r.rowCount) await receipt(c, tenantId, null, "inference_resumed", null, { by });
+    return (r.rowCount ?? 0) > 0;     // old grants stay revoked: a worker must be given a new one on purpose
+  });
+}
+export async function isSuspended(pool: Pool, tenantId: string): Promise<boolean> {
+  return withTenant(pool, tenantId, async (c) => (await c.query("SELECT 1 FROM inference_halts")).rowCount === 1);
 }

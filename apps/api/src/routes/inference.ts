@@ -4,7 +4,7 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import type { Storage } from "../storage";
 import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
-import { cancel, workerStatus, GatewayRefused, progressOf, type Failure, type Kind } from "../inference/gateway";
+import { cancel, workerStatus, suspendInference, resumeInference, isSuspended, GatewayRefused, progressOf, type Failure, type Kind } from "../inference/gateway";
 import { NoRoute, routeAndSubmit } from "../inference/router";
 
 // CM-R11: the HTTP door to the inference gateway. The gateway checks the company; this file checks the person and the project.
@@ -13,7 +13,7 @@ import { NoRoute, routeAndSubmit } from "../inference/router";
 // answers "not found", the same as one that does not exist.
 const KINDS: readonly Kind[] = ["text", "image", "image_edit", "text_to_video", "image_to_video", "video_extension"];
 const isUuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
-const STATUS: Partial<Record<Failure, number>> = { LIVE_INFERENCE_DISABLED: 403, EXTERNAL_TRANSMISSION_REFUSED: 422, UNKNOWN_PROJECT: 404, MODEL_UNKNOWN: 404, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 422 };
+const STATUS: Partial<Record<Failure, number>> = { LIVE_INFERENCE_DISABLED: 403, INFERENCE_SUSPENDED: 503, EXTERNAL_TRANSMISSION_REFUSED: 422, UNKNOWN_PROJECT: 404, MODEL_UNKNOWN: 404, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 422 };
 
 export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Storage) {
   const project = async (req: FastifyRequest, c: PoolClient, s: ReturnType<typeof requireSession>, id: string) => {
@@ -64,6 +64,26 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
     const s = requireSession(req, ctx);
     await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner", "director"]));
     return workerStatus(ctx.pool, s.tenantId);
+  });
+
+  // Emergency stop and restart for the whole company. Owners only: it is the one switch that halts every film at once.
+  app.get("/v1/inference/suspension", async (req) => {
+    const s = requireSession(req, ctx);
+    await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner", "director"]));
+    return { suspended: await isSuspended(ctx.pool, s.tenantId) };
+  });
+  app.post("/v1/inference/suspension", async (req) => {
+    const s = requireSession(req, ctx);
+    await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner"]));
+    const b = (req.body ?? {}) as { suspended?: unknown; reason?: unknown };
+    if (typeof b.suspended !== "boolean") throw new Problem(422, "INVALID", "Say whether inference should be suspended (true) or resumed (false).");
+    if (b.suspended) {
+      if (typeof b.reason !== "string" || !b.reason.trim()) throw new Problem(422, "INVALID", "Give a reason; it is kept with the stop.");
+      const r = await suspendInference(ctx.pool, s.tenantId, s.principalId, b.reason.trim());
+      return { suspended: true, revoked_worker_grants: r.revokedGrants };
+    }
+    await resumeInference(ctx.pool, s.tenantId, s.principalId);
+    return { suspended: false };
   });
 
   const found = async (req: FastifyRequest, id: string, rid: string) => {

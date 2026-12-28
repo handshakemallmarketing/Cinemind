@@ -103,3 +103,8 @@ Status: **implemented and tested** (`apps/api/test/inference-router.test.ts`, 5 
 The router reads the registry, filters with the same `assertUsable` rules the gateway uses (approval, license, territory, use, role, pin), then by what the model can do, the length, the hardware on offer and which checkpoints are available, and only then ranks by family preference. Every candidate gets a recorded verdict and reason. When nothing is left it throws `NoRoute` with those reasons; it never reaches for an unapproved model. The gateway and database re-check the chosen model at submission and dispatch. The nine real candidates are all rejected as `MODEL_NOT_APPROVED`.
 
 Not done: cost is only the simulated estimate and is not yet a ranking factor; "availability" is a caller-supplied list until the GPU fleet (Phase F) exists.
+
+
+## CM-007 hosted run and CM-008 (2026-12-28)
+
+CM-007's hosted run is recorded in `CM-007-HOSTED-CERTIFICATION-RESULT.md`; it did not certify operations. CM-008 work (private worker design and local controls) is tracked in `CM-008-IMPLEMENTATION-REGISTER.md`. Migration 0052 adds `worker_token_grants` and `inference_halts` (add-only; widens the receipt event check).

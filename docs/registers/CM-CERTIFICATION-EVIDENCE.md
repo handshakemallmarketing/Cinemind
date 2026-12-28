@@ -107,6 +107,11 @@ the lease lapsing, recovers the job, lets a second process finish it, and finds 
 | Backup and restore | Done on local Postgres 16 | `packages/db/test/backup-restore.test.ts` |
 | Isolation fails closed | Done | `egress.test.ts`; host-dependent on Railway, unverified |
 | Nine checkpoints: revisions, license hashes, manifests | Recorded for read-only metadata; **no license verified, none qualified** | `CM-MODEL-QUALIFICATION-PACKAGE.md`, `evidence/hf-metadata-2026-12-28.json` |
-| R2 live tests | Procedure written, **not run** | `docs/deploy/r2-isolated-test-procedure.md` |
-| Railway/Cloudflare deployment verification | **Not done** (no deploy authorized) | `docs/deploy/operations-readiness.md` |
+| R2 live tests | **Run hosted 2026-12-28: six of six pass** (sixth after a one-line test fix) | `CM-007-HOSTED-CERTIFICATION-RESULT.md` |
+| Railway/Cloudflare deployment verification | **Partly done, one temporary run, now deleted.** Egress isolation FAILED on Railway; end-to-end artifact and hosted backup restore BLOCKED; studio forwarding NOT TESTED | `CM-007-HOSTED-CERTIFICATION-RESULT.md` |
 | Independent review | Outstanding | — |
+
+
+## CM-008 state (2026-12-28), local only
+
+Built and tested locally, none of it deployed: worker tokens (15-minute cap, replay refusal, revocation, key rotation, per-scope), a worker HTTP door that exists only when switched on, a network-isolation report that fails closed, a company-wide emergency stop enforced in code and by the database, and sealed off-volume database backups with an independent restore. Evidence: `worker-auth.test.ts` (30), `backup-vault.test.ts` (8), `cm-test-004.test.ts` (3, local simulation). Specified but **not implemented**: worker claim and settle over HTTP, worker-scoped storage credentials, Cloudflare Access checks in the API, the R2 vault adapter and the worker-side reporter. See `CM-008-IMPLEMENTATION-REGISTER.md`. The gate is RED.
