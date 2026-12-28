@@ -8,7 +8,7 @@ import { runNext } from "../src/inference/gateway";
 let deepseek: Fixture, owner: pg.Pool, app: pg.Pool, A: string, P: string, rev: Reviewer, wan: Fixture, hunyuan: Fixture, sky: Fixture, qwen: Fixture, bigVram: Fixture;
 const USER = "00000000-0000-0000-0000-0000000000a1";
 const want = { kind: "text_to_video" as const, seconds: 4, territory: "GH", use: "internal_testing" as const, availableVramGb: 24 };
-const sub = (o = {}) => ({ tenantId: A, principalId: USER, projectId: P, kind: "text_to_video" as const, mode: "simulation", territory: "GH", use: "internal_testing" as const, idempotencyKey: `rk-${Math.random().toString(36).slice(2)}-xx`, payload: { seconds: 4 }, availableVramGb: 24, ...o });
+const sub = (o = {}) => ({ tenantId: A, principalId: USER, projectId: P, kind: "text_to_video" as const, mode: "simulation", territory: "GH", use: "internal_testing" as const, idempotencyKey: `rk-${Math.random().toString(36).slice(2)}-xx`, payload: { seconds: 4 }, ...o });
 
 beforeAll(async () => {
   ({ owner, app } = await freshDb());
@@ -16,6 +16,7 @@ beforeAll(async () => {
   P = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [A])).rows[0].id;
   await owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1, 100000000)", [A]);
   ({ reviewer: rev } = await reviewers(owner));
+  await owner.query("SELECT provision_simulated_node('sim-a', 'Simulated 24GB', 24, 1000000), provision_simulated_node('sim-b', 'Simulated 48GB', 48, 2000000)");
   wan = await syntheticCheckpoint(owner, rev, "wan", { family: "wan", role: "preview" });
   hunyuan = await syntheticCheckpoint(owner, rev, "hunyuan", { family: "hunyuan", role: "hero" });
   sky = await syntheticCheckpoint(owner, rev, "sky", { family: "skyreels", role: "extend", modes: ["video_extension"] });

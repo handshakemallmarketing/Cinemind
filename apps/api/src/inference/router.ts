@@ -54,9 +54,15 @@ export function route(registry: readonly Row[], w: Want): Decision {
 
 // Route, then hand to the gateway. The gateway repeats every check against the live registry inside its own transaction, so a model
 // suspended between routing and submitting is refused there and no other model is tried.
-export async function routeAndSubmit(pool: Pool, s: Omit<Submission, "checkpointId" | "manifestSha256" | "role" | "kind"> & { kind: Kind; role?: "draft" | "suggest" | "critique"; quality?: "preview" | "cinematic"; availableVramGb: number }): Promise<{ decision: Decision; accepted: Accepted }> {
+// The most free memory on any one node right now. Hardware is whatever the fleet says is there and unreserved, never what a caller claims.
+export async function fleetFreeVram(pool: Pool, tenantId: string): Promise<number> {
+  const r = await withTenant(pool, tenantId, (c) => c.query("SELECT coalesce(max(free_vram_gb), 0)::int AS v FROM fleet_free()"));
+  return r.rows[0].v as number;
+}
+
+export async function routeAndSubmit(pool: Pool, s: Omit<Submission, "checkpointId" | "manifestSha256" | "role" | "kind"> & { kind: Kind; role?: "draft" | "suggest" | "critique"; quality?: "preview" | "cinematic" }): Promise<{ decision: Decision; accepted: Accepted }> {
   const registry = await loadRegistry(pool, s.tenantId);
-  const decision = route(registry, { kind: s.kind, role: s.role, quality: s.quality, seconds: Number(s.payload.seconds ?? 0) || undefined, territory: s.territory, use: s.use, availableVramGb: s.availableVramGb });
+  const decision = route(registry, { kind: s.kind, role: s.role, quality: s.quality, seconds: Number(s.payload.seconds ?? 0) || undefined, territory: s.territory, use: s.use, availableVramGb: await fleetFreeVram(pool, s.tenantId) });
   const accepted = await submit(pool, { ...s, checkpointId: decision.chosen.checkpointId, manifestSha256: decision.chosen.manifestSha256, role: decision.chosen.role });
   return { decision, accepted };
 }

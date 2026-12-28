@@ -26,6 +26,7 @@ beforeAll(async () => {
   PA = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [A])).rows[0].id; PB = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [B])).rows[0].id;
   await setCeiling(A, 100_000_000); await setCeiling(B, 100_000_000);
   ({ admin, reviewer: rev } = await reviewers(owner));
+  await owner.query("SELECT provision_simulated_node('sim-a', 'Simulated 24GB', 24, 1000000), provision_simulated_node('sim-b', 'Simulated 48GB', 48, 2000000)");
   video = await syntheticCheckpoint(owner, rev, "video"); textOnly = await syntheticCheckpoint(owner, rev, "text-only", { modes: ["text"], role: "preview" });
 }, 60000);
 afterAll(async () => { await owner.end(); await app.end(); });
