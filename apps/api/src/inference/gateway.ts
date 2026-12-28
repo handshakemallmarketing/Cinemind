@@ -156,6 +156,12 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
     if (r.rowCount) await receipt(c, tenantId, taken.id, status, extra.code ?? null, extra.sha ? { sha256: extra.sha, bytes: extra.bytes, simulated: true } : {});
     return !!r.rowCount;
   });
+  // When settling is refused, say why: a cancellation that won, or a lease that was lost (the work is then someone else's to finish).
+  const done = async (won: boolean, outcome: "succeeded" | "failed" | "timed_out"): Promise<"succeeded" | "failed" | "timed_out" | "cancelled" | "abandoned"> => {
+    if (won) return outcome;
+    const st = await withTenant(pool, tenantId, async (c) => (await c.query("SELECT status FROM inference_requests WHERE id=$1", [taken.id])).rows[0]?.status);
+    return st === "cancelled" ? "cancelled" : "abandoned";
+  };
   const progress = (pct: number) => withTenant(pool, tenantId, async (c) => {
     const r = await c.query("UPDATE inference_requests SET progress=$2, lease_expires_at=now() + make_interval(secs => $4) WHERE id=$1 AND status='running' AND lease_owner=$3 AND progress < $2 AND attempts=$5 AND lease_expires_at > clock_timestamp()", [taken.id, pct, o.workerId, lease, taken.attempt]);
     if (!r.rowCount) {
@@ -171,13 +177,13 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
       new Promise<never>((_, rej) => setTimeout(() => rej(new GatewayRefused("TIMED_OUT", "The request took too long.")), timeoutMs).unref()),
     ]);
     const want = expectedOutput(taken.id, taken.hash);
-    if (out.sha256 !== want.sha256 || out.bytes !== want.bytes) return { id: taken.id, outcome: (await settle("failed", { code: "ARTIFACT_CHECKSUM_MISMATCH", message: "The artifact did not match its promised checksum and was discarded." })) ? "failed" : "cancelled" };
-    return { id: taken.id, outcome: (await settle("succeeded", { sha: out.sha256, bytes: out.bytes })) ? "succeeded" : "cancelled" };
+    if (out.sha256 !== want.sha256 || out.bytes !== want.bytes) return { id: taken.id, outcome: await done(await settle("failed", { code: "ARTIFACT_CHECKSUM_MISMATCH", message: "The artifact did not match its promised checksum and was discarded." }), "failed") };
+    return { id: taken.id, outcome: await done(await settle("succeeded", { sha: out.sha256, bytes: out.bytes }), "succeeded") };
   } catch (e) {
     if (e instanceof LeaseLost) return { id: taken.id, outcome: "abandoned" };
     if (e instanceof GatewayRefused && e.code === "CANCELLED") return { id: taken.id, outcome: "cancelled" };
-    if (e instanceof GatewayRefused && e.code === "TIMED_OUT") return { id: taken.id, outcome: (await settle("timed_out", { code: "TIMED_OUT", message: e.message })) ? "timed_out" : "cancelled" };
-    if (e instanceof SyntheticFailure) return { id: taken.id, outcome: (await settle("failed", { code: e.code, message: e.message })) ? "failed" : "cancelled" };
+    if (e instanceof GatewayRefused && e.code === "TIMED_OUT") return { id: taken.id, outcome: await done(await settle("timed_out", { code: "TIMED_OUT", message: e.message }), "timed_out") };
+    if (e instanceof SyntheticFailure) return { id: taken.id, outcome: await done(await settle("failed", { code: e.code, message: e.message }), "failed") };
     throw e;
   }
 }
