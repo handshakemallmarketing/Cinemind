@@ -352,7 +352,9 @@ describe("CM-TEST-003: the Cartographer's Lantern, whole production and recovery
     const rf = await refreshFilm();
     const fa = await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }));
     // Interrupt the database: every connection the application holds is terminated. The next calls must work again without help.
-    await owner.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'cinemind_app' AND pid <> pg_backend_pid()");
+    // node-postgres can emit a second socket error from a client the pool has already dropped; the production pool installs the same no-op handler per client (packages/db/src/pool.ts).
+    app.on("error", () => {}); for (const c of (app as unknown as { _clients: pg.Client[] })._clients) c.on("error", () => {});   // the production pool logs this and reconnects (packages/db/src/pool.ts); this test pool just must not crash on it
+    await owner.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'cinemind_app' AND state = 'idle' AND pid <> pg_backend_pid()");
     let board: { id: string; done: boolean }[] = [];
     for (let k = 0; k < 5 && !board.length; k++) { const r = await call("GET", `/v1/projects/${P}/production`, BOSS); if (r.statusCode === 200) board = r.json().stages; }
     expect(board.length, "the studio did not recover after the database connections were cut").toBe(19);

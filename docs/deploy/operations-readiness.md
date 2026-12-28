@@ -7,7 +7,7 @@ Status: **written, not verified in a deployed environment.** No deployment, spen
 | Piece | Where | State |
 |---|---|---|
 | `api` (Fastify) | Railway service, private network | Staging exists on branch `claude/m2b-design`; **not updated** to this branch. |
-| `worker` (`apps/api/src/worker-main.ts`: claims inference requests, recovers lost leases) | A second Railway service from the same image, no public address | **Not created.** Locally proven by `worker-process.test.ts` (separate process, killed and restarted) and `cm-test-003` (worker dies mid-request, request recovered, exposure released once). |
+| `worker` (`apps/api/src/inference/worker-main.ts`: claims inference requests, recovers lost leases) | A second Railway service from the same image, no public address | **Not created.** Locally proven by `worker-process.test.ts` (separate process, killed and restarted) and `cm-test-003` (worker dies mid-request, request recovered, exposure released once). |
 | Postgres 16 | Railway Postgres | Staging runs 18; tests ran on 16. The difference is unproven. |
 | Files | Cloudflare R2 through `r2-client.ts` | The six live R2 tests remain **skipped and unverified**: they need an isolated Cloudflare test bucket and scoped keys, which do not exist. Staging uses a volume. |
 | Studio | Railway, public | As staging. |
