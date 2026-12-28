@@ -118,6 +118,8 @@ export async function recoverLost(pool: Pool, tenantId: string): Promise<number>
   });
 }
 
+// Worker IDs can be reused after a restart. The database-incremented attempt is the claim fence.
+class LeaseLost extends Error {}
 export type WorkerOptions = { workerId: string; leaseSeconds?: number; sleep?: (ms: number) => Promise<void>; stopAfterStart?: boolean };
 // Takes the oldest queued request and runs it to the end. Returns what happened, or null if nothing was waiting.
 export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): Promise<{ id: string; outcome: "succeeded" | "failed" | "cancelled" | "timed_out" | "refused" | "abandoned" } | null> {
@@ -131,9 +133,9 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
     if (row.late) { await c.query("UPDATE inference_requests SET status='failed', error_code='TIMED_OUT', error_message='It waited too long to start.' WHERE id=$1", [row.id]); await receipt(c, tenantId, row.id, "failed", "TIMED_OUT"); return { id: row.id, refused: "timed_out" as const }; }
     try {
       await c.query("SAVEPOINT d");
-      await c.query("UPDATE inference_requests SET status='running', lease_owner=$2, lease_expires_at=now() + make_interval(secs => $3) WHERE id=$1", [row.id, o.workerId, lease]);
-      await receipt(c, tenantId, row.id, "started", null, { worker: o.workerId });
-      return { id: row.id, hash: row.request_hash as string, payload: row.payload as Record<string, unknown> };
+      const claim = await c.query("UPDATE inference_requests SET status='running', lease_owner=$2, lease_expires_at=now() + make_interval(secs => $3) WHERE id=$1 RETURNING attempts", [row.id, o.workerId, lease]);
+      await receipt(c, tenantId, row.id, "started", null, { worker: o.workerId, attempt: claim.rows[0].attempts });
+      return { id: row.id, attempt: Number(claim.rows[0].attempts), hash: row.request_hash as string, payload: row.payload as Record<string, unknown> };
     } catch (e) {
       const f = structured(e); if (!f) throw e;
       await c.query("ROLLBACK TO SAVEPOINT d");
@@ -149,14 +151,18 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
   const timeoutMs = await withTenant(pool, tenantId, async (c) => Math.max(1, Number((await c.query("SELECT extract(epoch FROM (deadline_at - now())) AS s FROM inference_requests WHERE id=$1", [taken.id])).rows[0].s)) * 1000);
   const settle = async (status: string, extra: { code?: string; message?: string; sha?: string; bytes?: number }): Promise<boolean> => withTenant(pool, tenantId, async (c) => {
     // Only a request that is still running can be settled: a cancellation that arrived first wins.
-    const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7",
-      [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, o.workerId]);
+    const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp()",
+      [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, o.workerId, taken.attempt]);
     if (r.rowCount) await receipt(c, tenantId, taken.id, status, extra.code ?? null, extra.sha ? { sha256: extra.sha, bytes: extra.bytes, simulated: true } : {});
     return !!r.rowCount;
   });
   const progress = (pct: number) => withTenant(pool, tenantId, async (c) => {
-    const r = await c.query("UPDATE inference_requests SET progress=$2, lease_expires_at=now() + make_interval(secs => $4) WHERE id=$1 AND status='running' AND lease_owner=$3 AND progress < $2", [taken.id, pct, o.workerId, lease]);
-    if (!r.rowCount) { const st = (await c.query("SELECT status FROM inference_requests WHERE id=$1", [taken.id])).rows[0]?.status; if (st !== "running") throw new GatewayRefused("CANCELLED", "The request is no longer running."); }
+    const r = await c.query("UPDATE inference_requests SET progress=$2, lease_expires_at=now() + make_interval(secs => $4) WHERE id=$1 AND status='running' AND lease_owner=$3 AND progress < $2 AND attempts=$5 AND lease_expires_at > clock_timestamp()", [taken.id, pct, o.workerId, lease, taken.attempt]);
+    if (!r.rowCount) {
+      const current = (await c.query("SELECT status, (lease_owner=$2 AND attempts=$3 AND lease_expires_at > clock_timestamp()) AS still_owned FROM inference_requests WHERE id=$1", [taken.id, o.workerId, taken.attempt])).rows[0];
+      if (current?.status === "cancelled") throw new GatewayRefused("CANCELLED", "The request was cancelled.");
+      if (current?.status !== "running" || !current.still_owned) throw new LeaseLost();
+    }
     else await receipt(c, tenantId, taken.id, "progress", null, { pct });
   });
   try {
@@ -168,6 +174,7 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
     if (out.sha256 !== want.sha256 || out.bytes !== want.bytes) return { id: taken.id, outcome: (await settle("failed", { code: "ARTIFACT_CHECKSUM_MISMATCH", message: "The artifact did not match its promised checksum and was discarded." })) ? "failed" : "cancelled" };
     return { id: taken.id, outcome: (await settle("succeeded", { sha: out.sha256, bytes: out.bytes })) ? "succeeded" : "cancelled" };
   } catch (e) {
+    if (e instanceof LeaseLost) return { id: taken.id, outcome: "abandoned" };
     if (e instanceof GatewayRefused && e.code === "CANCELLED") return { id: taken.id, outcome: "cancelled" };
     if (e instanceof GatewayRefused && e.code === "TIMED_OUT") return { id: taken.id, outcome: (await settle("timed_out", { code: "TIMED_OUT", message: e.message })) ? "timed_out" : "cancelled" };
     if (e instanceof SyntheticFailure) return { id: taken.id, outcome: (await settle("failed", { code: e.code, message: e.message })) ? "failed" : "cancelled" };
