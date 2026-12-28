@@ -134,6 +134,25 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(await row(a.id)).toMatchObject({ status: "succeeded", attempts: 2 });
     expect(await receipts(a.id)).toContain("requeued:WORKER_LOST");
   });
+  it("cancellation while the provider is running wins over late progress and output", async () => {
+    const tenant = (await owner.query("INSERT INTO tenants(name) VALUES('CancelRace') RETURNING id")).rows[0].id;
+    const project = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [tenant])).rows[0].id;
+    await setCeiling(tenant, 100_000_000);
+    const a = await submit(app, base({ tenantId: tenant, projectId: project, payload: { seconds: 1, synthetic_scenario: "slow" } }));
+    let started!: () => void, release!: () => void;
+    const atProvider = new Promise<void>((r) => { started = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const running = runNext(app, tenant, { workerId: "cancel-race", sleep: async () => { started(); await gate; } });
+    try {
+      await atProvider;
+      expect(await row(a.id)).toMatchObject({ status: "running", progress: 25 });
+      expect(await cancel(app, tenant, a.id)).toBe("cancelled");
+      release();
+      expect(await running).toEqual({ id: a.id, outcome: "cancelled" });
+      expect(await row(a.id)).toMatchObject({ status: "cancelled", output_sha256: null });
+      expect(await receipts(a.id)).not.toContain("succeeded");
+    } finally { release(); await Promise.allSettled([running]); }
+  }, 15000);
   it("an expired attempt cannot settle work reclaimed by the same worker ID", async () => {
     const tenant = (await owner.query("INSERT INTO tenants(name) VALUES('Fence') RETURNING id")).rows[0].id;
     const project = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [tenant])).rows[0].id;
