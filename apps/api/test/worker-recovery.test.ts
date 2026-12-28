@@ -28,7 +28,8 @@ const crash = async () => {
   for (let i = 0; i < 100; i++) { try { process.kill(p, 0); } catch { break; } await new Promise((r) => setTimeout(r, 100)); }
   for (let i = 0; i < 100; i++) { if (spawnSync(join(BIN!, "pg_isready"), ["-h", dir, "-p", String(PORT)]).status !== 0) break; await new Promise((r) => setTimeout(r, 100)); }
 };
-const until = async (what: string, fn: () => Promise<boolean> | boolean, ms = 60000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return; await new Promise((r) => setTimeout(r, 250)); } throw new Error(`timed out waiting for ${what}`); };
+let lastLog: () => string = () => "";
+const until = async (what: string, fn: () => Promise<boolean> | boolean, ms = 60000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return; await new Promise((r) => setTimeout(r, 250)); } throw new Error(`timed out waiting for ${what}. Worker output so far:\n${lastLog()}`); };
 
 type W = { proc: ChildProcess; log: string; exited: () => number | null | undefined };
 function startWorker(tenant: string, name: string, store: string): W {
@@ -62,7 +63,7 @@ d("a real worker and a real database outage", () => {
   const status = async (id: string) => (await owner.query("SELECT status FROM inference_requests WHERE id=$1", [id])).rows[0].status;
 
   it("keeps running through a hard database kill, says it is recovering, and finishes work submitted after the database returns", async () => {
-    const w = startWorker(T, "rec", store); workers.push(w);
+    const w = startWorker(T, "rec", store); workers.push(w); lastLog = () => w.log;
     const first = await send("rec-first-0001"); await until("the first request to finish", async () => (await status(first.id)) === "succeeded");
     await crash();
     await until("the worker to notice", () => /worker state: recovering/.test(w.log), 30000);
