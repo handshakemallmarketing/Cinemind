@@ -1,17 +1,40 @@
 import { createHash } from "node:crypto";
-// The only provider that exists. It makes no network call and loads no model: it derives a deterministic stand-in "artifact" from
-// the request, so every step of the workload lifecycle can be exercised. Everything it returns is labelled synthetic by the caller.
-export type SyntheticOutput = { sha256: string; bytes: number; steps: number[] };
-export type Scenario = "ok" | "corrupt" | "fail" | "slow";
-export function expectedOutput(requestId: string, requestHash: string): { sha256: string; bytes: number } {
-  const h = createHash("sha256").update(`cm.synthetic.v1|${requestId}|${requestHash}`).digest("hex");
-  return { sha256: h, bytes: 1024 + (parseInt(h.slice(0, 4), 16) % 4096) };
-}
-// `corrupt` returns an artifact whose bytes do not match what was promised; the gateway must catch it. `slow` never answers in time.
-export async function runSynthetic(requestId: string, requestHash: string, scenario: Scenario, onProgress: (pct: number) => Promise<void>, sleep: (ms: number) => Promise<void>): Promise<SyntheticOutput> {
-  if (scenario === "fail") throw new SyntheticFailure("SYNTHETIC_PROVIDER_ERROR", "The synthetic provider was told to fail this request.");
-  for (const pct of [25, 50, 75]) { await onProgress(pct); if (scenario === "slow") await sleep(60_000); }
-  const exp = expectedOutput(requestId, requestHash);
-  return scenario === "corrupt" ? { sha256: createHash("sha256").update("tampered").digest("hex"), bytes: exp.bytes, steps: [25, 50, 75] } : { ...exp, steps: [25, 50, 75] };
-}
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sandboxed } from "../media";
+// The only provider that exists. It makes no network call and loads no model. It MAKES A REAL FILE (a labelled test pattern: colour bars
+// for video and images, plain text for text) so storage, decoding, delivery and the timeline can be exercised end to end. Nothing it
+// makes is a model's output, and every caller records it as synthetic.
+export type Scenario = "ok" | "corrupt" | "fail" | "slow" | "unplayable";
+export type SyntheticKind = "text" | "image" | "image_edit" | "text_to_video" | "image_to_video" | "video_extension";
+export type SyntheticOutput = { path: string; mime: string; promisedSha256: string; seconds: number | null };
 export class SyntheticFailure extends Error { constructor(readonly code: string, message: string) { super(message); } }
+
+const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+export const secondsFor = (payload: Record<string, unknown>) => Math.max(1, Math.min(4, Math.ceil(Number(payload.seconds ?? 1) || 1)));
+
+export async function runSynthetic(a: { requestId: string; requestHash: string; kind: SyntheticKind; payload: Record<string, unknown>; scenario: Scenario },
+  onProgress: (pct: number) => Promise<void>, sleep: (ms: number) => Promise<void>): Promise<SyntheticOutput> {
+  if (a.scenario === "fail") throw new SyntheticFailure("SYNTHETIC_PROVIDER_ERROR", "The synthetic provider was told to fail this request.");
+  for (const pct of [25, 50, 75]) { await onProgress(pct); if (a.scenario === "slow") await sleep(60_000); }
+  const dir = await mkdtemp(join(tmpdir(), "cm-synth-"));
+  const hue = parseInt(a.requestHash.slice(0, 4), 16) % 360;
+  let path: string, mime: string, seconds: number | null = null;
+  if (a.kind === "text") {
+    path = join(dir, "out.txt"); mime = "text/plain";
+    await writeFile(path, `SYNTHETIC TEXT for request ${a.requestId}\n${String(a.payload.prompt ?? "")}\n`);
+  } else if (a.kind === "image" || a.kind === "image_edit") {
+    path = join(dir, "out.png"); mime = "image/png";
+    await sandboxed("ffmpeg", ["-nostdin", "-v", "error", "-threads", "1", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=1", "-vf", `hue=h=${hue}`, "-frames:v", "1", path], { cwd: dir });
+  } else {
+    seconds = secondsFor(a.payload); path = join(dir, "out.mp4"); mime = "video/mp4";
+    await sandboxed("ffmpeg", ["-nostdin", "-v", "error", "-threads", "1", "-f", "lavfi", "-i", `testsrc2=s=320x180:r=12:d=${seconds}`, "-vf", `hue=h=${hue},format=yuv420p`,
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", path], { cwd: dir, timeoutMs: 60_000 });
+  }
+  const { readFile } = await import("node:fs/promises");
+  const bytes = await readFile(path);
+  if (a.scenario === "unplayable" && mime !== "text/plain") { await writeFile(path, Buffer.concat([bytes.subarray(0, 40), Buffer.alloc(200, 7)])); return { path, mime, promisedSha256: sha(await readFile(path)), seconds }; }
+  // `corrupt`: the provider promises a checksum for one thing and hands over another.
+  return { path, mime, promisedSha256: a.scenario === "corrupt" ? sha("what was promised") : sha(bytes), seconds };
+}

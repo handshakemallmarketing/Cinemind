@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FsStorage } from "../src/storage";
+const storage = new FsStorage(mkdtempSync(join(tmpdir(), "cm-infer-store-")));
 import { freshDb } from "../../../packages/db/test/helpers";
 import { reviewers, syntheticCheckpoint, type Fixture, type Reviewer } from "../../../packages/db/test/registry-fixture";
 import { loadRegistry, route, routeAndSubmit, NoRoute } from "../src/inference/router";
@@ -45,7 +50,7 @@ describe("capability-based routing over the registry (proposed assignments, not 
     expect(route(reg, { ...text, role: "draft" }).considered.find((c) => c.checkpointId === deepseek.id)).toMatchObject({ verdict: "rejected", reason: "MODEL_ROLE" });
     const r = await routeAndSubmit(app, sub({ kind: "text", role: "critique", payload: { prompt: "critique this scene" } }));
     expect(r.decision.chosen.family).toBe("deepseek");
-    expect((await runNext(app, A, { workerId: "r12" }))?.outcome).toBe("succeeded");
+    expect((await runNext(app, A, { storage, workerId: "r12" }))?.outcome).toBe("succeeded");
   });
   it("the real candidates are never chosen: they are discovered, so every one is rejected for approval", async () => {
     const reg = await loadRegistry(app, A);
@@ -74,7 +79,7 @@ describe("capability-based routing over the registry (proposed assignments, not 
   it("routing and submitting run through the gateway: the chosen job is queued and runs; a model suspended after routing is refused with no substitute", async () => {
     const r = await routeAndSubmit(app, sub());
     expect(r.decision.chosen.family).toBe("wan");
-    expect((await runNext(app, A, { workerId: "r1" }))?.outcome).toBe("succeeded");
+    expect((await runNext(app, A, { storage, workerId: "r1" }))?.outcome).toBe("succeeded");
     // Suspend the preferred model, then route afresh: the next approved family is used, because the registry now says so, not as a guess.
     await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [rev.secret, wan.id, "Suspended for the router test."]);
     const r2 = await routeAndSubmit(app, sub());

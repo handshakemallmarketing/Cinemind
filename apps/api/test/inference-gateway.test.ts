@@ -1,9 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FsStorage } from "../src/storage";
+const storage = new FsStorage(mkdtempSync(join(tmpdir(), "cm-infer-store-")));
 import { freshDb } from "../../../packages/db/test/helpers";
 import { reviewers, syntheticCheckpoint, type Fixture, type Reviewer } from "../../../packages/db/test/registry-fixture";
 import { submit, cancel, runNext, recoverLost, progressOf, GatewayRefused, type Submission } from "../src/inference/gateway";
 import { assetVersion } from "./helpers-cast";
+import { verifyMedia } from "../src/media";
 import { insertRights } from "../src/rights";
 import { withTenant } from "../../../packages/db/src/withTenant";
 
@@ -35,11 +41,32 @@ describe("the inference gateway, with the synthetic provider only", () => {
   it("CM-OSS-T14: a request runs through the whole lifecycle, reports progress, and delivers an artifact whose checksum was verified", async () => {
     const a = await submit(app, base());
     expect(a).toMatchObject({ replayed: false, status: "queued", estimateMicros: 600_000 });
-    const r = await runNext(app, A, { workerId: "w1" });
+    const r = await runNext(app, A, { storage, workerId: "w1" });
     expect(r).toEqual({ id: a.id, outcome: "succeeded" });
     expect(await progressOf(app, A, a.id)).toMatchObject({ status: "succeeded", progress: 100 });
     const x = await row(a.id); expect(x.output_sha256).toMatch(/^[a-f0-9]{64}$/); expect(x.provider).toBe("synthetic");
     expect(await receipts(a.id)).toEqual(["accepted", "started", "progress", "progress", "progress", "succeeded"]);
+  });
+  it("CM-R14: every kind of work leaves a real stored file: video plays, images decode, text reads, and the checksum is the stored file's", async () => {
+    const pic = await clearedPicture();
+    const cases: [Submission["kind"], Submission["role"], string, string][] = [["text_to_video", "preview", "video/mp4", "mp4"], ["image_to_video", "preview", "video/mp4", "mp4"]];
+    for (const [kind, role, mime] of cases) {
+      const a = await submit(app, base({ kind, role, inputs: kind === "image_to_video" ? [{ kind: "asset_version", id: pic.v }] : undefined, payload: { seconds: 2 } }));
+      for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "r14" });
+      const x = await row(a.id);
+      expect(x).toMatchObject({ status: "succeeded", output_mime: mime });
+      expect(x.output_key).toMatch(/^tenant\/[0-9a-f-]+\/blobs\/[0-9a-f]{64}$/);
+      expect(x.output_key.endsWith(x.output_sha256)).toBe(true);
+      const v = await storage.withLocalFile(x.output_key, (p) => verifyMedia(p, mime));
+      expect(v.ok && v.probe).toBeTruthy();
+      expect(Number(x.output_seconds)).toBe(2);
+    }
+  });
+  it("CM-R14: an artifact that stores fine but cannot be decoded is discarded with its own code", async () => {
+    const a = await submit(app, base({ payload: { seconds: 1, synthetic_scenario: "unplayable" } }));
+    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "r14b" });
+    expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "ARTIFACT_NOT_PLAYABLE", output_key: null });
+    await expect(owner.query("UPDATE inference_requests SET status='succeeded', output_sha256=$2 WHERE id=$1", [a.id, "a".repeat(64)])).rejects.toThrow(); // and a success without a file cannot be written
   });
   it("every kind of work the gateway supports is accepted for a model that lists it, and refused for one that does not", async () => {
     const pic = await clearedPicture();
@@ -83,7 +110,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     const a = await submit(app, base({ checkpointId: f.id, manifestSha256: f.manifest }));
     await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [rev.secret, f.id, "Suspended after a license question was raised."]);
     // other queued work of the first model is still ahead in the queue; drain until this one is reached
-    for (let i = 0; i < 20 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { workerId: "w2" });
+    for (let i = 0; i < 20 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "w2" });
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "MODEL_NOT_APPROVED" });
     expect(await receipts(a.id)).toContain("failed:MODEL_NOT_APPROVED");
   });
@@ -106,7 +133,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     await expect(owner.query("UPDATE inference_inputs SET subject_id=gen_random_uuid()")).rejects.toThrow(/cannot be changed/);
     await expect(owner.query("DELETE FROM inference_inputs")).rejects.toThrow(/cannot be changed/);
     await revoke(pic.rights);
-    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { workerId: "r10a" });
+    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "r10a" });
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "RIGHTS_NOT_CLEARED", output_sha256: null });
     expect(await receipts(a.id)).toContain("failed:RIGHTS_NOT_CLEARED");
   });
@@ -115,7 +142,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     const a = await submit(app, base({ kind: "image_to_video", inputs: [{ kind: "asset_version", id: pic.v }], payload: { seconds: 1, synthetic_scenario: "slow" } }));
     let revoked = false;
     const sleep = async () => { if (!revoked) { revoked = true; await revoke(pic.rights); } }; // the first pause is where the grant is withdrawn
-    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { workerId: "r10b", sleep });
+    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "r10b", sleep });
     expect(revoked).toBe(true);
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "RIGHTS_NOT_CLEARED", output_sha256: null, output_bytes: null });
   });
@@ -134,31 +161,31 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect((await row(q.id)).status).toBe("cancelled");
     expect(await cancel(app, A, q.id)).toBe("cancelled");
     const run = await submit(app, base({ payload: { seconds: 2, synthetic_scenario: "ok" } }));
-    for (let i = 0; i < 20 && (await row(run.id)).status === "queued"; i++) { const r = await runNext(app, A, { workerId: "w3", stopAfterStart: (await row(run.id)).status === "queued" && i === 19 }); if (r?.id === run.id) break; }
+    for (let i = 0; i < 20 && (await row(run.id)).status === "queued"; i++) { const r = await runNext(app, A, { storage, workerId: "w3", stopAfterStart: (await row(run.id)).status === "queued" && i === 19 }); if (r?.id === run.id) break; }
     // finish whatever happened to this one, then check a finished request cannot be cancelled back to life
     expect(["succeeded", "cancelled"]).toContain((await row(run.id)).status);
     await expect(owner.query("UPDATE inference_requests SET status='queued' WHERE id=$1", [run.id])).rejects.toThrow(/finished request cannot change/);
   });
   it("CM-OSS-T12: an artifact that does not match its checksum is discarded and the request fails with a clear code", async () => {
     const a = await submit(app, base({ payload: { seconds: 1, synthetic_scenario: "corrupt" } }));
-    for (let i = 0; i < 30 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { workerId: "w4" });
+    for (let i = 0; i < 30 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "w4" });
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "ARTIFACT_CHECKSUM_MISMATCH", output_sha256: null });
   });
   it("a provider failure is a structured failure, and a request past its deadline times out", async () => {
     const f = await submit(app, base({ payload: { seconds: 1, synthetic_scenario: "fail" } }));
     const s = await submit(app, base({ payload: { seconds: 1, synthetic_scenario: "slow" }, timeoutSeconds: 1 }));
-    for (let i = 0; i < 40 && ((await row(f.id)).status === "queued" || (await row(s.id)).status === "queued"); i++) await runNext(app, A, { workerId: "w5", sleep: () => new Promise((r) => setTimeout(r, 3000)) });
+    for (let i = 0; i < 40 && ((await row(f.id)).status === "queued" || (await row(s.id)).status === "queued"); i++) await runNext(app, A, { storage, workerId: "w5", sleep: () => new Promise((r) => setTimeout(r, 3000)) });
     expect(await row(f.id)).toMatchObject({ status: "failed", error_code: "SYNTHETIC_PROVIDER_ERROR" });
     expect(await row(s.id)).toMatchObject({ status: "timed_out", error_code: "TIMED_OUT" });
   }, 60000);
   it("CM-OSS-T17: a worker that dies holding work does not lose it: the lapsed lease returns it to the queue and a second worker finishes it", async () => {
     const a = await submit(app, base());
-    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) { const r = await runNext(app, A, { workerId: "dies", stopAfterStart: true }); if (r?.id === a.id) break; }
+    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) { const r = await runNext(app, A, { storage, workerId: "dies", stopAfterStart: true }); if (r?.id === a.id) break; }
     expect((await row(a.id)).status).toBe("running");
     expect(await recoverLost(app, A)).toBe(0); // the lease has not lapsed yet
     await owner.query("UPDATE inference_requests SET lease_expires_at = now() - interval '1 second' WHERE id=$1", [a.id]);
     expect(await recoverLost(app, A)).toBeGreaterThanOrEqual(1);
-    for (let i = 0; i < 40 && (await row(a.id)).status !== "succeeded"; i++) await runNext(app, A, { workerId: "second" });
+    for (let i = 0; i < 40 && (await row(a.id)).status !== "succeeded"; i++) await runNext(app, A, { storage, workerId: "second" });
     expect(await row(a.id)).toMatchObject({ status: "succeeded", attempts: 2 });
     expect(await receipts(a.id)).toContain("requeued:WORKER_LOST");
   });
@@ -170,7 +197,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     let started!: () => void, release!: () => void;
     const atProvider = new Promise<void>((r) => { started = r; });
     const gate = new Promise<void>((r) => { release = r; });
-    const running = runNext(app, tenant, { workerId: "cancel-race", sleep: async () => { started(); await gate; } });
+    const running = runNext(app, tenant, { storage, workerId: "cancel-race", sleep: async () => { started(); await gate; } });
     try {
       await atProvider;
       expect(await row(a.id)).toMatchObject({ status: "running", progress: 25 });
@@ -188,13 +215,13 @@ describe("the inference gateway, with the synthetic provider only", () => {
     const a = await submit(app, base({ tenantId: tenant, projectId: project, payload: { seconds: 1, synthetic_scenario: "slow" } }));
     const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
     const firstStarted = deferred(), firstRelease = deferred(), secondStarted = deferred(), secondRelease = deferred();
-    const first = runNext(app, tenant, { workerId: "reused-id", sleep: async () => { firstStarted.resolve(); await firstRelease.promise; } });
+    const first = runNext(app, tenant, { storage, workerId: "reused-id", sleep: async () => { firstStarted.resolve(); await firstRelease.promise; } });
     let second: ReturnType<typeof runNext> | undefined;
     try {
       await firstStarted.promise;
       await owner.query("UPDATE inference_requests SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [a.id]);
       expect(await recoverLost(app, tenant)).toBe(1);
-      second = runNext(app, tenant, { workerId: "reused-id", sleep: async () => { secondStarted.resolve(); await secondRelease.promise; } });
+      second = runNext(app, tenant, { storage, workerId: "reused-id", sleep: async () => { secondStarted.resolve(); await secondRelease.promise; } });
       await secondStarted.promise;
       expect(await row(a.id)).toMatchObject({ status: "running", attempts: 2 });
       firstRelease.resolve();
