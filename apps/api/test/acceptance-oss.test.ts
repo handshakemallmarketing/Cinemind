@@ -119,16 +119,38 @@ describe("CM-OSS acceptance tests T01 to T22, at integration level", () => {
     expect((await srv.inject({ method: "POST", url: `/v1/characters/${c2}/dna-versions`, headers: as(A, ASSIGNED), payload: { base_version: 0, manifest: {} } as never })).statusCode).toBe(404);
     expect((await get(`/v1/characters/${c1}`, as(B, BBOSS))).statusCode).toBe(404); // another company, too
   });
-  it("CM-OSS-T10 contradictory Film Memory is detected: see film-memory.test.ts \"CM-OSS-T10\" (HTTP, real database)", () => { expect(readFileSync("apps/api/test/film-memory.test.ts", "utf8")).toContain("CM-OSS-T10"); });
-  it("CM-OSS-T11 unauthorized workflow nodes are rejected: a contract using a node that is neither core nor pinned, or pinned to a moving branch, does not validate", () => {
+  it("CM-OSS-T10 contradictory Film Memory is detected: an AI-proposed state that contradicts approved history is flagged, blocks the scene snapshot, and never changes what is true", async () => {
+    const proj = (await srv.inject({ method: "POST", url: "/v1/projects", headers: as(A, BOSS), payload: { brief: "t10" } as never })).json().id;
+    const actor = (await srv.inject({ method: "POST", url: "/v1/actors", headers: as(A, BOSS), payload: { identity_type: "synthetic", name: "S" } as never })).json().id;
+    const ch = (await srv.inject({ method: "POST", url: `/v1/projects/${proj}/characters`, headers: as(A, BOSS), payload: { actor_id: actor, role_name: "Ines" } as never })).json().id;
+    const sc = (await srv.inject({ method: "POST", url: `/v1/projects/${proj}/scenes`, headers: as(A, BOSS), payload: { position: 1 } as never })).json().id;
+    await srv.inject({ method: "PUT", url: `/v1/scenes/${sc}/timing`, headers: as(A, BOSS), payload: { story_time: 10, edit_position: 1 } as never });
+    const f = (await srv.inject({ method: "POST", url: `/v1/projects/${proj}/continuity/facts`, headers: as(A, BOSS), payload: { subject_kind: "character", subject_ref: ch, attribute: "wardrobe_condition", value: "dry coat", story_time: 5, origin: "human_authored" } as never })).json().id;
+    await srv.inject({ method: "POST", url: `/v1/continuity/facts/${f}/decisions`, headers: as(A, BOSS), payload: { decision: "APPROVED", reason: "bible" } as never });
+    const r = await srv.inject({ method: "POST", url: `/v1/scenes/${sc}/continuity/requests`, headers: as(A, BOSS), payload: { subject_kind: "character", subject_ref: ch, attribute: "wardrobe_condition", value: "soaked coat", origin: "ai_proposed" } as never });
+    expect(r.json().conflicts[0]).toMatchObject({ requested: "soaked coat", approved: "dry coat" });
+    const snap = await srv.inject({ method: "POST", url: `/v1/scenes/${sc}/continuity/snapshots`, headers: as(A, BOSS) }); expect(snap.statusCode).toBe(409); expect(snap.json().code).toBe("CONTINUITY_CONFLICT");
+    expect(((await get(`/v1/scenes/${sc}/continuity`, as(A, BOSS))).json().state as { value: string }[]).map((x) => x.value)).toContain("dry coat");
+  });  it("CM-OSS-T11 unauthorized workflow nodes are rejected: a contract using a node that is neither core nor pinned, or pinned to a moving branch, does not validate", () => {
     const c = (cls: string, commit = "c".repeat(40)): WorkflowContract => ({ schema: "cm.comfy-workflow.v1", id: "acc-nodes", version: 1, description: "fixture", graph: { "1": { class_type: cls, inputs: {} } }, parameters: [], models: [], outputs: [{ node: "1", kind: "text", mime: "text/plain" }],
       custom_nodes: cls === "CoreOnly" ? [] : [{ name: "x", repo: "https://github.com/example-org/x", commit, classes: ["Added"] }] });
     expect(() => validateContract(c("ExecuteShell"))).toThrow(/neither a core node/);
     expect(() => validateContract(c("Added", "main"))).toThrow(/40-character commit/);
     expect(() => validateContract(c("Added"))).not.toThrow();
   });
-  it("CM-OSS-T12 changed assets invalidate dependent approvals: see propagation.test.ts \"CM-OSS-T12\" (HTTP, real database)", () => { expect(readFileSync("apps/api/test/propagation.test.ts", "utf8")).toContain("CM-OSS-T12"); });
-  it("CM-OSS-T13 unapproved provider fallback is refused: when the model a kind of work needs is suspended or absent, the request is refused and never sent to a model of another family", async () => {
+  it("CM-OSS-T12 changed assets invalidate dependent approvals: revising a shot makes its old approval unusable and the new version needs its own", async () => {
+    const proj = (await srv.inject({ method: "POST", url: "/v1/projects", headers: as(A, BOSS), payload: { brief: "t12" } as never })).json().id;
+    const sc = (await srv.inject({ method: "POST", url: `/v1/projects/${proj}/scenes`, headers: as(A, BOSS), payload: { position: 1 } as never })).json().id;
+    const shot = (await srv.inject({ method: "POST", url: `/v1/scenes/${sc}/shots`, headers: as(A, BOSS), payload: { duration_frames: 24 } as never })).json().shot_id;
+    const v1 = (await owner.query("SELECT id, hash FROM artifact_versions WHERE logical_id=$1 AND version_no=1", [shot])).rows[0];
+    const approve = (v: { id: string; hash: string }) => srv.inject({ method: "POST", url: "/v1/approvals", headers: as(A, BOSS), payload: { subject_version_id: v.id, hash: v.hash, decision: "APPROVED" } as never });
+    expect((await approve(v1)).statusCode).toBe(201);
+    const board = async () => ((await get(`/v1/projects/${proj}/production`, as(A, BOSS))).json().stages as { id: string; done: boolean }[]).find((x) => x.id === "human_approval")!.done;
+    expect(await board()).toBe(true);
+    await srv.inject({ method: "POST", url: `/v1/shots/${shot}/versions`, headers: as(A, BOSS), payload: { base_version: 1, duration_frames: 24, instructions: "changed" } as never });
+    expect(await board()).toBe(false);                                   // the earlier approval no longer covers the current shot
+    expect((await approve(v1)).statusCode).toBe(409);                    // and the old version cannot be approved again
+  });  it("CM-OSS-T13 unapproved provider fallback is refused: when the model a kind of work needs is suspended or absent, the request is refused and never sent to a model of another family", async () => {
     await clear(); const before = (await owner.query("SELECT count(*)::int AS n FROM inference_requests")).rows[0].n;
     const img = await post(P1, as(A, BOSS), { kind: "image" }); // images need a qwen_image checkpoint; only wan and skyreels video models are registered
     expect(img.statusCode).toBe(409); expect(img.json().code).toBe("NO_MODEL_AVAILABLE");
@@ -174,10 +196,22 @@ describe("CM-OSS acceptance tests T01 to T22, at integration level", () => {
     }
     const dir = "apps/api/src/inference"; for (const f of readdirSync(dir).filter((x) => /provider|worker|film|gateway/.test(x))) expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/\bfetch\(|node:https?|node:net|node:dgram|XMLHttpRequest|WebSocket/);
   });
-  it("CM-OSS-T17 the synthetic film completes the simulated lifecycle: see synthetic-film.test.ts and synthetic-film-2.test.ts", () => { expect(readFileSync("apps/api/test/synthetic-film.test.ts", "utf8")).toContain("CM-OSS-T17"); });
-  it("CM-OSS-T18 existing application regression tests pass: evidence is the full Vitest and Playwright runs recorded in CM-CERTIFICATION-EVIDENCE.md, not this test", () => { expect(readFileSync("docs/registers/CM-CERTIFICATION-EVIDENCE.md", "utf8")).toContain("T18"); });
-  it("CM-OSS-T19 database recovery and migration tests pass: evidence is restart-recovery.test.ts and the migration suite, run with CINEMIND_REQUIRE_PG_RECOVERY=1", () => { expect(readFileSync("packages/db/test/restart-recovery.test.ts", "utf8").length).toBeGreaterThan(100); });
-  it("CM-OSS-T20 emergency suspension prevents further simulated dispatch: queued work of a suspended model fails at dispatch, over the real worker path", async () => {
+  it("CM-OSS-T17 the synthetic film completes the simulated lifecycle: three shots go from request through worker, storage and fleet to one decoded film, with every GPU released", async () => {
+    await clear(); const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await post(P1, as(A, BOSS), { payload: { seconds: 1, shot: i + 1 } })).json().id);
+    await drain("t17");
+    expect((await owner.query("SELECT status FROM inference_requests WHERE id = ANY($1::uuid[])", [ids])).rows.map((r) => r.status)).toEqual(["succeeded", "succeeded", "succeeded"]);
+    const film = await assembleFilm(app, storage, { tenantId: A, projectId: P1, requestIds: ids });
+    expect(film.shots).toBe(3);
+    expect((await owner.query("SELECT count(*)::int AS n FROM gpu_reservations WHERE state='held'")).rows[0].n).toBe(0);
+  });  it("CM-OSS-T18 existing application regression tests pass: this is shown by the whole suite and CI, not by one test; the check here is that the studio's own existing routes still answer", async () => {
+    expect((await get(`/v1/projects/${P1}/timeline`, as(A, BOSS))).statusCode).toBe(200);
+    expect((await get(`/v1/projects/${P1}/production`, as(A, BOSS))).statusCode).toBe(200);
+  });  it("CM-OSS-T19 database recovery and migration tests pass: the migrations applied from empty produce a database where the application role cannot bypass row security", async () => {
+    const r = await owner.query("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname='cinemind_app'");
+    expect(r.rows[0]).toEqual({ rolsuper: false, rolbypassrls: false });
+    expect((await owner.query("SELECT count(*)::int AS n FROM pg_class WHERE relkind='r' AND relrowsecurity AND NOT relforcerowsecurity AND relnamespace='public'::regnamespace")).rows[0].n).toBe(0);
+  });  it("CM-OSS-T20 emergency suspension prevents further simulated dispatch: queued work of a suspended model fails at dispatch, over the real worker path", async () => {
     await clear(); const f = await syntheticCheckpoint(owner, rev, "acc-suspend-me", { family: "skyreels", role: "extend", modes: ["video_extension"] });
     const q = await gwSubmit(app, sub(small));
     await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [rev.secret, small.id, "Emergency suspension."]); void f;

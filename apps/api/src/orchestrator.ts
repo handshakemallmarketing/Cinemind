@@ -21,12 +21,12 @@ export const STAGES: readonly Stage[] = [
   S(10, "human_approval", "Human approval", ["owner", "director"], ["shot_planning"], "Approvals of current shot versions", ["preview_render"], "At least one current shot version is approved and not revoked."),
   S(11, "preview_render", "Preview rendering (simulated)", ["owner", "director", "editor"], ["human_approval"], "Succeeded simulated renders", ["preview_review"], "Every shot has a succeeded simulated render."),
   S(12, "preview_review", "Preview quality review", ["owner", "director"], ["preview_render"], "Previews imported as verified media", ["final_authorization"], "Rendered results are imported as verified media."),
-  S(13, "final_authorization", "Final rendering authorization (simulated)", ["owner", "director"], ["preview_review"], "A timeline revision", ["hero_render"], "A timeline revision exists."),
+  S(13, "final_authorization", "Final rendering authorization (simulated)", ["owner", "director"], ["preview_review"], "A recorded authorization of the exact timeline revision", ["hero_render"], "A person with authority authorized rendering of the latest revision's exact edit, the authorization has not expired or been revoked, and every current shot version is approved."),
   S(14, "hero_render", "Hero-shot rendering (simulated)", ["owner", "director"], ["final_authorization"], "A succeeded film render", ["continuity_inspection"], "A timeline render has succeeded."),
   S(15, "continuity_inspection", "Continuity inspection", ["owner", "director"], ["hero_render"], "No open contradictions", ["scene_assembly"], "No scene has an open continuity contradiction."),
   S(16, "scene_assembly", "Scene assembly", ["owner", "director", "editor"], ["continuity_inspection"], "A timeline that covers the scenes", ["post_production"], "The latest timeline has at least one clip."),
   S(17, "post_production", "Post-production", ["owner", "director", "editor"], ["scene_assembly"], "An edited timeline revision", ["final_review"], "More than one timeline revision, or a render of the latest revision.", true),
-  S(18, "final_review", "Final review", ["owner", "director"], ["post_production"], "An approved film", ["export_authorization"], "A render of the latest timeline exists and every current shot version is approved."),
+  S(18, "final_review", "Final review", ["owner", "director"], ["post_production"], "An approval of the exact finished film", ["export_authorization"], "A person with authority approved the checksum of a succeeded render of the latest timeline, unexpired and unrevoked, and every current shot version is still approved."),
   S(19, "export_authorization", "Export authorization", ["owner", "director"], ["final_review"], "A policy decision for private export", [], "Not built: no export route exists yet, so this stage never reports done."),
 ];
 
@@ -36,12 +36,13 @@ export async function productionStatus(c: PoolClient, projectId: string): Promis
   const q = async (sql: string) => Number((await c.query(sql, [projectId])).rows[0].n);
   const brief = await q("SELECT count(*) n FROM projects WHERE id=$1 AND length(trim(coalesce(brief,'')))>0");
   const rev = await q("SELECT count(*) n FROM screenplay_revisions WHERE project_id=$1");
-  const unreviewed = await q("SELECT count(*) n FROM screenplay_revisions r WHERE r.project_id=$1 AND false");
+  // An AI draft or a pasted screenplay needs a person's recorded review of that exact revision; a typed one needs none.
+  const unreviewed = await q("SELECT count(*) n FROM screenplay_revisions r WHERE r.project_id=$1 AND r.revision_no=(SELECT max(revision_no) FROM screenplay_revisions WHERE project_id=$1 AND source<>'manual') AND NOT EXISTS (SELECT 1 FROM screenplay_reviews v WHERE v.revision_id=r.id)");
   const scenes = await q("SELECT count(*) n FROM scenes WHERE project_id=$1");
   const untimed = await q("SELECT count(*) n FROM scenes s WHERE s.project_id=$1 AND NOT EXISTS (SELECT 1 FROM scene_timing t WHERE t.scene_id=s.id)");
   const chars = await q("SELECT count(*) n FROM characters WHERE project_id=$1");
   const unapprovedChars = await q(`SELECT count(*) n FROM characters ch WHERE ch.project_id=$1 AND NOT EXISTS (
-      SELECT 1 FROM identity_versions v JOIN approvals a ON a.subject_version_id=v.artifact_version_id AND a.decision='APPROVED'
+      SELECT 1 FROM identity_versions v JOIN approvals a ON a.subject_version_id=v.artifact_version_id AND a.decision='APPROVED' AND (a.expires_at IS NULL OR a.expires_at > now())
         AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id)
        WHERE v.character_id=ch.id AND v.version_no=(SELECT max(version_no) FROM identity_versions WHERE character_id=ch.id))`);
   const histFacts = await q("SELECT count(*) n FROM continuity_facts WHERE project_id=$1 AND attribute='historical_context'");
@@ -51,7 +52,7 @@ export async function productionStatus(c: PoolClient, projectId: string): Promis
   const scenesWithoutShots = await q("SELECT count(*) n FROM scenes s WHERE s.project_id=$1 AND NOT EXISTS (SELECT 1 FROM shots sh WHERE sh.scene_id=s.id)");
   const specs = await q("SELECT count(*) n FROM shot_specs WHERE project_id=$1");
   const currentShotVersions = `SELECT av.id, av.hash FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id JOIN artifact_versions av ON av.logical_id=sh.id AND av.version_no=(SELECT max(version_no) FROM artifact_versions WHERE logical_id=sh.id) WHERE sc.project_id=$1`;
-  const approved = await q(`WITH cur AS (${currentShotVersions}) SELECT count(*) n FROM cur WHERE EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id=cur.id AND a.decision='APPROVED' AND a.hash=cur.hash AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id))`);
+  const approved = await q(`WITH cur AS (${currentShotVersions}) SELECT count(*) n FROM cur WHERE EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id=cur.id AND a.decision='APPROVED' AND a.hash=cur.hash AND (a.expires_at IS NULL OR a.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id))`);
   const unapprovedShots = shots - approved;
   const rendered = await q("SELECT count(DISTINCT payload->>'shot_id') n FROM inference_requests WHERE project_id=$1 AND status='succeeded' AND mode='simulation' AND payload ? 'shot_id'");
   const imported = await q("SELECT count(DISTINCT r.id) n FROM inference_requests r JOIN asset_versions a ON a.sha256=r.output_sha256 AND a.tenant_id=r.tenant_id JOIN media_verifications m ON m.asset_version_id=a.id AND m.status='verified' WHERE r.project_id=$1 AND r.status='succeeded'");
@@ -62,12 +63,18 @@ export async function productionStatus(c: PoolClient, projectId: string): Promis
   const conflicts = await q(`SELECT count(*) n FROM continuity_requests r JOIN scenes sc ON sc.id=r.scene_id WHERE sc.project_id=$1 AND NOT EXISTS (SELECT 1 FROM continuity_request_withdrawals w WHERE w.request_id=r.id)
       AND EXISTS (SELECT 1 FROM continuity_facts f WHERE f.project_id=sc.project_id AND f.subject_kind=r.subject_kind AND lower(f.subject_ref)=lower(r.subject_ref) AND f.attribute=r.attribute AND lower(f.value)<>lower(r.value)
         AND EXISTS (SELECT 1 FROM continuity_fact_decisions d WHERE d.fact_id=f.id AND d.decision='APPROVED'))`);
-  void unreviewed;
+  const latest = (await c.query("SELECT id, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [projectId])).rows[0];
+  const now = new Date();
+  const { validDecision } = await import("./routes/production");
+  const authorized = !!latest && !!(await validDecision(c, projectId, "render_authorization", latest.id, latest.edl_hash, now));
+  const filmRow = latest ? (await c.query("SELECT id, output_sha256 FROM renders WHERE timeline_revision_id=$1 AND status='succeeded' AND output_sha256 IS NOT NULL ORDER BY created_at DESC", [latest.id])).rows as { id: string; output_sha256: string }[] : [];
+  let filmApproved = false;
+  for (const f of filmRow) if (await validDecision(c, projectId, "film_approval", f.id, f.output_sha256, now)) filmApproved = true;
   const done: Record<StageId, boolean> = {
-    brief: brief > 0, screenplay: rev > 0, script_review: rev > 0, historical_review: histFacts === 0 || histOpen === 0, scene_breakdown: scenes > 0 && untimed === 0,
+    brief: brief > 0, screenplay: rev > 0, script_review: rev > 0 && unreviewed === 0, historical_review: histFacts === 0 || histOpen === 0, scene_breakdown: scenes > 0 && untimed === 0,
     character_dna: chars > 0 && unapprovedChars === 0, locations: locFacts > 0, shot_planning: shots > 0 && scenesWithoutShots === 0, storyboard: specs > 0, human_approval: approved > 0,
-    preview_render: shots > 0 && rendered >= shots, preview_review: imported > 0 && imported >= shots, final_authorization: tl > 0, hero_render: renderAny > 0, continuity_inspection: conflicts === 0 && scenes > 0,
-    scene_assembly: tlClips > 0, post_production: tl > 1 || renderLatest > 0, final_review: renderLatest > 0 && shots > 0 && unapprovedShots === 0, export_authorization: false,
+    preview_render: shots > 0 && rendered >= shots, preview_review: imported > 0 && imported >= shots, final_authorization: authorized, hero_render: renderAny > 0, continuity_inspection: conflicts === 0 && scenes > 0,
+    scene_assembly: tlClips > 0, post_production: tl > 1 || renderLatest > 0, final_review: filmApproved && shots > 0 && unapprovedShots === 0, export_authorization: false,
   };
   const byId = new Map(STAGES.map((s) => [s.id, s]));
   const stages = STAGES.map((s) => {
@@ -86,4 +93,11 @@ export function canMove(from: StageId, to: StageId, done: Partial<Record<StageId
   if (!a.next.includes(to)) return { ok: false, reason: `${a.title} does not lead to ${b.title}` };
   const missing = b.needs.filter((n) => !done[n] && !STAGES.find((s) => s.id === n)!.optional);
   return missing.length ? { ok: false, reason: `Not finished: ${missing.join(", ")}` } : { ok: true };
+}
+
+// The current version of every shot in the project that has no valid approval (approved, not revoked, not expired, matching hash).
+export async function currentShotsUnapproved(c: PoolClient, projectId: string): Promise<string[]> {
+  const r = await c.query(`SELECT sh.id FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id JOIN artifact_versions av ON av.logical_id=sh.id AND av.version_no=(SELECT max(version_no) FROM artifact_versions WHERE logical_id=sh.id)
+      WHERE sc.project_id=$1 AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id=av.id AND a.decision='APPROVED' AND a.hash=av.hash AND (a.expires_at IS NULL OR a.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id)) ORDER BY sh.id`, [projectId]);
+  return r.rows.map((x) => x.id as string);
 }

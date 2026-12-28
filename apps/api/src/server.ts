@@ -16,6 +16,7 @@ import { registerProductionContexts } from "./routes/production-contexts";
 import { registerContextApprovals } from "./routes/context-approvals";
 import { registerAccess } from "./routes/access";
 import { registerContinuity } from "./routes/continuity";
+import { registerProduction } from "./routes/production";
 import { registerScreenplay } from "./routes/screenplay";
 import { registerDrafting } from "./routes/drafting";
 import { registerSuggesting } from "./routes/suggesting";
@@ -83,6 +84,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerAccess(app, ctx);
   registerAuth(app, ctx);
   registerContinuity(app, ctx);
+  registerProduction(app, ctx);
   registerScreenplay(app, ctx);
   registerDrafting(app, ctx);
   registerSuggesting(app, ctx);

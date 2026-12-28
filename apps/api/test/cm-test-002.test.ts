@@ -168,12 +168,66 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     const board = (await ok(call("GET", `/v1/projects/${P}/production`, BOSS), 200)) as { stages: { id: string; done: boolean; blocked_by: string[] }[] };
     expect(board.stages).toHaveLength(19);
     const done = (id: string) => board.stages.find((x) => x.id === id)!.done;
-    for (const id of ["brief", "screenplay", "scene_breakdown", "character_dna", "shot_planning", "human_approval", "preview_render", "preview_review", "final_authorization", "hero_render", "continuity_inspection", "scene_assembly", "post_production"]) expect(done(id), id).toBe(true);
+    for (const id of ["brief", "screenplay", "scene_breakdown", "character_dna", "shot_planning", "human_approval", "preview_render", "preview_review", "hero_render", "continuity_inspection", "scene_assembly", "post_production"]) expect(done(id), id).toBe(true);
+    expect(done("final_authorization")).toBe(false); // a saved timeline is not an authorization
     expect(done("final_review")).toBe(false); // eleven shots still have no approval
     expect(done("export_authorization")).toBe(false);
     expect((await call("GET", `/v1/projects/${P}/production`, OUT, undefined, B)).statusCode).toBe(404);
     const empty = (await ok(call("POST", "/v1/projects", BOSS, { brief: "empty" }))).id;
     const fresh = (await ok(call("GET", `/v1/projects/${empty}/production`, BOSS), 200)) as { stages: { id: string; done: boolean }[] };
     expect(fresh.stages.filter((x) => x.done).map((x) => x.id)).toEqual(expect.not.arrayContaining(["screenplay", "preview_render", "hero_render"]));
+  });
+  it("13. CM-005: authorization and film approval are real decisions, bound to exact hashes, and fall when their basis changes", async () => {
+    const rev = (await owner.query("SELECT revision_no, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0];
+    const auth = (body: object, who = DIR) => call("POST", `/v1/projects/${P}/production/render-authorizations`, who, body);
+    // CM-R20: eleven shots are unapproved, so nothing can be authorized.
+    const early = await auth({ revision_no: rev.revision_no, edl_hash: rev.edl_hash }); expect(early.statusCode).toBe(409); expect(early.json().code).toBe("SHOTS_NOT_APPROVED");
+    for (const sh of shots) { const v = (await owner.query("SELECT id, hash FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [sh])).rows[0];
+      if ((await call("POST", "/v1/approvals", DIR, { subject_version_id: v.id, hash: v.hash, decision: "APPROVED", scope: "creative_review" })).statusCode !== 201) { /* already approved */ } }
+    expect((await auth({ revision_no: rev.revision_no, edl_hash: "0".repeat(64) })).statusCode).toBe(409);            // wrong hash
+    expect((await auth({ revision_no: rev.revision_no, edl_hash: rev.edl_hash }, EDITOR)).statusCode).toBe(403);       // editors cannot authorize
+    const granted = await ok(auth({ revision_no: rev.revision_no, edl_hash: rev.edl_hash }));
+    const board = async () => ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json() as { stages: { id: string; done: boolean }[] }).stages;
+    const doneOf = async (id: string) => (await board()).find((x) => x.id === id)!.done;
+    expect(await doneOf("final_authorization")).toBe(true);
+    // CM-R21: approving needs the exact finished film.
+    const render = (await owner.query("SELECT id, output_sha256 FROM renders WHERE project_id=$1 AND status='succeeded' ORDER BY created_at DESC LIMIT 1", [P])).rows[0];
+    expect(await doneOf("final_review")).toBe(false);
+    const film = (body: object) => call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, body);
+    expect((await film({ render_id: render.id, sha256: "f".repeat(64) })).statusCode).toBe(409);
+    const fa = await ok(film({ render_id: render.id, sha256: render.output_sha256 }));
+    expect(await doneOf("final_review")).toBe(true);
+    // Revoking the film approval takes final review back.
+    await ok(call("POST", `/v1/production/decisions/${fa.id}/revoke`, DIR, { reason: "colour pass needed" }), 200);
+    expect(await doneOf("final_review")).toBe(false);
+    expect((await call("POST", `/v1/production/decisions/${fa.id}/revoke`, DIR, { reason: "again" })).statusCode).toBe(409);
+    // Expiry (CM-R17): an approval that has lapsed no longer counts.
+    const fb = await ok(film({ render_id: render.id, sha256: render.output_sha256, expires_at: new Date(Date.now() + 3600_000).toISOString() }));
+    expect(await doneOf("final_review")).toBe(true);
+    await owner.query("ALTER TABLE production_decisions DISABLE TRIGGER USER"); await owner.query("UPDATE production_decisions SET expires_at = now() - interval '1 minute' WHERE id=$1", [fb.id]); await owner.query("ALTER TABLE production_decisions ENABLE TRIGGER USER");
+    expect(await doneOf("final_review")).toBe(false);
+    await ok(film({ render_id: render.id, sha256: render.output_sha256 }));
+    expect(await doneOf("final_review")).toBe(true);
+    // A revised shot invalidates downstream readiness: the new version has no approval.
+    await ok(call("POST", `/v1/shots/${shots[3]}/versions`, BOSS, { base_version: 1, duration_frames: 24, instructions: "Re-framed" }));
+    expect(await doneOf("final_review")).toBe(false);
+    expect(await doneOf("human_approval")).toBe(true);
+    // A shot approval that lapsed is not an approval.
+    const v = (await owner.query("SELECT id, hash FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [shots[3]])).rows[0];
+    await ok(call("POST", "/v1/approvals", DIR, { subject_version_id: v.id, hash: v.hash, decision: "APPROVED", expires_at: new Date(Date.now() + 3600_000).toISOString() }));
+    expect(await doneOf("final_review")).toBe(true);
+    await owner.query("ALTER TABLE approvals DISABLE TRIGGER USER"); await owner.query("UPDATE approvals SET expires_at = now() - interval '1 minute' WHERE subject_version_id=$1", [v.id]); await owner.query("ALTER TABLE approvals ENABLE TRIGGER USER");
+    expect(await doneOf("final_review")).toBe(false);
+    void granted;
+  });
+  it("14. CM-R16: an AI-drafted or pasted screenplay is not reviewed until a person records it", async () => {
+    const p2 = (await ok(call("POST", "/v1/projects", BOSS, { brief: "pasted" }))).id as string;
+    await ok(call("POST", `/v1/projects/${p2}/screenplay/revisions`, BOSS, { base_revision: 0, scenes: SCENES.slice(0, 1) }));
+    const st = async () => (((await call("GET", `/v1/projects/${p2}/production`, BOSS)).json() as { stages: { id: string; done: boolean }[] }).stages.find((x) => x.id === "script_review")!.done);
+    expect(await st()).toBe(true);                                    // typed by a person: nothing to review
+    await owner.query("ALTER TABLE screenplay_revisions DISABLE TRIGGER USER"); await owner.query("UPDATE screenplay_revisions SET source='ai_draft' WHERE project_id=$1", [p2]); await owner.query("ALTER TABLE screenplay_revisions ENABLE TRIGGER USER");
+    expect(await st()).toBe(false);                                   // an AI draft with no review
+    await ok(call("POST", `/v1/projects/${p2}/screenplay/review`, BOSS, {}), 200);
+    expect(await st()).toBe(true);
   });
 });

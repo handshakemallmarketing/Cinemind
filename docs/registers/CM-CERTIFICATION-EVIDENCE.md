@@ -29,7 +29,7 @@ synthetic provider; no real model has run and nothing was spent.
 | T15 Conflicting billing reconciliation rejected | gateway, db | `acceptance-oss` T15 (first report stands; same report is harmless; a different one is `BILLING_CONFLICT`; above the estimate, negative, or nothing open is refused; another company cannot reconcile) — **new in 0044** | Reports are supplied by the caller; there is no provider billing feed |
 | T16 External customer-data transmission refused | http, rule | `acceptance-oss` T16 (payloads naming a URL, address, callback or host → 422; provider and worker source contain no network calls) | A source-text check is not a network sandbox; no egress firewall was tested |
 | T17 Synthetic film completes the simulated lifecycle | e2e-sim | `synthetic-film` (CM-TEST-001) and `cm-test-002` (CM-TEST-002, studio workflow) | — |
-| T18 Existing application regression tests pass | full runs | Vitest at `01817c6`: **820 passed, 6 skipped, 0 failed**, typecheck 0 errors; Playwright full suite: **118 passed, 1 skipped, 0 failed** | The skipped test is the design-review screenshots test, skipped unless `STUDIO_SHOTS` is set (it passes when set); the 6 skipped Vitest tests are `r2-live.test.ts`, which needs live Cloudflare R2 credentials this session does not have and must not use. The restart tests ran and passed |
+| T18 Existing application regression tests pass | full runs | Vitest at the CM-005 first increment (see git log): **822 passed, 6 skipped, 0 failed**, typecheck 0 errors; Playwright full suite: **118 passed, 1 skipped, 0 failed** | The skipped test is the design-review screenshots test, skipped unless `STUDIO_SHOTS` is set (it passes when set); the 6 skipped Vitest tests are `r2-live.test.ts`, which needs live Cloudflare R2 credentials this session does not have and must not use. The restart tests ran and passed |
 | T19 Database recovery and migration tests pass | db | `restart-recovery.test` run with `PG_BIN` set and `CINEMIND_REQUIRE_PG_RECOVERY=1`: **2 passed** (hard kill and restart); `migrate-upgrade.test` in the full run | Local Postgres only; no Railway database restore was exercised |
 | T20 Emergency suspension prevents further simulated dispatch | gateway, http | `acceptance-oss` T20, `inference-gateway` ("CM-OSS-T20") | — |
 | T21 Simulated rendering cannot be represented as live output | http, db | `acceptance-oss` T21 (status and artifact marked synthetic; the film file carries `SYNTHETIC SIMULATION` metadata; the database refuses `mode='live'` and a non-synthetic provider) — **new in 0044** | Metadata can be stripped by a later tool; the label is not a watermark |
@@ -37,6 +37,20 @@ synthetic provider; no real model has run and nothing was spent.
 
 All 22 have a named test at the level shown. That is **tested in a simulated environment**. It is not independent verification, and it is
 not production qualification.
+
+## CM-005 independent review findings (CM-R16 to CM-R23): state
+| Id | State | Evidence |
+|---|---|---|
+| CM-R16 script review placeholder | **Fixed**: the `AND false` query is gone; an AI-drafted or pasted revision counts as reviewed only after a recorded review of that revision | `cm-test-002` step 14 (typed: not needed; AI draft: not done; after review: done) |
+| CM-R17 approval expiry | **Fixed** for shot and character approvals in the board and in the new decisions; lapsed approval stops counting | `cm-test-002` step 13 (shot approval lapses; film approval lapses) |
+| CM-R18 payload IDs as provenance | **Open.** The board still reads `payload->>'shot_id'`, which the caller supplies | — |
+| CM-R19 checksum-only import detection | **Open.** No server-side import record yet | — |
+| CM-R20 authorization = saved timeline | **Fixed**: `render_authorizations` are real decisions (migration 0046) naming the exact edit hash, refused while any current shot lacks a valid approval, owner/director only, revocable | `cm-test-002` step 13 |
+| CM-R21 final review without the film | **Fixed**: `film_approvals` name the exact render checksum, need a valid authorization and all current shots approved; revoke and expiry take final review back; editing a shot reopens it | `cm-test-002` step 13 |
+| CM-R22 egress isolation | **Open.** Only pattern checks and source inspection; no network-level test | — |
+| CM-R23 tests that check another test exists | **Fixed** for T10, T12, T17, T18, T19: each is now an executable check. T18 and T19 are still properly evidenced by the full runs, and their in-suite checks are narrow | `acceptance-oss` |
+
+Not enforced yet: the render route does not itself require an authorization (the board reports the authorization, the route does not block on it).
 
 ## Real process termination (CM-004 item 5)
 `worker-process.test.ts` starts the worker as its own operating-system process, kills it with SIGKILL while a job runs, shows the process gone and
