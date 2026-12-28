@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,11 @@ beforeAll(async () => {
   const file = join(mkdtempSync(join(tmpdir(), "cm-backup-")), "backup.dump");
   execFileSync("pg_dump", ["-Fc", "--no-owner", "-f", file, OWNER_URL], { stdio: "pipe" });
   await admin("DROP DATABASE IF EXISTS cinemind_restore_check WITH (FORCE)"); await admin("CREATE DATABASE cinemind_restore_check");
-  execFileSync("pg_restore", ["--no-owner", "-d", RESTORE_URL, file], { stdio: "pipe" });
+  // A newer pg_dump than the server writes `SET transaction_timeout`, which an older server rejects and pg_restore then exits 1 for. That one
+  // known, harmless line is tolerated; any other restore error fails the test.
+  const rs = spawnSync("pg_restore", ["--no-owner", "-d", RESTORE_URL, file], { encoding: "utf8" });
+  const errors = rs.stderr.split("\n").filter((l) => /error:/.test(l) && !/transaction_timeout/.test(l) && !/errors ignored on restore/.test(l));
+  expect(rs.status === 0 || errors.length === 0, rs.stderr).toBe(true); expect(errors, rs.stderr).toEqual([]);
   restored = new pg.Pool({ connectionString: RESTORE_URL });
 }, 120000);
 afterAll(async () => { await restored?.end(); await owner?.end(); await admin("DROP DATABASE IF EXISTS cinemind_restore_check WITH (FORCE)"); });
