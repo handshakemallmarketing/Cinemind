@@ -37,7 +37,7 @@ const saveScript = (pid: string, body: string, base: number) => srv.inject({ met
 const events = async (approvalId: string) => (await owner.query("SELECT kind, reason, cause_version_id FROM approval_events WHERE approval_id=$1", [approvalId])).rows;
 
 describe("stale propagation", () => {
-  it("stales an approved version and its dependents when an input is added after approval", async () => {
+  it("CM-OSS-T12: a changed input stales an approved version and its dependents", async () => {
     const { script, shot } = await project();
     const target = await shot(), descendant = await shot(), independent = await shot();
     await link(target, descendant);

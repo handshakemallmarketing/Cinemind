@@ -56,7 +56,7 @@ describe("Film Memory (CM-002 Phase C)", () => {
     expect(wardrobe(await state(AFTER))).toBe("soaked linen dress");
   });
 
-  it("MANDATORY: a request that contradicts approved chronology is a review blocker, and clears when withdrawn", async () => {
+  it("CM-OSS-T10: a request that contradicts approved chronology is a review blocker, and clears when withdrawn", async () => {
     const wet = await call("POST", `/v1/scenes/${FLASH}/continuity/requests`, OWN, { subject_kind: "character", subject_ref: char, attribute: "wardrobe_condition", value: "soaked linen dress", origin: "ai_proposed" });
     expect(wet.statusCode).toBe(201);
     expect(wet.json().conflicts[0]).toMatchObject({ requested: "soaked linen dress", approved: "dry linen dress" });

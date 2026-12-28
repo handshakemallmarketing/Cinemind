@@ -41,7 +41,7 @@ beforeAll(async () => {
 }, 90000);
 afterAll(async () => { await srv.close(); await owner.end(); await app.end(); });
 
-describe("CM-TEST-001: a synthetic film from screenplay to a playable file", { timeout: 180_000 }, () => {
+describe("CM-OSS-T17 / CM-TEST-001: a synthetic film from screenplay to a playable file", { timeout: 180_000 }, () => {
   const ids: string[] = [];
   it("a three-scene screenplay is saved", async () => {
     const r = await srv.inject({ method: "POST", url: `/v1/projects/${P}/screenplay/revisions`, headers: h(), payload: { base_revision: 0, scenes: SCENES } as never });

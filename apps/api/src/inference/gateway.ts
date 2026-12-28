@@ -18,7 +18,7 @@ export type Submission = Readonly<{
 }>;
 export type Failure = "LIVE_INFERENCE_DISABLED" | "UNKNOWN_PROJECT" | "RIGHTS_NOT_CLEARED" | "MODEL_UNKNOWN" | "MODEL_NOT_APPROVED" | "MODEL_LICENSE_HELD" | "MODEL_TERRITORY" | "MODEL_USE"
   | "MODEL_ROLE" | "MODEL_NOT_PINNED" | "MODEL_MANIFEST_CHANGED" | "MODEL_CAPABILITY" | "BUDGET_EXHAUSTED" | "IDEMPOTENCY_CONFLICT" | "BAD_REQUEST"
-  | "ARTIFACT_CHECKSUM_MISMATCH" | "ARTIFACT_NOT_PLAYABLE" | "RIGHTS_REVOKED" | "SYNTHETIC_PROVIDER_ERROR" | "TIMED_OUT" | "CANCELLED";
+  | "ARTIFACT_CHECKSUM_MISMATCH" | "ARTIFACT_NOT_PLAYABLE" | "RIGHTS_REVOKED" | "EXTERNAL_TRANSMISSION_REFUSED" | "BILLING_CONFLICT" | "BILLING_INVALID" | "BILLING_NOT_YOURS" | "BILLING_NOTHING_OPEN" | "BILLING_EXCEEDS_ESTIMATE" | "SYNTHETIC_PROVIDER_ERROR" | "TIMED_OUT" | "CANCELLED";
 export class GatewayRefused extends Error { constructor(readonly code: Failure, message: string) { super(message); } }
 
 const MODE_OF: Record<Kind, string> = { text: "text", image: "image", image_edit: "image_edit", text_to_video: "text_to_video", image_to_video: "image_to_video", video_extension: "video_extension" };
@@ -67,11 +67,24 @@ export async function submit(pool: Pool, s: Submission): Promise<Accepted> {
   }
 }
 
+const DEST_KEY = /^(url|uri|endpoint|webhook|callback|callback_url|upload_url|destination|host|s3|bucket|ftp|email|smtp)$|_(url|uri|endpoint|webhook|destination|host)$/i;
+const DEST_VALUE = /\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.[a-z0-9-]+\.|\b[a-z0-9-]+\.(com|net|org|io|ai|dev|app|cloud)\b/i;
+function namesDestination(v: unknown, depth = 0): boolean {
+  if (depth > 8) return true;                                       // too deep to inspect is too deep to trust
+  if (typeof v === "string") return DEST_VALUE.test(v);
+  if (Array.isArray(v)) return v.some((x) => namesDestination(x, depth + 1));
+  if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => DEST_KEY.test(k) || namesDestination(x, depth + 1));
+  return false;
+}
+
 async function accept(pool: Pool, s: Submission): Promise<Accepted> {
   // API boundary: live use is refused before anything else is looked at.
   if (s.mode !== "simulation") throw new GatewayRefused("LIVE_INFERENCE_DISABLED", "Live inference is not available.");
   if (!ROLES[s.kind]?.includes(s.role)) throw new GatewayRefused("BAD_REQUEST", `A ${s.kind} request cannot use the ${s.role} role.`);
   if (!/^[a-z0-9_-]{8,100}$/i.test(s.idempotencyKey)) throw new GatewayRefused("BAD_REQUEST", "An idempotency key of 8 to 100 letters, digits, _ or - is required.");
+  // Nothing a company owns may be sent to an address it names: no provider here makes a network call, and a request that tries to name a
+  // destination (a web address, or a field whose job is to say where to send) is refused rather than quietly ignored.
+  if (namesDestination(s.payload)) throw new GatewayRefused("EXTERNAL_TRANSMISSION_REFUSED", "A request cannot name an outside address to send data to.");
   const NEEDS_INPUT: readonly Kind[] = ["image_edit", "image_to_video", "video_extension"];
   if (NEEDS_INPUT.includes(s.kind) && !(s.inputs && s.inputs.length)) throw new GatewayRefused("BAD_REQUEST", `A ${s.kind} request needs the picture or video it starts from.`);
   const requestHash = sha(canon({ p: s.projectId, k: s.kind, r: s.role, c: s.checkpointId, m: s.manifestSha256, t: s.territory, u: s.use, pl: s.payload, i: s.inputs ?? [] }));
@@ -109,9 +122,12 @@ export async function cancel(pool: Pool, tenantId: string, id: string, projectId
     const r = await c.query("SELECT status FROM inference_requests WHERE id=$1 AND ($2::uuid IS NULL OR project_id=$2) FOR UPDATE", [id, projectId ?? null]);
     if (!r.rowCount) throw new GatewayRefused("BAD_REQUEST", "No such request.");
     if (["succeeded", "failed", "cancelled", "timed_out"].includes(r.rows[0].status)) return r.rows[0].status;
-    await c.query("UPDATE inference_requests SET status='cancelled', lease_owner=NULL, lease_expires_at=NULL WHERE id=$1", [id]);
+    // A request that a worker was running may already have cost something the provider has not reported, so its estimate stays counted
+    // (open exposure) until reconcileExposure() settles it. A request that never started cost nothing.
+    const wasRunning = r.rows[0].status === "running";
+    await c.query("UPDATE inference_requests SET status='cancelled', lease_owner=NULL, lease_expires_at=NULL, exposure_open=$2 WHERE id=$1", [id, wasRunning]);
     await c.query("SELECT release_gpu($1)", [id]);
-    await receipt(c, tenantId, id, "cancelled", "CANCELLED");
+    await receipt(c, tenantId, id, "cancelled", "CANCELLED", wasRunning ? { exposure_open: true } : {});
     return "cancelled";
   });
 }
@@ -126,7 +142,7 @@ export async function recoverLost(pool: Pool, tenantId: string): Promise<number>
     const lost = await c.query("SELECT id, attempts FROM inference_requests WHERE status='running' AND (lease_expires_at < now() OR NOT holds_gpu(id)) FOR UPDATE SKIP LOCKED");
     for (const r of lost.rows) {
       await c.query("SELECT release_gpu($1)", [r.id]);
-      if (r.attempts >= 5) { await c.query("UPDATE inference_requests SET status='failed', error_code='WORKER_LOST', error_message='The worker kept disappearing.' WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "failed", "WORKER_LOST"); }
+      if (r.attempts >= 5) { await c.query("UPDATE inference_requests SET status='failed', error_code='WORKER_LOST', error_message='The worker kept disappearing.', exposure_open=true WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "failed", "WORKER_LOST", { exposure_open: true }); }
       else { await c.query("UPDATE inference_requests SET status='queued', lease_owner=NULL, lease_expires_at=NULL WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "requeued", "WORKER_LOST"); }
     }
     return lost.rowCount ?? 0;
@@ -220,4 +236,11 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
     if (e instanceof SyntheticFailure) return { id: taken.id, outcome: await done(await settle("failed", { code: e.code, message: e.message }), "failed") };
     throw e;
   }
+}
+
+// Settles money left open by a cancelled-while-running or worker-lost request, with the provider's own figure. The first report stands;
+// a different one later is refused (BILLING_CONFLICT) and the same one again changes nothing.
+export async function reconcileExposure(pool: Pool, tenantId: string, id: string, report: { source: string; amountMicros: number }): Promise<number> {
+  try { return Number((await withTenant(pool, tenantId, (c) => c.query("SELECT reconcile_exposure($1,$2,$3) AS v", [id, report.source, report.amountMicros]))).rows[0].v); }
+  catch (e) { const m = /(BILLING_[A-Z_]+)/.exec(String((e as Error).message)); if (m) throw new GatewayRefused(m[1] as Failure, `The billing report was refused: ${m[1]}.`); throw e; }
 }

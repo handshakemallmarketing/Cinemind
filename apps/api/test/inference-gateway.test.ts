@@ -38,7 +38,7 @@ beforeAll(async () => {
 afterAll(async () => { await owner.end(); await app.end(); });
 
 describe("the inference gateway, with the synthetic provider only", () => {
-  it("CM-OSS-T14: a request runs through the whole lifecycle, reports progress, and delivers an artifact whose checksum was verified", async () => {
+  it("Lifecycle: a request runs through the whole lifecycle, reports progress, and delivers an artifact whose checksum was verified", async () => {
     const a = await submit(app, base());
     expect(a).toMatchObject({ replayed: false, status: "queued", estimateMicros: 600_000 });
     const r = await runNext(app, A, { storage, workerId: "w1" });
@@ -76,7 +76,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(await refusal(submit(app, base({ payload: { seconds: 60 } })))).toBe("MODEL_CAPABILITY");
     expect(await refusal(submit(app, base({ kind: "text_to_video", role: "draft" })))).toBe("BAD_REQUEST");
   });
-  it("CM-OSS-T15: the same key and request return the same work once; the same key with another request is refused", async () => {
+  it("Idempotency: the same key and request return the same work once; the same key with another request is refused", async () => {
     const s = base(); const a = await submit(app, s); const b = await submit(app, s);
     expect(b).toMatchObject({ id: a.id, replayed: true });
     expect((await owner.query("SELECT count(*)::int AS n FROM inference_requests WHERE idempotency_key=$1", [s.idempotencyKey])).rows[0].n).toBe(1);
@@ -99,13 +99,13 @@ describe("the inference gateway, with the synthetic provider only", () => {
     await expect(owner.query(`INSERT INTO inference_requests(tenant_id,project_id,kind,role,checkpoint_id,manifest_sha256,territory,intended_use,idempotency_key,request_hash,payload,estimate_micros,deadline_at,created_by)
       VALUES ($1,$2,'text_to_video','preview',$3,$4,'GH','internal_testing','bypass-attempt-1',$4,'{}',1,now()+interval '1 hour',$5)`, [A, PA, real, "b".repeat(64), USER])).rejects.toThrow(/MODEL_NOT_APPROVED/);
   });
-  it("CM-OSS-T07 and T16: a territory the license excludes, a use it does not permit, and a manifest that changed are refused", async () => {
+  it("Licence rules: a territory the license excludes, a use it does not permit, and a manifest that changed are refused", async () => {
     expect(await refusal(submit(app, base({ territory: "KP" })))).toBe("MODEL_TERRITORY");
     expect(await refusal(submit(app, base({ territory: "Ghana" })))).toBe("MODEL_TERRITORY");
     expect(await refusal(submit(app, base({ use: "commercial_film_production" })))).toBe("MODEL_USE");
     expect(await refusal(submit(app, base({ manifestSha256: "c".repeat(64) })))).toBe("MODEL_MANIFEST_CHANGED");
   });
-  it("CM-OSS-T08: a model suspended after acceptance is not run: the dispatch re-check stops queued work", async () => {
+  it("CM-OSS-T20: a model suspended after acceptance is not run: the dispatch re-check stops queued work", async () => {
     const f = await syntheticCheckpoint(owner, rev, "will-be-suspended");
     const a = await submit(app, base({ checkpointId: f.id, manifestSha256: f.manifest }));
     await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [rev.secret, f.id, "Suspended after a license question was raised."]);
@@ -114,7 +114,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "MODEL_NOT_APPROVED" });
     expect(await receipts(a.id)).toContain("failed:MODEL_NOT_APPROVED");
   });
-  it("CM-OSS-T09: a company cannot see, cancel or use another company's project or work", async () => {
+  it("Company isolation: a company cannot see, cancel or use another company's project or work", async () => {
     const a = await submit(app, base());
     expect(await progressOf(app, B, a.id)).toBeNull();
     expect(await refusal(cancel(app, B, a.id))).toBe("BAD_REQUEST");
@@ -146,7 +146,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(revoked).toBe(true);
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "RIGHTS_NOT_CLEARED", output_sha256: null, output_bytes: null });
   });
-  it("CM-OSS-T10: budget exhaustion refuses new work and counts only work that still holds money; cancelling gives it back", async () => {
+  it("CM-OSS-T06: budget exhaustion refuses new work and counts only work that still holds money; cancelling gives it back", async () => {
     const C = (await owner.query("INSERT INTO tenants(name) VALUES('C') RETURNING id")).rows[0].id;
     const PC = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [C])).rows[0].id;
     expect(await refusal(submit(app, base({ tenantId: C, projectId: PC })))).toBe("BUDGET_EXHAUSTED"); // no ceiling set: nothing may be spent
@@ -156,7 +156,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     await cancel(app, C, one.id);
     expect((await submit(app, base({ tenantId: C, projectId: PC }))).status).toBe("queued");
   });
-  it("CM-OSS-T11: cancelling queued work stops it; cancelling work in progress wins over a late result", async () => {
+  it("Cancellation: cancelling queued work stops it; cancelling work in progress wins over a late result", async () => {
     const q = await submit(app, base()); expect(await cancel(app, A, q.id)).toBe("cancelled");
     expect((await row(q.id)).status).toBe("cancelled");
     expect(await cancel(app, A, q.id)).toBe("cancelled");
@@ -166,7 +166,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(["succeeded", "cancelled"]).toContain((await row(run.id)).status);
     await expect(owner.query("UPDATE inference_requests SET status='queued' WHERE id=$1", [run.id])).rejects.toThrow(/finished request cannot change/);
   });
-  it("CM-OSS-T12: an artifact that does not match its checksum is discarded and the request fails with a clear code", async () => {
+  it("Artifact integrity: an artifact that does not match its checksum is discarded and the request fails with a clear code", async () => {
     const a = await submit(app, base({ payload: { seconds: 1, synthetic_scenario: "corrupt" } }));
     for (let i = 0; i < 30 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { storage, workerId: "w4" });
     expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "ARTIFACT_CHECKSUM_MISMATCH", output_sha256: null });
@@ -178,7 +178,7 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(await row(f.id)).toMatchObject({ status: "failed", error_code: "SYNTHETIC_PROVIDER_ERROR" });
     expect(await row(s.id)).toMatchObject({ status: "timed_out", error_code: "TIMED_OUT" });
   }, 60000);
-  it("CM-OSS-T17: a worker that dies holding work does not lose it: the lapsed lease returns it to the queue and a second worker finishes it", async () => {
+  it("Worker loss: a worker that dies holding work does not lose it: the lapsed lease returns it to the queue and a second worker finishes it", async () => {
     const a = await submit(app, base());
     for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) { const r = await runNext(app, A, { storage, workerId: "dies", stopAfterStart: true }); if (r?.id === a.id) break; }
     expect((await row(a.id)).status).toBe("running");

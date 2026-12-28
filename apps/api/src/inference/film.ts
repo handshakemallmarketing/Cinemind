@@ -36,7 +36,7 @@ export async function assembleFilm(pool: Pool, storage: Storage, a: { tenantId: 
   }
   await writeFile(join(dir, "list.txt"), list.join("\n") + "\n");
   const out = join(dir, "film.mp4");
-  await sandboxed("ffmpeg", ["-nostdin", "-v", "error", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", out],
+  await sandboxed("ffmpeg", ["-nostdin", "-v", "error", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", "-metadata", "comment=SYNTHETIC SIMULATION. Test patterns, not model output.", out],
     { cwd: dir, timeoutMs: 120_000, fsizeBytes: 50_000_000, cpuSeconds: 120 });
   const stored = await storage.importFile(a.tenantId, out);
   const verdict = await storage.withLocalFile(stored.key, (p) => verifyMedia(p, "video/mp4"));

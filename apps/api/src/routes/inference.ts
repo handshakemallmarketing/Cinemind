@@ -13,7 +13,7 @@ import { NoRoute, routeAndSubmit } from "../inference/router";
 // answers "not found", the same as one that does not exist.
 const KINDS: readonly Kind[] = ["text", "image", "image_edit", "text_to_video", "image_to_video", "video_extension"];
 const isUuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
-const STATUS: Partial<Record<Failure, number>> = { LIVE_INFERENCE_DISABLED: 403, UNKNOWN_PROJECT: 404, MODEL_UNKNOWN: 404, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 422 };
+const STATUS: Partial<Record<Failure, number>> = { LIVE_INFERENCE_DISABLED: 403, EXTERNAL_TRANSMISSION_REFUSED: 422, UNKNOWN_PROJECT: 404, MODEL_UNKNOWN: 404, IDEMPOTENCY_CONFLICT: 409, BAD_REQUEST: 422 };
 
 export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Storage) {
   const project = async (req: FastifyRequest, c: PoolClient, s: ReturnType<typeof requireSession>, id: string) => {
@@ -33,6 +33,8 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string") throw new Problem(400, "IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header is required");
     if (!KINDS.includes(b.kind as Kind)) throw new Problem(422, "INVALID", "Say what kind of work this is", `Use one of: ${KINDS.join(", ")}.`);
+    if (b.role !== undefined && !["draft", "suggest", "critique"].includes(b.role as string)) throw new Problem(422, "INVALID", "A text request may ask for the role draft, suggest or critique");
+    if (b.quality !== undefined && !["preview", "cinematic"].includes(b.quality as string)) throw new Problem(422, "INVALID", "quality is preview or cinematic");
     if (typeof b.territory !== "string" || typeof b.use !== "string") throw new Problem(422, "INVALID", "Say where the result will be used and for what");
     const payload = b.payload && typeof b.payload === "object" && !Array.isArray(b.payload) ? b.payload as Record<string, unknown> : {};
     const inputs = Array.isArray(b.inputs) ? (b.inputs as { kind: "asset_version" | "actor"; id: string }[]).filter((x) => x && (x.kind === "asset_version" || x.kind === "actor") && isUuid(x.id)) : [];

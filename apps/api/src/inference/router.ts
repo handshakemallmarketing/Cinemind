@@ -28,7 +28,7 @@ export async function loadRegistry(pool: Pool, tenantId: string): Promise<Row[]>
 }
 
 export function route(registry: readonly Row[], w: Want): Decision {
-  if (w.role && w.kind !== "text") throw new Error("Only text work names a role; other work is routed by its kind.");
+  if (w.role && w.kind !== "text") throw new GatewayRefused("BAD_REQUEST", "Only text work names a role; other work is routed by its kind.");
   const wanted = w.kind === "text" ? [w.role ?? "draft"] as Role[] : (w.kind === "text_to_video" || w.kind === "image_to_video") ? (w.quality === "cinematic" ? ["hero", "preview"] as Role[] : ["preview", "hero"] as Role[]) : [...ROLE_FOR[w.kind]];
   const considered: Considered[] = [];
   const ok: { m: Row; role: Role; rank: number }[] = [];

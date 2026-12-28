@@ -32,7 +32,7 @@ beforeAll(async () => {
 afterAll(async () => { await owner.end(); await app.end(); });
 
 describe("capability-based routing over the registry (proposed assignments, not verified quality)", () => {
-  it("CM-OSS-T04/T05/T06: each kind of work goes to the family assigned to it, and only among models the registry allows", async () => {
+  it("Routing: each kind of work goes to the family assigned to it, and only among models the registry allows", async () => {
     const reg = await loadRegistry(app, A);
     expect(route(reg, want).chosen.family).toBe("wan");
     expect(route(reg, { ...want, quality: "cinematic" }).chosen.family).toBe("hunyuan"); // hero-role model preferred for cinematic work
