@@ -85,6 +85,24 @@ describe("inference over HTTP: sessions, projects and delivery", () => {
     expect(art.statusCode).toBe(200); expect(art.json()).toMatchObject({ synthetic: true, mime: "video/mp4", sha256: s.artifact.sha256, expires_in: 300 });
     expect((await get(`${url}/artifact`, as(A, OUTSIDER))).statusCode).toBe(404);
   });
+  it("cancelling over HTTP while a worker is really running the job wins: the worker's late result is rejected and nothing is delivered", async () => {
+    const id = (await post(P1, as(A, BOSS), { payload: { seconds: 1, synthetic_scenario: "slow" } })).json().id as string; const url = `/v1/projects/${P1}/inference/${id}`;
+    let release!: () => void; const gate = new Promise<void>((r) => (release = r)); let paused!: () => void; const atPause = new Promise<void>((r) => (paused = r));
+    const worker = runNext(app, A, { storage, workerId: "cancel-me", sleep: async () => { paused(); await gate; } }); // the worker is inside the provider call, holding the lease
+    await atPause;
+    expect((await get(url, as(A, BOSS))).json().status).toBe("running");
+    expect((await owner.query("SELECT count(*)::int AS n FROM gpu_reservations WHERE request_id=$1 AND state='held'", [id])).rows[0].n).toBe(1);
+    const c = await srv.inject({ method: "POST", url: `${url}/cancel`, headers: as(A, BOSS) });
+    expect(c.statusCode).toBe(200); expect(c.json().status).toBe("cancelled");
+    release(); const done = await worker; // the provider now finishes and the worker tries to hand in its result
+    expect(done?.outcome).toBe("cancelled");
+    const after = (await get(url, as(A, BOSS))).json();
+    expect(after).toMatchObject({ status: "cancelled", artifact: null });
+    expect((await owner.query("SELECT output_key, output_sha256 FROM inference_requests WHERE id=$1", [id])).rows[0]).toEqual({ output_key: null, output_sha256: null });
+    expect((await get(`${url}/artifact`, as(A, BOSS))).statusCode).toBe(409);
+    expect((await owner.query("SELECT count(*)::int AS n FROM gpu_reservations WHERE request_id=$1 AND state='held'", [id])).rows[0].n).toBe(0);
+    expect(after.receipts.map((r: { event: string }) => r.event)).not.toContain("succeeded");
+  });
   it("cancelling over HTTP stops queued work, and an unknown kind, a live mode or a bad input is refused with a reason", async () => {
     const id = (await post(P1, as(A, BOSS))).json().id as string;
     expect((await srv.inject({ method: "POST", url: `/v1/projects/${P1}/inference/${id}/cancel`, headers: as(A, BOSS) })).json()).toMatchObject({ status: "cancelled" });
