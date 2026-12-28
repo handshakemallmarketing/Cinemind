@@ -47,4 +47,13 @@ Previous partial tests (worker restart, Postgres restart, wrong-secret storage i
 
 ## 4. Test results at the final commit
 
-See section 5, filled in after the full run.
+Run locally on 2026-12-28 against code commit 6c27914 (this register's own text was added after, in the commit that records these numbers). Local PostgreSQL 16, no hosted anything.
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` and `pnpm lint` | pass |
+| `pnpm test` | 87 files passed, 1 skipped; 896 tests passed, 6 skipped |
+| Skipped | The six live R2 tests (`r2-live.test.ts`): they need a real bucket and key, which do not exist now. They passed hosted on 2026-12-28 (CM-007) |
+| `pnpm playwright test --trace off` | 118 passed, 1 skipped. Needed `CHROMIUM_PATH` to point at the pre-installed Chromium; the default browser build the project asks for is not on this machine |
+| Not run locally | The real-Postgres restart test needs `PG_BIN` and `CINEMIND_REQUIRE_PG_RECOVERY=1` as CI sets; here it ran in whatever mode the default gave (no failure) |
+| CI on the exact final head | see the closing report |
