@@ -1,5 +1,7 @@
 # CM-009 — Implementation register (secure worker integration)
 
+> **Superseded for status by `CM-009A-IMPLEMENTATION-REGISTER.md`** (the single authoritative register from CM-009A on). Read this file as the record of what CM-009 reported at head `b0526be`. Items that CM-009A changed: the "NOT BUILT" list in §5 (runnable worker, reporter, egress proxy, scheduling of the two jobs), CM-R40 and CM-R42 (extended), and §4 (the mutation check now has 29 controls). Where this file and the CM-009A register differ, the CM-009A register is right.
+
 Branch `claude/cm-oss-002`. CM-008 baseline reported as head `3a84fb1` (code `90964cd`); verified at the start of CM-009: the branch head was `3a84fb1`. **Final head for CM-009: see the closing line of this file, written last (§9).** No PR is open for this branch.
 Nothing in CM-009 provisioned infrastructure, rented a GPU, downloaded a model, called a paid service, created a bucket or credential, touched staging or production, or merged. The CM-007 hosted results are unchanged. The gate is **RED**; M2 and M3 are **NOT CERTIFIED**; "READY FOR SUPERVISED GPU BENCHMARKING" is not declared.
 Status words: **VERIFIED LOCALLY** (an automated test on this machine, with a local database, local file storage and synthetic provider), **HOSTED VERIFIED** (none yet), **FAILED**, **BLOCKED**, **NOT TESTED**.

@@ -52,12 +52,12 @@ The 18 steps of the CM-009 mandate map to local tests as follows. Every hosted r
 | 3 worker authentication | `worker-http.test.ts`, `access-verify.test.ts` |
 | 4 atomic claim | `worker-http.test.ts` "concurrent claims" |
 | 5-8 inference, upload, integrity, acceptance | `worker-http.test.ts` happy path, "uploads" |
-| 9 termination and replacement | "stale workers", `cm-test-004.test.ts` |
+| 9 termination and replacement | "stale workers", `cm-test-004.test.ts`, and with real processes `remote-worker-process.test.ts` (killed worker leaves no job process; a replacement finishes once; frozen worker escalated and quarantined) |
 | 10 database interruption | "lost database connection" (connection loss only; PostgreSQL restart is `pg-recovery` in CI) |
-| 11 storage interruption | NOT covered locally beyond refusing partial uploads; hosted procedure in the plan |
+| 11 storage interruption | `storage-hardening.test.ts` "when storage fails in the middle of accepting…" (a local store that fails once: nothing half-accepted, retry succeeds); a real R2 interruption is the hosted procedure in the plan |
 | 12 rights withdrawal | `worker-http.test.ts` "rights withdrawn" |
-| 13 emergency suspension | `worker-http.test.ts` "CM-R42" |
-| 14 backup restoration | `r2-backup-recovery.test.ts` |
+| 13 emergency suspension | `worker-http.test.ts` "CM-R42"; the seven facts (`stop-report`) in `remote-worker-process.test.ts` |
+| 14 backup restoration | `r2-backup-recovery.test.ts`, `backup-safety.test.ts` (interrupted upload, corrupted newest, wrong key, concurrent backups, retention never removes the last verified backup) |
 | 15-16 final approval and private export | existing render/export suites (outside CM-009 code) |
 | 17 cross-company rejection | `worker-http.test.ts`, `access-verify.test.ts`, restored-database check |
 | 18 audit evidence | receipts compared after restore |
