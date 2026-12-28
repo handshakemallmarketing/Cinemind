@@ -16,7 +16,7 @@ export type Submission = Readonly<{
 }>;
 export type Failure = "LIVE_INFERENCE_DISABLED" | "UNKNOWN_PROJECT" | "RIGHTS_NOT_CLEARED" | "MODEL_UNKNOWN" | "MODEL_NOT_APPROVED" | "MODEL_LICENSE_HELD" | "MODEL_TERRITORY" | "MODEL_USE"
   | "MODEL_ROLE" | "MODEL_NOT_PINNED" | "MODEL_MANIFEST_CHANGED" | "MODEL_CAPABILITY" | "BUDGET_EXHAUSTED" | "IDEMPOTENCY_CONFLICT" | "BAD_REQUEST"
-  | "ARTIFACT_CHECKSUM_MISMATCH" | "SYNTHETIC_PROVIDER_ERROR" | "TIMED_OUT" | "CANCELLED";
+  | "ARTIFACT_CHECKSUM_MISMATCH" | "RIGHTS_REVOKED" | "SYNTHETIC_PROVIDER_ERROR" | "TIMED_OUT" | "CANCELLED";
 export class GatewayRefused extends Error { constructor(readonly code: Failure, message: string) { super(message); } }
 
 const MODE_OF: Record<Kind, string> = { text: "text", image: "image", image_edit: "image_edit", text_to_video: "text_to_video", image_to_video: "image_to_video", video_extension: "video_extension" };
@@ -44,6 +44,14 @@ async function receipt(c: PoolClient, tenantId: string, requestId: string | null
   await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,$3,$4,$5)", [tenantId, requestId, event, code, JSON.stringify(detail)]);
 }
 
+// The same rights question as at submission, asked again against the inputs saved with the request. Returns the first one not cleared.
+async function unclearedInput(c: PoolClient, requestId: string): Promise<Subject | null> {
+  const now = new Date();
+  const rows = (await c.query("SELECT subject_kind, subject_id FROM inference_inputs WHERE request_id=$1 ORDER BY ord", [requestId])).rows;
+  for (const r of rows) { const subj: Subject = { kind: r.subject_kind, id: r.subject_id }; if (!(await isCleared(c, subj, now, null, INTERNAL))) return subj; }
+  return null;
+}
+
 export type Accepted = { id: string; replayed: boolean; estimateMicros: number; status: string };
 
 export async function submit(pool: Pool, s: Submission): Promise<Accepted> {
@@ -62,6 +70,8 @@ async function accept(pool: Pool, s: Submission): Promise<Accepted> {
   if (s.mode !== "simulation") throw new GatewayRefused("LIVE_INFERENCE_DISABLED", "Live inference is not available.");
   if (!ROLES[s.kind]?.includes(s.role)) throw new GatewayRefused("BAD_REQUEST", `A ${s.kind} request cannot use the ${s.role} role.`);
   if (!/^[a-z0-9_-]{8,100}$/i.test(s.idempotencyKey)) throw new GatewayRefused("BAD_REQUEST", "An idempotency key of 8 to 100 letters, digits, _ or - is required.");
+  const NEEDS_INPUT: readonly Kind[] = ["image_edit", "image_to_video", "video_extension"];
+  if (NEEDS_INPUT.includes(s.kind) && !(s.inputs && s.inputs.length)) throw new GatewayRefused("BAD_REQUEST", `A ${s.kind} request needs the picture or video it starts from.`);
   const requestHash = sha(canon({ p: s.projectId, k: s.kind, r: s.role, c: s.checkpointId, m: s.manifestSha256, t: s.territory, u: s.use, pl: s.payload, i: s.inputs ?? [] }));
   const timeout = Math.min(3600, Math.max(1, Math.floor(s.timeoutSeconds ?? 600)));
   return withTenant(pool, s.tenantId, async (c) => {
@@ -86,7 +96,8 @@ async function accept(pool: Pool, s: Submission): Promise<Accepted> {
     const r = await c.query(`INSERT INTO inference_requests(tenant_id, project_id, kind, role, checkpoint_id, manifest_sha256, territory, intended_use, idempotency_key, request_hash, payload, estimate_micros, deadline_at, created_by)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, $12, now() + make_interval(secs => $13), $14) RETURNING id, status`,
       [s.tenantId, s.projectId, s.kind, s.role, s.checkpointId, s.manifestSha256, s.territory, s.use, s.idempotencyKey, requestHash, JSON.stringify(s.payload), estimate, timeout, s.principalId]);
-    await receipt(c, s.tenantId, r.rows[0].id, "accepted", null, { estimate_micros: estimate, simulated: true });
+    for (const [i, subj] of (s.inputs ?? []).entries()) await c.query("INSERT INTO inference_inputs(tenant_id, request_id, ord, subject_kind, subject_id) VALUES ($1,$2,$3,$4,$5)", [s.tenantId, r.rows[0].id, i, subj.kind, subj.id]);
+    await receipt(c, s.tenantId, r.rows[0].id, "accepted", null, { estimate_micros: estimate, inputs: (s.inputs ?? []).length, simulated: true });
     return { id: r.rows[0].id, replayed: false, estimateMicros: estimate, status: r.rows[0].status };
   });
 }
@@ -131,6 +142,8 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
     if (!q.rowCount) return null;
     const row = q.rows[0];
     if (row.late) { await c.query("UPDATE inference_requests SET status='failed', error_code='TIMED_OUT', error_message='It waited too long to start.' WHERE id=$1", [row.id]); await receipt(c, tenantId, row.id, "failed", "TIMED_OUT"); return { id: row.id, refused: "timed_out" as const }; }
+    const gone = await unclearedInput(c, row.id);
+    if (gone) { await c.query("UPDATE inference_requests SET status='failed', error_code='RIGHTS_NOT_CLEARED', error_message='Rights for an input are no longer cleared.' WHERE id=$1", [row.id]); await receipt(c, tenantId, row.id, "failed", "RIGHTS_NOT_CLEARED", { at: "dispatch", subject: gone }); return { id: row.id, refused: "RIGHTS_NOT_CLEARED" as const }; }
     try {
       await c.query("SAVEPOINT d");
       const claim = await c.query("UPDATE inference_requests SET status='running', lease_owner=$2, lease_expires_at=now() + make_interval(secs => $3) WHERE id=$1 RETURNING attempts", [row.id, o.workerId, lease]);
@@ -149,16 +162,21 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
   if (o.stopAfterStart) return { id: taken.id, outcome: "abandoned" }; // for tests: the worker "dies" holding the lease
   const scenario = (taken.payload.synthetic_scenario as Scenario | undefined) ?? "ok";
   const timeoutMs = await withTenant(pool, tenantId, async (c) => Math.max(1, Number((await c.query("SELECT extract(epoch FROM (deadline_at - now())) AS s FROM inference_requests WHERE id=$1", [taken.id])).rows[0].s)) * 1000);
-  const settle = async (status: string, extra: { code?: string; message?: string; sha?: string; bytes?: number }): Promise<boolean> => withTenant(pool, tenantId, async (c) => {
+  const settle = async (status: string, extra: { code?: string; message?: string; sha?: string; bytes?: number }): Promise<string | false> => withTenant(pool, tenantId, async (c) => {
+    // Before a result is accepted, rights are asked again: a grant revoked while the work ran means the artifact is discarded.
+    if (status === "succeeded") {
+      const gone = await unclearedInput(c, taken.id);
+      if (gone) { status = "failed"; extra = { code: "RIGHTS_NOT_CLEARED", message: "Rights for an input were withdrawn while the work ran; the result was discarded." }; }
+    }
     // Only a request that is still running can be settled: a cancellation that arrived first wins.
     const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp()",
       [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, o.workerId, taken.attempt]);
     if (r.rowCount) await receipt(c, tenantId, taken.id, status, extra.code ?? null, extra.sha ? { sha256: extra.sha, bytes: extra.bytes, simulated: true } : {});
-    return !!r.rowCount;
+    return r.rowCount ? status : false;
   });
   // When settling is refused, say why: a cancellation that won, or a lease that was lost (the work is then someone else's to finish).
-  const done = async (won: boolean, outcome: "succeeded" | "failed" | "timed_out"): Promise<"succeeded" | "failed" | "timed_out" | "cancelled" | "abandoned"> => {
-    if (won) return outcome;
+  const done = async (won: string | false, _outcome: "succeeded" | "failed" | "timed_out"): Promise<"succeeded" | "failed" | "timed_out" | "cancelled" | "abandoned"> => {
+    if (won) return won as "succeeded" | "failed" | "timed_out";
     const st = await withTenant(pool, tenantId, async (c) => (await c.query("SELECT status FROM inference_requests WHERE id=$1", [taken.id])).rows[0]?.status);
     return st === "cancelled" ? "cancelled" : "abandoned";
   };

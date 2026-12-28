@@ -4,6 +4,8 @@ import { freshDb } from "../../../packages/db/test/helpers";
 import { reviewers, syntheticCheckpoint, type Fixture, type Reviewer } from "../../../packages/db/test/registry-fixture";
 import { submit, cancel, runNext, recoverLost, progressOf, GatewayRefused, type Submission } from "../src/inference/gateway";
 import { assetVersion } from "./helpers-cast";
+import { insertRights } from "../src/rights";
+import { withTenant } from "../../../packages/db/src/withTenant";
 
 let owner: pg.Pool, app: pg.Pool, A: string, B: string, PA: string, PB: string, admin: Reviewer, rev: Reviewer, video: Fixture, textOnly: Fixture;
 const USER = "00000000-0000-0000-0000-0000000000a1";
@@ -13,6 +15,9 @@ const base = (o: Partial<Submission> = {}): Submission => ({ tenantId: A, princi
 const refusal = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e instanceof GatewayRefused ? e.code : String((e as Error).message); } return "no refusal"; };
 const row = async (id: string) => (await owner.query("SELECT * FROM inference_requests WHERE id=$1", [id])).rows[0];
 const receipts = async (id: string) => (await owner.query("SELECT event, code FROM inference_receipts WHERE request_id=$1 ORDER BY id", [id])).rows.map((r) => r.event + (r.code ? `:${r.code}` : ""));
+// A picture with internal-review rights on record, so it may be used as an input; `revoke` withdraws them.
+const clearedPicture = async () => { const v = await assetVersion(owner, A); const id = await withTenant(app, A, (c) => insertRights(c, A, USER, { kind: "asset_version", id: v }, { source: "test fixture", purposes: ["internal_review"], regions: ["WORLD"] })); return { v, rights: id }; };
+const revoke = (rights: string) => owner.query("INSERT INTO rights_events(tenant_id, rights_id, kind, reason) VALUES ($1,$2,'REVOKED','withdrawn in test')", [A, rights]);
 const setCeiling = (t: string, micros: number) => owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1,$2) ON CONFLICT (tenant_id) DO UPDATE SET ceiling_micros=$2", [t, micros]);
 
 beforeAll(async () => {
@@ -36,8 +41,10 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(await receipts(a.id)).toEqual(["accepted", "started", "progress", "progress", "progress", "succeeded"]);
   });
   it("every kind of work the gateway supports is accepted for a model that lists it, and refused for one that does not", async () => {
-    expect((await submit(app, base({ kind: "image_to_video" }))).status).toBe("queued");
-    expect(await refusal(submit(app, base({ kind: "image_to_video", checkpointId: textOnly.id, manifestSha256: textOnly.manifest })))).toBe("MODEL_CAPABILITY");
+    const pic = await clearedPicture();
+    expect((await submit(app, base({ kind: "image_to_video", inputs: [{ kind: "asset_version", id: pic.v }] }))).status).toBe("queued");
+    expect(await refusal(submit(app, base({ kind: "image_to_video" })))).toBe("BAD_REQUEST"); // the starting picture is required
+    expect(await refusal(submit(app, base({ kind: "image_to_video", inputs: [{ kind: "asset_version", id: pic.v }], checkpointId: textOnly.id, manifestSha256: textOnly.manifest })))).toBe("MODEL_CAPABILITY");
     expect(await refusal(submit(app, base({ payload: { seconds: 60 } })))).toBe("MODEL_CAPABILITY");
     expect(await refusal(submit(app, base({ kind: "text_to_video", role: "draft" })))).toBe("BAD_REQUEST");
   });
@@ -90,6 +97,26 @@ describe("the inference gateway, with the synthetic provider only", () => {
   it("rights: an input whose rights are not cleared is refused before anything is queued", async () => {
     const v = await assetVersion(owner, A);
     expect(await refusal(submit(app, base({ kind: "image_to_video", inputs: [{ kind: "asset_version", id: v }] })))).toBe("RIGHTS_NOT_CLEARED");
+  });
+  it("CM-R10: the inputs are saved with the request and cannot change; rights revoked before dispatch stop the work", async () => {
+    const pic = await clearedPicture();
+    const a = await submit(app, base({ kind: "image_to_video", inputs: [{ kind: "asset_version", id: pic.v }] }));
+    expect((await owner.query("SELECT subject_kind, subject_id FROM inference_inputs WHERE request_id=$1", [a.id])).rows).toEqual([{ subject_kind: "asset_version", subject_id: pic.v }]);
+    await expect(owner.query("UPDATE inference_inputs SET subject_id=gen_random_uuid()")).rejects.toThrow(/cannot be changed/);
+    await expect(owner.query("DELETE FROM inference_inputs")).rejects.toThrow(/cannot be changed/);
+    await revoke(pic.rights);
+    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { workerId: "r10a" });
+    expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "RIGHTS_NOT_CLEARED", output_sha256: null });
+    expect(await receipts(a.id)).toContain("failed:RIGHTS_NOT_CLEARED");
+  });
+  it("CM-R10: rights withdrawn while the work runs mean the finished artifact is discarded, not accepted", async () => {
+    const pic = await clearedPicture();
+    const a = await submit(app, base({ kind: "image_to_video", inputs: [{ kind: "asset_version", id: pic.v }], payload: { seconds: 1, synthetic_scenario: "slow" } }));
+    let revoked = false;
+    const sleep = async () => { if (!revoked) { revoked = true; await revoke(pic.rights); } }; // the first pause is where the grant is withdrawn
+    for (let i = 0; i < 40 && (await row(a.id)).status === "queued"; i++) await runNext(app, A, { workerId: "r10b", sleep });
+    expect(revoked).toBe(true);
+    expect(await row(a.id)).toMatchObject({ status: "failed", error_code: "RIGHTS_NOT_CLEARED", output_sha256: null, output_bytes: null });
   });
   it("CM-OSS-T10: budget exhaustion refuses new work and counts only work that still holds money; cancelling gives it back", async () => {
     const C = (await owner.query("INSERT INTO tenants(name) VALUES('C') RETURNING id")).rows[0].id;
