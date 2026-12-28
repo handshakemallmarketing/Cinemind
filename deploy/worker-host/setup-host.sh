@@ -13,6 +13,7 @@ nft -f /etc/nftables.conf
 nft -s list ruleset | sha256sum | cut -d' ' -f1 > /etc/cinemind/firewall.sha256; chmod 0644 /etc/cinemind/firewall.sha256
 printf 'CONTROL_HOST=%s\nSTORAGE_HOST=%s\nRESOLVER_V4=%s\n' "$CONTROL_HOST" "$STORAGE_HOST" "$RESOLVER_V4" > /etc/cinemind/egress.env; chmod 0644 /etc/cinemind/egress.env
 install -m 0755 "$here/cinemind-check-firewall" /usr/local/sbin/; install -m 0755 "$here/cinemind-egress-refresh" /usr/local/sbin/
+install -m 0755 "$here"/bin/remote-worker "$here"/bin/isolation-report /opt/cinemind/bin/
 install -m 0644 "$here"/cinemind-*.service "$here"/cinemind-*.timer /etc/systemd/system/
 printf 'nameserver %s\n' "$RESOLVER_V4" > /etc/resolv.conf; chattr +i /etc/resolv.conf 2>/dev/null || true
 # IPv6 off as a second layer; the firewall already drops it.

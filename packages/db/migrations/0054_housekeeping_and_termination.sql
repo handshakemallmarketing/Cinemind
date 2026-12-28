@@ -39,3 +39,33 @@ GRANT UPDATE (termination_reported_at, termination_report, cancel_worker_id) ON 
 
 ALTER TABLE inference_receipts DROP CONSTRAINT inference_receipts_event_check;
 ALTER TABLE inference_receipts ADD CONSTRAINT inference_receipts_event_check CHECK (event IN ('accepted','replayed','refused','started','progress','succeeded','failed','cancelled','timed_out','requeued','quarantined','inference_suspended','inference_resumed','worker_grant_refused','upload_authorized','artifact_accepted','artifact_rejected','cancel_requested','cancel_acknowledged','worker_quarantined','upload_abandoned','worker_deregistered','late_result_rejected','termination_reported') OR event LIKE 'termination_confirmed:%');
+
+-- A finished request still accepts exactly one more change besides settling money: the worker's report about its own process, once, and nothing else in
+-- the row moves with it. (The rest of this function is unchanged from migration 0050.)
+CREATE OR REPLACE FUNCTION inference_transition() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status IN ('succeeded','failed','cancelled','timed_out') THEN
+    IF NOT ((OLD.exposure_open AND NOT NEW.exposure_open AND coalesce(current_setting('cinemind.reconciling', true), '') = '1'
+             AND (to_jsonb(NEW) - 'exposure_open' - 'settled_micros') = (to_jsonb(OLD) - 'exposure_open' - 'settled_micros'))
+         OR (OLD.termination_report IS NULL AND NEW.termination_report IS NOT NULL
+             AND (to_jsonb(NEW) - 'termination_report' - 'termination_reported_at') = (to_jsonb(OLD) - 'termination_report' - 'termination_reported_at'))) THEN RAISE EXCEPTION 'A finished request cannot change.'; END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.exposure_open AND NOT OLD.exposure_open AND NOT ((OLD.status = 'running' AND NEW.status = 'cancelled') OR (NEW.status IN ('failed','quarantined') AND (NEW.error_code = 'WORKER_LOST' OR NEW.status = 'quarantined'))) THEN
+    RAISE EXCEPTION 'Money is only left open when a running request is cancelled or its worker is lost.'; END IF;
+  IF OLD.status = 'quarantined' AND NEW.status <> 'quarantined' AND coalesce(current_setting('cinemind.terminated', true), '') <> '1' THEN
+    RAISE EXCEPTION 'QUARANTINED: this work may still be running; it is released only by confirm_termination() with evidence'; END IF;
+  IF NEW.status <> OLD.status AND NOT (
+       (OLD.status = 'queued' AND NEW.status IN ('running','cancelled','failed'))
+    OR (OLD.status = 'running' AND NEW.status IN ('succeeded','failed','cancelled','timed_out','queued','quarantined'))
+    OR (OLD.status = 'quarantined' AND NEW.status IN ('queued','failed'))) THEN
+    RAISE EXCEPTION 'A % request cannot become %.', OLD.status, NEW.status;
+  END IF;
+  IF NEW.status = 'running' AND OLD.status = 'queued' THEN
+    PERFORM assert_checkpoint_usable(NEW.checkpoint_id, NEW.role, NEW.territory, NEW.intended_use, NEW.manifest_sha256, NEW.mode);
+    NEW.attempts := OLD.attempts + 1; NEW.started_at := now();
+  END IF;
+  IF NEW.progress < OLD.progress AND NEW.status = OLD.status THEN RAISE EXCEPTION 'Progress does not go backwards.'; END IF;
+  IF NEW.status IN ('succeeded','failed','cancelled','timed_out') THEN NEW.finished_at := now(); END IF;
+  RETURN NEW;
+END $$;

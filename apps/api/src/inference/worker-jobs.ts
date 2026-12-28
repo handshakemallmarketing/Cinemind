@@ -231,13 +231,14 @@ export async function stopReport(pool: Pool, tenantId: string, requestId: string
     const r = (await c.query("SELECT status, cancel_requested_at, cancel_acked_at, cancel_worker_id, termination_report, termination_reported_at, exposure_open, settled_micros, estimate_micros FROM inference_requests WHERE id=$1", [requestId])).rows[0];
     if (!r) return null;
     const q = r.cancel_worker_id ? (await c.query("SELECT quarantined_at FROM worker_heartbeats WHERE worker_id=$1", [r.cancel_worker_id])).rows[0] : undefined;
+    const evidence = (await c.query("SELECT count(*)::int n FROM termination_evidence WHERE request_id=$1", [requestId])).rows[0].n as number;   // a person or a provider, recorded through confirm_termination()
     const late = (await c.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='late_result_rejected'", [requestId])).rows[0].n as number;
     const asked = r.cancel_requested_at !== null || r.status === "cancelled";
     return {
       request_status: r.status as string,
       cancellation_requested: asked,
       cancellation_acknowledged_by_worker: r.cancel_acked_at !== null,
-      process_termination: { state: r.termination_report ? "reported_by_worker" : "not_reported", report: r.termination_report as string | null, independently_confirmed: false },
+      process_termination: { state: r.termination_report ? "reported_by_worker" : "not_reported", report: r.termination_report as string | null, independently_confirmed: evidence > 0 },
       worker_quarantined: Boolean(q?.quarantined_at),
       late_results_rejected: late,
       financial_reservation: r.exposure_open ? "open_exposure_still_counted" : r.settled_micros !== null ? "reconciled_to_provider_figure" : "nothing_reserved_or_not_applicable",

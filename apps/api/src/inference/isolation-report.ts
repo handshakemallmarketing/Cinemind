@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { probeEgress, DEFAULT_FORBIDDEN, type Target, type Dial } from "./egress-probe";
 
 // CM-009 (CM-R40): what the worker host says about its own isolation, from the inside. It is EVIDENCE, not the control: the control is the host firewall
 // and the service's own restrictions (deploy/worker-host). A host that is broken or lying can say "ok"; that is why the control plane also expects an
 // independent outside check (deploy/worker-host/verify-external.sh) before trusting any of this. The report fails closed: anything unreadable is a failure.
 export type Facts = { uid: number | null; effectiveCaps: string | null; noNewPrivs: boolean | null; rulesetSha256: string | null };
-export type IsolationReport = { ok: boolean; reasons: string[]; facts: Facts; egress: { reached: number; refused: number } };
+export type IsolationReport = { ok: boolean; reasons: string[]; notes: string[]; facts: Facts; egress: { reached: number; refused: number } };
 
 export function readProcessFacts(statusText: string, rulesetFile?: string): Facts {
   const pick = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(statusText)?.[1]?.trim() ?? null;
@@ -16,7 +16,7 @@ export function readProcessFacts(statusText: string, rulesetFile?: string): Fact
 }
 
 export async function isolationReport(o: {
-  facts: Facts; expectedRulesetSha256: string | null; mustReach: readonly Target[]; mustNotReach?: readonly Target[]; dial?: Dial; timeoutMs?: number;
+  facts: Facts; expectedRulesetSha256: string | null; mustReach: readonly Target[]; mustNotReach?: readonly Target[]; dial?: Dial; timeoutMs?: number; ipv6Present?: boolean;
 }): Promise<IsolationReport> {
   const reasons: string[] = [];
   const f = o.facts;
@@ -31,5 +31,7 @@ export async function isolationReport(o: {
   const forbidden: Target[] = [...DEFAULT_FORBIDDEN, { host: "2606:4700:4700::1111", port: 443 }, ...(o.mustNotReach ?? [])];   // includes an IPv6 public address
   const v = await probeEgress({ mustReach: o.mustReach, mustNotReach: forbidden, dial: o.dial, timeoutMs: o.timeoutMs });
   reasons.push(...v.reasons);
-  return { ok: reasons.length === 0, reasons, facts: f, egress: v.checked };
+  const notes: string[] = [];
+  if (!(o.ipv6Present ?? existsSync("/proc/net/if_inet6"))) notes.push("This host has no IPv6 at all, so the IPv6 'closed' result shows that IPv6 is absent, not that a firewall rule works.");
+  return { ok: reasons.length === 0, reasons, notes, facts: f, egress: v.checked };
 }

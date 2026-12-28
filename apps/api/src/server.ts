@@ -99,7 +99,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
       : err.code === "22021" ? new Problem(422, "INVALID", "Text contains a character that cannot be stored")
       : err.statusCode && err.statusCode < 500 ? new Problem(err.statusCode, "INVALID", err.message)
       : new Problem(500, "INTERNAL", "Something went wrong");
-    if (p.status === 500) req.log.error(err);
+    if (p.status === 500) { req.log.error(err); if (process.env.CM_DEBUG_500) console.error("DEBUG500", err); }
     reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
   });
   registerPeopleAuth(app, { ...ctx, oidc: opts.oidc });
