@@ -41,7 +41,7 @@ const claim = async (w: W) => (await w.post("claim", { identity: w.identity })).
 // Does the work the way a real worker would: makes bytes, asks for an upload, puts them where it was told, registers them, settles.
 async function deliver(w: W, job: { request_id: string; attempt: number; kind: string; request_hash: string; payload: Record<string, unknown> }, tamper?: (b: Buffer) => Buffer) {
   const out = await runSynthetic({ requestId: job.request_id, requestHash: job.request_hash, kind: job.kind as never, payload: job.payload, scenario: "ok" }, async () => undefined, async () => undefined);
-  let bytes = await readFile(out.path); const sha = createHash("sha256").update(bytes).digest("hex");
+  let bytes: Buffer = Buffer.from(await readFile(out.path)); const sha = createHash("sha256").update(bytes).digest("hex");
   if (tamper) bytes = tamper(bytes);
   const up = (await w.post("uploads", { identity: w.identity, request_id: job.request_id, attempt: job.attempt, mime: out.mime, bytes: bytes.length })).json();
   if (up.upload_id) await store.putBytes(up.key, bytes);
@@ -297,5 +297,43 @@ describe("CM-R42: emergency stop against running work", () => {
     expect((await w.post("renew", { identity: w.identity, request_id: id, attempt: 1 })).json()).toMatchObject({ code: "CANCELLED" });
     expect((await d.settle()).statusCode).toBe(409);
     expect(await row(id)).toMatchObject({ status: "cancelled", output_sha256: null, exposure_open: true });
+  });
+});
+
+import { RemoteWorker } from "../src/inference/remote-worker";
+import { readFileSync } from "node:fs";
+describe("the remote worker program", () => {
+  const asRemote = async (name: string, o: Partial<ConstructorParameters<typeof RemoteWorker>[0]> = {}) => {
+    const w = await newWorker(name); let last = 0;
+    const rw = new RemoteWorker({ post: async (path, body) => { const r = await srv.inject({ method: "POST", url: `/internal/worker/v1/${path}`, headers: { authorization: `Bearer ${w.t.token}` }, payload: { ...body, seq: (last = body.seq as number) } as never }); return { status: r.statusCode, body: r.json() }; },
+      put: async (url, bytes) => { await store.putBytes(url.replace(/^fs:\/\/put\//, "").replace(/\?.*$/, ""), bytes); }, vramGb: 48, kinds: ["text_to_video", "text"], ...o });
+    return { rw, w, last: () => last };
+  };
+  it("never touches a database: its source names no database client, no pool and no connection string", () => {
+    const src = readFileSync(new URL("../src/inference/remote-worker.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/from "pg"|require\("pg"\)|withTenant|DATABASE_URL|packages\/db|process\.env/);
+  });
+  it("delivers a synthetic job end to end using only the HTTP door", async () => {
+    const id = await queue(); const { rw } = await asRemote("rw-ok"); await rw.start();
+    expect(await rw.runOnce()).toEqual({ end: "delivered", requestId: id });
+    expect(await rw.runOnce()).toEqual({ end: "idle" });
+    expect(await row(id)).toMatchObject({ status: "succeeded" });
+    await rw.stop();
+  });
+  it("a provider failure is reported as a failure, not delivered", async () => {
+    const id = await queue({ payload: { prompt: "x", seconds: 1, synthetic_scenario: "fail" } }); const { rw } = await asRemote("rw-fail", { scenario: "fail" }); await rw.start();
+    expect(await rw.runOnce()).toMatchObject({ end: "failed", requestId: id });
+    expect(await row(id)).toMatchObject({ status: "failed" });
+  });
+  it("a stop reaches the worker as a refusal, and the worker ends its work instead of retrying", async () => {
+    await queue(); const { rw } = await asRemote("rw-stop", { sleep: async () => { await suspendInference(app, A, USER, "mid-work"); }, scenario: "slow" }); await rw.start();
+    expect((await rw.runOnce()).end).toBe("stopped_untrusted");
+    expect((await rw.runOnce()).end).toBe("stopped_untrusted");
+    await resumeInference(app, A, USER);
+  });
+  it("a request cancelled while the worker runs ends the work with no result", async () => {
+    const id = await queue(); const { rw } = await asRemote("rw-cancel", { scenario: "slow", sleep: async () => { await cancel(app, A, id); } }); await rw.start();
+    expect((await rw.runOnce()).end).toBe("cancelled");
+    expect(await row(id)).toMatchObject({ status: "cancelled", output_sha256: null });
   });
 });

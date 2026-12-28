@@ -1,0 +1,9 @@
+# Root. Re-resolves the approved control-plane and storage hostnames through the ONE approved resolver and updates the allowed address sets. It refuses
+# any answer inside a private, link-local or loopback range, and keeps the old addresses if resolution fails (it never opens the set wider on failure).
+[Unit]
+Description=CINEMIND egress allowlist refresh
+After=nftables.service
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/cinemind/egress.env
+ExecStart=/usr/local/sbin/cinemind-egress-refresh

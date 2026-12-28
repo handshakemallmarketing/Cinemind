@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# CONTROL_HOST, STORAGE_HOST and RESOLVER_V4 come from /etc/cinemind/egress.env (root-owned, not secret).
+set -euo pipefail
+refresh() { # $1 set name, $2 hostname
+  local addrs; addrs="$(dig +short +time=3 +tries=1 @"$RESOLVER_V4" A "$2" | grep -E '^[0-9.]+$' || true)"
+  [ -n "$addrs" ] || { echo "no answer for $2; keeping the current addresses" >&2; return 0; }
+  while read -r a; do case "$a" in 169.254.*|127.*|0.*|10.*|192.168.*|172.1[6-9].*|172.2?.*|172.3[01].*) echo "refused private answer $a for $2" >&2; return 1;; esac; done <<< "$addrs"
+  nft flush set inet cinemind_worker "$1"; nft add element inet cinemind_worker "$1" "{ $(echo "$addrs" | paste -sd, -) }"
+}
+refresh control_v4 "$CONTROL_HOST"; refresh storage_v4 "$STORAGE_HOST"
