@@ -15,7 +15,7 @@ def listen(addr, port):
             try: c, _ = l.accept(); c.close()
             except Exception: return
     threading.Thread(target=loop, daemon=True).start()
-for a, p in [("127.0.0.2", 443), ("127.0.0.2", 8443), ("127.0.0.2", 22), ("127.0.0.3", 443), ("127.0.0.4", 443), ("127.0.0.5", 53), ("127.0.0.6", 3128), ("127.0.0.1", 9999)]:
+for a, p in [("127.0.0.2", 443), ("127.0.0.2", 8443), ("127.0.0.2", 22), ("127.0.0.3", 443), ("127.0.0.4", 443), ("127.0.0.5", 53), ("127.0.0.6", 3128), ("127.0.0.1", 9999), ("127.0.0.4", 22)]:
     listen(a, p)
 r = subprocess.run(["nft", "-f", sys.argv[1]], capture_output=True, text=True)
 if r.returncode != 0: print("NFT_FAILED", r.stderr, flush=True); sys.exit(1)
