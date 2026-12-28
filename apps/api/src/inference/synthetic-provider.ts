@@ -19,7 +19,7 @@ export async function runSynthetic(a: { requestId: string; requestHash: string; 
   if (a.scenario === "fail") throw new SyntheticFailure("SYNTHETIC_PROVIDER_ERROR", "The synthetic provider was told to fail this request.");
   for (const pct of [25, 50, 75]) { await onProgress(pct); if (a.scenario === "slow") await sleep(60_000); }
   const dir = await mkdtemp(join(tmpdir(), "cm-synth-"));
-  const hue = parseInt(a.requestHash.slice(0, 4), 16) % 360;
+  const hue = (parseInt(a.requestHash.slice(0, 8), 16) % 360000) / 1000;
   let path: string, mime: string, seconds: number | null = null;
   if (a.kind === "text") {
     path = join(dir, "out.txt"); mime = "text/plain";
@@ -30,7 +30,7 @@ export async function runSynthetic(a: { requestId: string; requestHash: string; 
   } else {
     seconds = secondsFor(a.payload); path = join(dir, "out.mp4"); mime = "video/mp4";
     await sandboxed("ffmpeg", ["-nostdin", "-v", "error", "-threads", "1", "-f", "lavfi", "-i", `testsrc2=s=320x180:r=12:d=${seconds}`, "-vf", `hue=h=${hue},format=yuv420p`,
-      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", path], { cwd: dir, timeoutMs: 60_000 });
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", "-metadata", `comment=SYNTHETIC ${a.requestId}`, path], { cwd: dir, timeoutMs: 60_000 }); // the id in the file keeps every shot distinct, whatever colour it gets
   }
   const { readFile } = await import("node:fs/promises");
   const bytes = await readFile(path);
