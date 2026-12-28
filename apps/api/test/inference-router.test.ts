@@ -5,7 +5,7 @@ import { reviewers, syntheticCheckpoint, type Fixture, type Reviewer } from "../
 import { loadRegistry, route, routeAndSubmit, NoRoute } from "../src/inference/router";
 import { runNext } from "../src/inference/gateway";
 
-let owner: pg.Pool, app: pg.Pool, A: string, P: string, rev: Reviewer, wan: Fixture, hunyuan: Fixture, sky: Fixture, qwen: Fixture, bigVram: Fixture;
+let deepseek: Fixture, owner: pg.Pool, app: pg.Pool, A: string, P: string, rev: Reviewer, wan: Fixture, hunyuan: Fixture, sky: Fixture, qwen: Fixture, bigVram: Fixture;
 const USER = "00000000-0000-0000-0000-0000000000a1";
 const want = { kind: "text_to_video" as const, seconds: 4, territory: "GH", use: "internal_testing" as const, availableVramGb: 24 };
 const sub = (o = {}) => ({ tenantId: A, principalId: USER, projectId: P, kind: "text_to_video" as const, mode: "simulation", territory: "GH", use: "internal_testing" as const, idempotencyKey: `rk-${Math.random().toString(36).slice(2)}-xx`, payload: { seconds: 4 }, availableVramGb: 24, ...o });
@@ -19,7 +19,8 @@ beforeAll(async () => {
   wan = await syntheticCheckpoint(owner, rev, "wan", { family: "wan", role: "preview" });
   hunyuan = await syntheticCheckpoint(owner, rev, "hunyuan", { family: "hunyuan", role: "hero" });
   sky = await syntheticCheckpoint(owner, rev, "sky", { family: "skyreels", role: "extend", modes: ["video_extension"] });
-  qwen = await syntheticCheckpoint(owner, rev, "qwen", { family: "qwen", role: "draft", modes: ["text"] });
+  qwen = await syntheticCheckpoint(owner, rev, "qwen", { family: "qwen", role: "draft", modes: ["text"], alsoRoles: ["suggest"] });
+  deepseek = await syntheticCheckpoint(owner, rev, "deepseek", { family: "deepseek", role: "critique", modes: ["text"] });
   bigVram = await syntheticCheckpoint(owner, rev, "wan-big", { family: "wan", role: "preview", vram: 80 });
 }, 60000);
 afterAll(async () => { await owner.end(); await app.end(); });
@@ -31,6 +32,19 @@ describe("capability-based routing over the registry (proposed assignments, not 
     expect(route(reg, { ...want, quality: "cinematic" }).chosen.family).toBe("hunyuan"); // hero-role model preferred for cinematic work
     expect(route(reg, { ...want, kind: "video_extension", seconds: undefined }).chosen.family).toBe("skyreels");
     expect(route(reg, { ...want, kind: "text", seconds: undefined }).chosen).toMatchObject({ family: "qwen", role: "draft" });
+  });
+  it("CM-R12: drafting, suggesting and critiquing are asked for by name and each reaches its own model, with no cross-over", async () => {
+    const reg = await loadRegistry(app, A);
+    const text = { ...want, kind: "text" as const, seconds: undefined };
+    expect(route(reg, { ...text, role: "draft" }).chosen).toMatchObject({ family: "qwen", role: "draft" });
+    expect(route(reg, { ...text, role: "suggest" }).chosen).toMatchObject({ family: "qwen", role: "suggest" });
+    expect(route(reg, { ...text, role: "critique" }).chosen).toMatchObject({ family: "deepseek", role: "critique" });
+    expect(route(reg, text).chosen.role).toBe("draft"); // no role named means drafting, as before
+    // DeepSeek is approved for critique only: asked to draft, it is not offered.
+    expect(route(reg, { ...text, role: "draft" }).considered.find((c) => c.checkpointId === deepseek.id)).toMatchObject({ verdict: "rejected", reason: "MODEL_ROLE" });
+    const r = await routeAndSubmit(app, sub({ kind: "text", role: "critique", payload: { prompt: "critique this scene" } }));
+    expect(r.decision.chosen.family).toBe("deepseek");
+    expect((await runNext(app, A, { workerId: "r12" }))?.outcome).toBe("succeeded");
   });
   it("the real candidates are never chosen: they are discovered, so every one is rejected for approval", async () => {
     const reg = await loadRegistry(app, A);

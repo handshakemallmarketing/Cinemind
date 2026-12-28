@@ -12,7 +12,7 @@ export const PREFERENCE: Record<Role, readonly string[]> = {
 };
 const ROLE_FOR: Record<Kind, readonly Role[]> = { text: ["draft"], image: ["image"], image_edit: ["image_edit"], text_to_video: ["preview", "hero"], image_to_video: ["preview", "hero"], video_extension: ["extend"] };
 
-export type Want = Readonly<{ kind: Kind; quality?: "preview" | "cinematic"; seconds?: number; territory: string; use: Use; availableVramGb: number; availableCheckpointIds?: readonly string[] }>;
+export type Want = Readonly<{ kind: Kind; role?: "draft" | "suggest" | "critique"; quality?: "preview" | "cinematic"; seconds?: number; territory: string; use: Use; availableVramGb: number; availableCheckpointIds?: readonly string[] }>;
 export type Considered = { checkpointId: string; publisherId: string; family: string; verdict: "chosen" | "rejected"; reason?: string };
 export type Decision = { chosen: { checkpointId: string; manifestSha256: string; role: Role; family: string; estimateMicros: number }; considered: Considered[] };
 export class NoRoute extends Error { constructor(readonly considered: Considered[]) { super("NO_MODEL_AVAILABLE"); } }
@@ -28,7 +28,8 @@ export async function loadRegistry(pool: Pool, tenantId: string): Promise<Row[]>
 }
 
 export function route(registry: readonly Row[], w: Want): Decision {
-  const wanted = (w.kind === "text_to_video" || w.kind === "image_to_video") ? (w.quality === "cinematic" ? ["hero", "preview"] as Role[] : ["preview", "hero"] as Role[]) : [...ROLE_FOR[w.kind]];
+  if (w.role && w.kind !== "text") throw new Error("Only text work names a role; other work is routed by its kind.");
+  const wanted = w.kind === "text" ? [w.role ?? "draft"] as Role[] : (w.kind === "text_to_video" || w.kind === "image_to_video") ? (w.quality === "cinematic" ? ["hero", "preview"] as Role[] : ["preview", "hero"] as Role[]) : [...ROLE_FOR[w.kind]];
   const considered: Considered[] = [];
   const ok: { m: Row; role: Role; rank: number }[] = [];
   for (const m of registry) {
@@ -53,9 +54,9 @@ export function route(registry: readonly Row[], w: Want): Decision {
 
 // Route, then hand to the gateway. The gateway repeats every check against the live registry inside its own transaction, so a model
 // suspended between routing and submitting is refused there and no other model is tried.
-export async function routeAndSubmit(pool: Pool, s: Omit<Submission, "checkpointId" | "manifestSha256" | "role" | "kind"> & { kind: Kind; quality?: "preview" | "cinematic"; availableVramGb: number }): Promise<{ decision: Decision; accepted: Accepted }> {
+export async function routeAndSubmit(pool: Pool, s: Omit<Submission, "checkpointId" | "manifestSha256" | "role" | "kind"> & { kind: Kind; role?: "draft" | "suggest" | "critique"; quality?: "preview" | "cinematic"; availableVramGb: number }): Promise<{ decision: Decision; accepted: Accepted }> {
   const registry = await loadRegistry(pool, s.tenantId);
-  const decision = route(registry, { kind: s.kind, quality: s.quality, seconds: Number(s.payload.seconds ?? 0) || undefined, territory: s.territory, use: s.use, availableVramGb: s.availableVramGb });
+  const decision = route(registry, { kind: s.kind, role: s.role, quality: s.quality, seconds: Number(s.payload.seconds ?? 0) || undefined, territory: s.territory, use: s.use, availableVramGb: s.availableVramGb });
   const accepted = await submit(pool, { ...s, checkpointId: decision.chosen.checkpointId, manifestSha256: decision.chosen.manifestSha256, role: decision.chosen.role });
   return { decision, accepted };
 }
