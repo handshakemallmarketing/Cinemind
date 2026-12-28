@@ -25,7 +25,7 @@ Evidence words: Implemented, Tested, Simulated, Independently verified, Producti
 | CM-OSS-T03 unauthorized live inference refused | Tested at the rule level; the database also refuses to store the switch as on |
 | CM-OSS-T13 unapproved fallback refused | Partly: model selection never falls back; provider-level fallback has no code to test yet |
 | CM-OSS-T22 production inference disabled | Tested (database check and rule level) |
-| T04 to T12, T14 to T21 | Not started |
+| T04 to T12, T14 to T21 | Superseded: see CM-CERTIFICATION-EVIDENCE.md |
 
 ## Notes
 - The earlier commercial live-writer design (Anthropic, OpenAI) is superseded in direction by CM-OSS-001 and is paused. Its gates and at-most-once sending are built and stay as safeguards. No key, provider call or spend exists.
