@@ -3,9 +3,8 @@
 import { createPool, waitForDatabase, DatabaseUnavailable } from "../../../packages/db/src/pool";
 import { mkdirSync } from "node:fs";
 import { buildServer } from "./server";
-import { FsStorage, type Storage } from "./storage";
-import { ObjectStorage } from "./object-storage";
-import { R2ObjectClient, R2StartupError } from "./r2-client";
+import type { Storage } from "./storage";
+import { openStorage, StorageConfigError } from "./storage-open";
 import { ConfigError, loadServerConfig } from "./config";
 
 let cfg;
@@ -14,14 +13,9 @@ try { cfg = loadServerConfig(process.env); } catch (e) {
   throw e;
 }
 let storage: Storage;
-if (cfg.storage.kind === "folder") { mkdirSync(cfg.storage.dir, { recursive: true }); storage = new FsStorage(cfg.storage.dir); }
-else {
-  const client = new R2ObjectClient(cfg.storage.r2);
-  try { await client.checkReachable(); } catch (e) {
-    if (e instanceof R2StartupError) { console.error(`Cannot start: ${e.message}`); process.exit(1); }
-    throw e;
-  }
-  storage = new ObjectStorage(client);
+try { storage = (await openStorage(process.env)).storage; } catch (e) {
+  if (e instanceof StorageConfigError) { console.error(`Cannot start: ${e.message}`); process.exit(1); }
+  throw e;
 }
 // Health-gated start: wait a bounded time for the database, say plainly if it never answers, and keep running if it later goes away and returns.
 try { await waitForDatabase(cfg.databaseUrl); } catch (e) {

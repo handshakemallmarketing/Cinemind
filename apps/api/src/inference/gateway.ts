@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
@@ -137,15 +138,25 @@ export async function progressOf(pool: Pool, tenantId: string, id: string, proje
 }
 
 // A worker that died leaves a leased request behind. Once its lease has lapsed the request goes back in the queue, up to five tries.
-// A worker's pulse. Called on a timer by the worker process; the database clock is the only clock that counts.
-export async function heartbeat(pool: Pool, tenantId: string, workerId: string, pid?: number): Promise<void> {
-  await withTenant(pool, tenantId, (c) => c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, pid) VALUES ($1,$2,$3) ON CONFLICT (tenant_id, worker_id) DO UPDATE SET last_seen_at = clock_timestamp(), pid = EXCLUDED.pid", [tenantId, workerId, pid ?? null]));
+// Every start of a worker is a new identity, "<name>#<incarnation>". Starting one supersedes earlier incarnations of the same name: they can no
+// longer pulse, and their lease-owner string differs, so they cannot take, refresh or finish work under the new process's name.
+export async function registerWorker(pool: Pool, tenantId: string, name: string, pid?: number): Promise<string> {
+  const identity = `${name}#${randomUUID().slice(0, 8)}`;
+  await withTenant(pool, tenantId, async (c) => {
+    await c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, base_id, pid) VALUES ($1,$2,$3,$4)", [tenantId, identity, name, pid ?? null]);
+    await c.query("UPDATE worker_heartbeats SET superseded_at = clock_timestamp() WHERE base_id = $1 AND worker_id <> $2 AND superseded_at IS NULL", [name, identity]);
+  });
+  return identity;
+}
+// A worker's pulse. False means "you have been replaced or removed: stop taking work". The database clock is the only clock that counts.
+export async function heartbeat(pool: Pool, tenantId: string, identity: string, pid?: number): Promise<boolean> {
+  return withTenant(pool, tenantId, async (c) => (await c.query("UPDATE worker_heartbeats SET last_seen_at = clock_timestamp(), pid = $2 WHERE worker_id = $1 AND superseded_at IS NULL", [identity, pid ?? null])).rowCount === 1);
 }
 export const STALE_AFTER_SECONDS = 15;
 export async function workerStatus(pool: Pool, tenantId: string) {
   return withTenant(pool, tenantId, async (c) => {
-    const w = (await c.query("SELECT worker_id, pid, last_seen_at, extract(epoch from (clock_timestamp() - last_seen_at))::int AS quiet_seconds FROM worker_heartbeats ORDER BY worker_id")).rows
-      .map((r) => ({ worker_id: r.worker_id as string, pid: r.pid as number | null, last_seen_at: r.last_seen_at as Date, quiet_seconds: r.quiet_seconds as number, stale: (r.quiet_seconds as number) > STALE_AFTER_SECONDS }));
+    const w = (await c.query("SELECT worker_id, pid, last_seen_at, superseded_at, extract(epoch from (clock_timestamp() - last_seen_at))::int AS quiet_seconds FROM worker_heartbeats ORDER BY worker_id")).rows
+      .map((r) => ({ worker_id: r.worker_id as string, pid: r.pid as number | null, last_seen_at: r.last_seen_at as Date, quiet_seconds: r.quiet_seconds as number, superseded: r.superseded_at !== null, stale: r.superseded_at !== null || (r.quiet_seconds as number) > STALE_AFTER_SECONDS }));
     const q = (await c.query("SELECT count(*)::int AS queued, coalesce(extract(epoch from (clock_timestamp() - min(created_at)))::int, 0) AS oldest_seconds FROM inference_requests WHERE status='queued'")).rows[0];
     const alive = w.filter((x) => !x.stale).length;
     // Work is waiting and nothing is alive to take it: say so plainly.
@@ -153,16 +164,28 @@ export async function workerStatus(pool: Pool, tenantId: string) {
   });
 }
 
+// Losing contact is not the same as the work having stopped. Synthetic work has nothing running outside the worker and the attempt fence refuses any
+// late result, so it is requeued with that recorded as its evidence. Anything else is quarantined: its GPU stays held and its money stays committed
+// until confirm_termination() records proof from the provider or a person.
 export async function recoverLost(pool: Pool, tenantId: string): Promise<number> {
   return withTenant(pool, tenantId, async (c) => {
-    const lost = await c.query("SELECT id, attempts FROM inference_requests WHERE status='running' AND (lease_expires_at < now() OR NOT holds_gpu(id) OR EXISTS (SELECT 1 FROM worker_heartbeats h WHERE h.worker_id = inference_requests.lease_owner AND h.last_seen_at < clock_timestamp() - make_interval(secs => 15))) FOR UPDATE SKIP LOCKED");
+    const lost = await c.query("SELECT id, attempts, provider FROM inference_requests WHERE status='running' AND (lease_expires_at < now() OR NOT holds_gpu(id) OR EXISTS (SELECT 1 FROM worker_heartbeats h WHERE h.worker_id = inference_requests.lease_owner AND (h.superseded_at IS NOT NULL OR h.last_seen_at < clock_timestamp() - make_interval(secs => 15)))) FOR UPDATE SKIP LOCKED");
     for (const r of lost.rows) {
+      if (r.provider !== "synthetic") {
+        await c.query("UPDATE inference_requests SET status='quarantined', error_code='WORKER_LOST' WHERE id=$1", [r.id]);
+        await receipt(c, tenantId, r.id, "quarantined", "WORKER_LOST"); continue;
+      }
+      await c.query("INSERT INTO termination_evidence(tenant_id, request_id, attempt, kind, recorded_by, detail) VALUES ($1,$2,$3,'synthetic_fenced','system','worker lost; synthetic work has no computation outside the worker and the attempt fence refuses a late result') ON CONFLICT DO NOTHING", [tenantId, r.id, r.attempts]);
       await c.query("SELECT release_gpu($1)", [r.id]);
-      if (r.attempts >= 5) { await c.query("UPDATE inference_requests SET status='failed', error_code='WORKER_LOST', error_message='The worker kept disappearing.', exposure_open=true WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "failed", "WORKER_LOST", { exposure_open: true }); }
+      if (r.attempts >= 5) { await c.query("UPDATE inference_requests SET status='failed', error_code='WORKER_LOST', error_message='The worker kept disappearing.', exposure_open=true WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "failed", "WORKER_LOST"); }
       else { await c.query("UPDATE inference_requests SET status='queued', lease_owner=NULL, lease_expires_at=NULL WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "requeued", "WORKER_LOST"); }
     }
     return lost.rowCount ?? 0;
   });
+}
+// A person (or a provider's cancellation receipt) says the computation has really stopped. Only then are the GPU and the work released.
+export async function confirmTermination(pool: Pool, tenantId: string, requestId: string, kind: "provider_cancel_confirmed" | "node_destroyed" | "operator_attested", by: string, detail: string) {
+  return withTenant(pool, tenantId, async (c) => { const r = await c.query("SELECT confirm_termination($1,$2,$3,$4) AS outcome", [requestId, kind, by, detail]); await receipt(c, tenantId, requestId, `termination_confirmed:${kind}`, "WORKER_LOST"); return r.rows[0].outcome as string; });
 }
 
 // Worker IDs can be reused after a restart. The database-incremented attempt is the claim fence.

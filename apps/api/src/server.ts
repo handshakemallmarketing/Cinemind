@@ -55,8 +55,31 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     const s = await sessionForCredential(opts.pool, h);
     if (s) rememberSession(req, s);
   });
-  // A yes-or-no for the host to ask, with no company data in it. 503 while the database does not answer, so a host holds traffic back.
-  app.get("/v1/health", async (_req, reply) => { const ok = await databaseAnswers(opts.pool); const iso = await egressIsolation(); return reply.code(ok ? 200 : 503).send({ ok, database: ok ? "up" : "down", media_network_isolation: iso, media_isolation_required: process.env.CM_REQUIRE_EGRESS_ISOLATION === "1" }); });
+  // Three separate questions a host can ask, none needing a sign-in and none carrying company data, worker names or settings.
+  //   /v1/health/live     this process is running (restart it if not). Never looks at the database, so a database outage does not restart the API.
+  //   /v1/health/ready    this process should receive traffic: database answers, storage answers, and isolation holds where it is required.
+  //   /v1/health/capacity whether queued work has a live worker. Informational for an alert; it should not take the API out of service.
+  // /v1/health is kept as the readiness answer for hosts already pointed at it.
+  let storageSeen = { at: 0, ok: true };
+  const storageUp = async () => {
+    if (Date.now() - storageSeen.at < 5000) return storageSeen.ok;                 // a short memory, so a probe loop cannot hammer the bucket
+    let ok = true; try { await opts.storage?.ready?.(); } catch { ok = false; }
+    storageSeen = { at: Date.now(), ok }; return ok;
+  };
+  const readiness = async () => {
+    const db = await databaseAnswers(opts.pool), storage = await storageUp(), iso = await egressIsolation(), need = process.env.CM_REQUIRE_EGRESS_ISOLATION === "1";
+    const isolation = need && iso === "none" ? "down" : "up";
+    return { ok: db && storage && isolation === "up", checks: { database: db ? "up" : "down", storage: storage ? "up" : "down", media_isolation: isolation }, media_network_isolation: iso, media_isolation_required: need };
+  };
+  app.get("/v1/health/live", async () => ({ ok: true }));
+  const ready = async (_req: unknown, reply: { code: (n: number) => { send: (b: unknown) => unknown } }) => { const r = await readiness(); return reply.code(r.ok ? 200 : 503).send({ ...r, database: r.checks.database }); };
+  app.get("/v1/health/ready", ready as never);
+  app.get("/v1/health", ready as never);
+  app.get("/v1/health/capacity", async (_req, reply) => {
+    let verdict = "unknown";
+    try { verdict = (await opts.pool.query("SELECT fleet_capacity() AS v")).rows[0].v; } catch { return reply.code(503).send({ status: "unknown" }); }
+    return reply.code(verdict === "stalled" ? 503 : 200).send({ status: verdict });
+  });
   registerPeopleHook(app, opts.pool, { appOrigin: opts.appOrigin });
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err

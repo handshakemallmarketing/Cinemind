@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, existsSync, statSync, createReadStream, createWriteStream } from "node:fs";
-import { chmod, copyFile, link, mkdir, open, rm } from "node:fs/promises";
+import { access, chmod, copyFile, link, mkdir, open, rm } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
@@ -17,6 +17,8 @@ export interface Storage {
   withLocalFile<T>(key: string, fn: (path: string) => Promise<T>): Promise<T>;
   // Stores a file this system made itself (a render) in the immutable namespace, named by its checksum.
   importFile(tenantId: string, localPath: string): Promise<{ key: string; bytes: number; sha256: string }>;
+  // Throws when the store cannot be used right now. Optional: a store that cannot tell is treated as usable.
+  ready?(): Promise<void>;
 }
 
 class UploadMismatch extends Error {}
@@ -30,6 +32,7 @@ export const blobPattern = new RegExp(`^tenant/(${uuid})/blobs/([0-9a-f]{64})$`)
 // conditional-create contract, not a mutable HEAD/hash/copy sequence.
 export class FsStorage implements Storage {
   constructor(private root: string) {}
+  async ready() { await access(this.root, fsConstants.W_OK); }
   private path(key: string) {
     if (!uploadPattern.test(key) && !blobPattern.test(key)) throw new Error("bad key");
     return join(this.root, key);

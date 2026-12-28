@@ -40,11 +40,11 @@ describe("a real worker process is killed and the work is recovered", () => {
       territory: "GH", use: "internal_testing", idempotencyKey: "proc-kill-0001", payload: { seconds: 1, synthetic_scenario: "slow" } });
     const first = start("proc-1"); const gone = exited(first);
     await until(async () => (await row(r.id)).status === "running"); // the process really has the request
-    expect((await row(r.id)).lease_owner).toBe("proc-1");
+    expect((await row(r.id)).lease_owner).toMatch(/^proc-1#[0-9a-f]{8}$/);   // name plus this start-up's own identity
     const pid = first.pid!; first.kill("SIGKILL");
     expect(await gone).toEqual({ code: null, signal: "SIGKILL" });
     expect(() => process.kill(pid, 0)).toThrow(); // the process is gone, not just quiet
-    expect(await row(r.id)).toMatchObject({ status: "running", lease_owner: "proc-1", output_sha256: null }); // nothing was saved, nothing was lost
+    expect(await row(r.id)).toMatchObject({ status: "running", lease_owner: expect.stringMatching(/^proc-1#/), output_sha256: null }); // nothing was saved, nothing was lost
     await until(async () => (await recoverLost(app, A)) === 1, 15000); // after the 5 second lease
     expect(await row(r.id)).toMatchObject({ status: "queued", lease_owner: null, attempts: 1 });
     const second = start("proc-2", { CM_WORKER_FAST: "1" });
@@ -65,17 +65,17 @@ describe("a worker that stops pulsing is noticed before its long lease runs out"
     await owner.query("DELETE FROM worker_heartbeats WHERE worker_id NOT LIKE 'hb-%'");   // pulses left by the earlier test
     const w = start("hb-1", { LEASE_SECONDS: "300", HEARTBEAT_MS: "500" }); const gone = exited(w);
     await until(async () => (await row(r.id)).status === "running");
-    expect((await workerStatus(app, A)).workers.find((x) => x.worker_id === "hb-1")).toMatchObject({ stale: false });
+    expect((await workerStatus(app, A)).workers.find((x) => x.worker_id.startsWith("hb-1#"))).toMatchObject({ stale: false });
     expect(await recoverLost(app, A)).toBe(0);                       // alive and pulsing: left alone, although "running" for a while
     process.kill(-w.pid!, "SIGKILL"); await gone;   // the whole process group: tsx starts the worker as a child
     expect(await recoverLost(app, A)).toBe(0);                       // just went quiet: not yet stale
-    await until(async () => (await workerStatus(app, A)).workers.find((x) => x.worker_id === "hb-1")?.stale === true, 25000);
+    await until(async () => (await workerStatus(app, A)).workers.find((x) => x.worker_id.startsWith("hb-1#"))?.stale === true, 25000);
     expect(await recoverLost(app, A)).toBe(1);                       // recovered long before the 300 second lease
     expect(await row(r.id)).toMatchObject({ status: "queued", lease_owner: null });
     const waiting = await workerStatus(app, A); expect(waiting.queued).toBeGreaterThan(0); expect(waiting.needs_attention).toBe(waiting.alive === 0);   // the rule: work waiting and nothing alive
     const w2 = start("hb-2", { LEASE_SECONDS: "300", HEARTBEAT_MS: "500", CM_WORKER_FAST: "1" });
     await until(async () => (await row(r.id)).status === "succeeded");
-    expect((await workerStatus(app, A)).workers.find((x) => x.worker_id === "hb-2")).toMatchObject({ stale: false });
+    expect((await workerStatus(app, A)).workers.find((x) => x.worker_id.startsWith("hb-2#"))).toMatchObject({ stale: false });
     w2.kill("SIGTERM"); await exited(w2);
   }, 90000);
 });
