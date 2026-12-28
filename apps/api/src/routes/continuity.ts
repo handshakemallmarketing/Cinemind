@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
+import { productionStatus } from "../orchestrator";
 import { ATTRIBUTES, SUBJECTS, openConflicts, resolveAt, sceneTiming, snapshotHash, snapshotStatus } from "../film-memory";
 import { authorizeProject, requireSession, type Ctx } from "./projects";
 
@@ -185,6 +186,16 @@ export function registerContinuity(app: FastifyInstance, ctx: Ctx) {
         superseded: all.filter((x) => x.status === "APPROVED" && x.replaced),
         contradictions,
       };
+    });
+  });
+
+  // The production pipeline's state, read from what the project holds. Nothing here is reported by a caller.
+  app.get("/v1/projects/:id/production", async (req) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, [...ALL], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      return productionStatus(c, id);
     });
   });
 
