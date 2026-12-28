@@ -87,3 +87,21 @@ describe("capability-based routing over the registry (proposed assignments, not 
     expect(r2.decision.considered.find((c) => c.checkpointId === wan.id)).toMatchObject({ verdict: "rejected", reason: "MODEL_NOT_APPROVED" });
   });
 });
+
+// CM-004: published workflow contracts are stored immutably, and a stored contract that no longer matches its hash is not trusted.
+import { contractHash, validateContract, type WorkflowContract } from "../../../packages/domain/src/comfy-workflow";
+describe("published workflow contracts", () => {
+  const c: WorkflowContract = { schema: "cm.comfy-workflow.v1", id: "fixture-text", version: 1, description: "Synthetic fixture.", graph: { "1": { class_type: "CLIPTextEncode", inputs: { text: { param: "prompt" } } }, "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } } },
+    parameters: [{ name: "prompt", type: "string" }], custom_nodes: [], models: [], outputs: [{ node: "2", kind: "image", mime: "image/png" }] };
+  it("is readable by the app, not writable by it, and a version cannot be changed or removed", async () => {
+    validateContract(c);
+    await owner.query("INSERT INTO workflow_contracts(contract_id, version, content_hash, contract) VALUES ($1,$2,$3,$4)", [c.id, c.version, contractHash(c), JSON.stringify(c)]);
+    const r = (await app.query("SELECT content_hash, contract FROM workflow_contracts WHERE contract_id=$1 AND version=1", [c.id])).rows[0];
+    expect(r.content_hash).toBe(contractHash(r.contract as WorkflowContract)); // what is stored still matches its hash
+    await expect(app.query("INSERT INTO workflow_contracts(contract_id, version, content_hash, contract) VALUES ('x-y',1,$1,'{}')", ["a".repeat(64)])).rejects.toThrow();
+    await expect(owner.query("UPDATE workflow_contracts SET content_hash=$1", ["b".repeat(64)])).rejects.toThrow(/cannot be changed/);
+    await expect(owner.query("DELETE FROM workflow_contracts")).rejects.toThrow(/cannot be changed/);
+    await expect(owner.query("INSERT INTO workflow_contracts(contract_id, version, content_hash, contract) VALUES ($1,1,$2,$3)", [c.id, "c".repeat(64), JSON.stringify(c)])).rejects.toThrow(/duplicate key/);
+    await expect(owner.query("INSERT INTO workflow_contracts(contract_id, version, content_hash, contract) VALUES ($1,2,$2,$3)", [c.id, "c".repeat(64), JSON.stringify(c)])).rejects.toThrow(); // body says version 1
+  });
+});
