@@ -3,8 +3,8 @@ import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import type { Storage } from "../storage";
-import { authorizeProject, requireSession, type Ctx } from "./projects";
-import { cancel, GatewayRefused, progressOf, type Failure, type Kind } from "../inference/gateway";
+import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
+import { cancel, workerStatus, GatewayRefused, progressOf, type Failure, type Kind } from "../inference/gateway";
 import { NoRoute, routeAndSubmit } from "../inference/router";
 
 // CM-R11: the HTTP door to the inference gateway. The gateway checks the company; this file checks the person and the project.
@@ -57,6 +57,13 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
       return { id: r.accepted.id, status: r.accepted.status, replayed: r.accepted.replayed, estimate_micros: r.accepted.estimateMicros, simulated: true,
         model: { checkpoint_id: r.decision.chosen.checkpointId, family: r.decision.chosen.family, role: r.decision.chosen.role }, considered: r.decision.considered };
     } catch (e) { return asProblem(e); }
+  });
+
+  // Whether anything is alive to run the waiting work. Owners and directors only.
+  app.get("/v1/inference/workers", async (req) => {
+    const s = requireSession(req, ctx);
+    await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner", "director"]));
+    return workerStatus(ctx.pool, s.tenantId);
   });
 
   const found = async (req: FastifyRequest, id: string, rid: string) => {

@@ -137,9 +137,25 @@ export async function progressOf(pool: Pool, tenantId: string, id: string, proje
 }
 
 // A worker that died leaves a leased request behind. Once its lease has lapsed the request goes back in the queue, up to five tries.
+// A worker's pulse. Called on a timer by the worker process; the database clock is the only clock that counts.
+export async function heartbeat(pool: Pool, tenantId: string, workerId: string, pid?: number): Promise<void> {
+  await withTenant(pool, tenantId, (c) => c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, pid) VALUES ($1,$2,$3) ON CONFLICT (tenant_id, worker_id) DO UPDATE SET last_seen_at = clock_timestamp(), pid = EXCLUDED.pid", [tenantId, workerId, pid ?? null]));
+}
+export const STALE_AFTER_SECONDS = 15;
+export async function workerStatus(pool: Pool, tenantId: string) {
+  return withTenant(pool, tenantId, async (c) => {
+    const w = (await c.query("SELECT worker_id, pid, last_seen_at, extract(epoch from (clock_timestamp() - last_seen_at))::int AS quiet_seconds FROM worker_heartbeats ORDER BY worker_id")).rows
+      .map((r) => ({ worker_id: r.worker_id as string, pid: r.pid as number | null, last_seen_at: r.last_seen_at as Date, quiet_seconds: r.quiet_seconds as number, stale: (r.quiet_seconds as number) > STALE_AFTER_SECONDS }));
+    const q = (await c.query("SELECT count(*)::int AS queued, coalesce(extract(epoch from (clock_timestamp() - min(created_at)))::int, 0) AS oldest_seconds FROM inference_requests WHERE status='queued'")).rows[0];
+    const alive = w.filter((x) => !x.stale).length;
+    // Work is waiting and nothing is alive to take it: say so plainly.
+    return { workers: w, alive, queued: q.queued as number, oldest_queued_seconds: q.oldest_seconds as number, needs_attention: q.queued > 0 && alive === 0 };
+  });
+}
+
 export async function recoverLost(pool: Pool, tenantId: string): Promise<number> {
   return withTenant(pool, tenantId, async (c) => {
-    const lost = await c.query("SELECT id, attempts FROM inference_requests WHERE status='running' AND (lease_expires_at < now() OR NOT holds_gpu(id)) FOR UPDATE SKIP LOCKED");
+    const lost = await c.query("SELECT id, attempts FROM inference_requests WHERE status='running' AND (lease_expires_at < now() OR NOT holds_gpu(id) OR EXISTS (SELECT 1 FROM worker_heartbeats h WHERE h.worker_id = inference_requests.lease_owner AND h.last_seen_at < clock_timestamp() - make_interval(secs => 15))) FOR UPDATE SKIP LOCKED");
     for (const r of lost.rows) {
       await c.query("SELECT release_gpu($1)", [r.id]);
       if (r.attempts >= 5) { await c.query("UPDATE inference_requests SET status='failed', error_code='WORKER_LOST', error_message='The worker kept disappearing.', exposure_open=true WHERE id=$1", [r.id]); await receipt(c, tenantId, r.id, "failed", "WORKER_LOST", { exposure_open: true }); }

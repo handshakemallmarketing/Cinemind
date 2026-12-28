@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { freshDb, APP_URL } from "../../../packages/db/test/helpers";
 import { reviewers, syntheticCheckpoint } from "../../../packages/db/test/registry-fixture";
-import { submit, recoverLost } from "../src/inference/gateway";
+import { submit, recoverLost, workerStatus } from "../src/inference/gateway";
 
 // A real OS process is started, killed with SIGKILL while it holds a request, and a second real process finishes the work.
 // This is process termination, not a simulated "abandon". It does not prove recovery from a lost machine or a Railway restart.
@@ -15,7 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), "cm-worker-proc-"));
 const USER = "00000000-0000-0000-0000-0000000000a1";
 const kids: ChildProcess[] = [];
 const start = (id: string, extra: Record<string, string> = {}) => {
-  const p = spawn("node_modules/.bin/tsx", ["apps/api/src/inference/worker-main.ts"], { env: { PATH: process.env.PATH!, DATABASE_URL: APP_URL, TENANT_ID: A, WORKER_ID: id, STORAGE_DIR: dir, LEASE_SECONDS: "5", ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn("node_modules/.bin/tsx", ["apps/api/src/inference/worker-main.ts"], { detached: true, env: { PATH: process.env.PATH!, DATABASE_URL: APP_URL, TENANT_ID: A, WORKER_ID: id, STORAGE_DIR: dir, LEASE_SECONDS: "5", ...extra }, stdio: ["ignore", "pipe", "pipe"] });
   const log: string[] = []; p.stdout!.on("data", (d) => log.push(String(d))); p.stderr!.on("data", (d) => log.push(String(d)));
   kids.push(p); return Object.assign(p, { log });
 };
@@ -32,7 +32,7 @@ beforeAll(async () => {
   const { reviewer } = await reviewers(owner);
   ck = await syntheticCheckpoint(owner, reviewer, "proc-wan", { family: "wan", role: "preview", modes: ["text_to_video"], vram: 12 });
 }, 60000);
-afterAll(async () => { for (const k of kids) if (k.exitCode === null) k.kill("SIGKILL"); await owner.end(); await app.end(); });
+afterAll(async () => { for (const k of kids) if (k.exitCode === null) { try { process.kill(-k.pid!, "SIGKILL"); } catch { k.kill("SIGKILL"); } } await owner.end(); await app.end(); });
 
 describe("a real worker process is killed and the work is recovered", () => {
   it("SIGKILL while a request is running leaves it leased; after the lease lapses another process finishes it exactly once", async () => {
@@ -55,5 +55,27 @@ describe("a real worker process is killed and the work is recovered", () => {
     expect((await owner.query("SELECT count(*)::int AS n FROM inference_receipts WHERE request_id=$1 AND event='succeeded'", [r.id])).rows[0].n).toBe(1);
     expect((await owner.query("SELECT count(*)::int AS n FROM gpu_reservations WHERE state='held'")).rows[0].n).toBe(0);
     expect((await owner.query("SELECT count(*)::int AS n FROM gpu_reservations WHERE request_id=$1", [r.id])).rows[0].n).toBe(2); // one per attempt
+  }, 90000);
+});
+
+describe("a worker that stops pulsing is noticed before its long lease runs out", () => {
+  it("a silent worker's request is recovered once its heartbeat is stale, even with a 5 minute lease; a live worker's is not", async () => {
+    const r = await submit(app, { tenantId: A, principalId: USER, projectId: P, kind: "text_to_video", role: "preview", checkpointId: ck.id, manifestSha256: ck.manifest, mode: "simulation",
+      territory: "GH", use: "internal_testing", idempotencyKey: "proc-hb-0001", payload: { seconds: 1, synthetic_scenario: "slow" } });
+    await owner.query("DELETE FROM worker_heartbeats WHERE worker_id NOT LIKE 'hb-%'");   // pulses left by the earlier test
+    const w = start("hb-1", { LEASE_SECONDS: "300", HEARTBEAT_MS: "500" }); const gone = exited(w);
+    await until(async () => (await row(r.id)).status === "running");
+    expect((await workerStatus(app, A)).workers.find((x) => x.worker_id === "hb-1")).toMatchObject({ stale: false });
+    expect(await recoverLost(app, A)).toBe(0);                       // alive and pulsing: left alone, although "running" for a while
+    process.kill(-w.pid!, "SIGKILL"); await gone;   // the whole process group: tsx starts the worker as a child
+    expect(await recoverLost(app, A)).toBe(0);                       // just went quiet: not yet stale
+    await until(async () => (await workerStatus(app, A)).workers.find((x) => x.worker_id === "hb-1")?.stale === true, 25000);
+    expect(await recoverLost(app, A)).toBe(1);                       // recovered long before the 300 second lease
+    expect(await row(r.id)).toMatchObject({ status: "queued", lease_owner: null });
+    const waiting = await workerStatus(app, A); expect(waiting.queued).toBeGreaterThan(0); expect(waiting.needs_attention).toBe(waiting.alive === 0);   // the rule: work waiting and nothing alive
+    const w2 = start("hb-2", { LEASE_SECONDS: "300", HEARTBEAT_MS: "500", CM_WORKER_FAST: "1" });
+    await until(async () => (await row(r.id)).status === "succeeded");
+    expect((await workerStatus(app, A)).workers.find((x) => x.worker_id === "hb-2")).toMatchObject({ stale: false });
+    w2.kill("SIGTERM"); await exited(w2);
   }, 90000);
 });
