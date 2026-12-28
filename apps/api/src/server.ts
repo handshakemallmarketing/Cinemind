@@ -41,9 +41,10 @@ import { registerMembers } from "./routes/members";
 
 // `oidc` switches people's sign-in on; without it the sign-in routes answer that sign-in is not set up. `appOrigin` is the studio's own address.
 export type Server = FastifyInstance & { idle(): Promise<void> };
+import { accessConfigFrom, type AccessConfig } from "./inference/access-verify";
 import { registerWorkerApi } from "./routes/worker-api";
 import { keysFrom, type Keys } from "./inference/worker-auth";
-export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number; writerKey?: string; workerKeys?: Keys | null; workerApi?: boolean; requireWorkerAttestation?: boolean }): Promise<Server> {
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number; writerKey?: string; workerKeys?: Keys | null; workerApi?: boolean; access?: AccessConfig | null; requireAccess?: boolean; requireWorkerAttestation?: boolean }): Promise<Server> {
   if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   // Drafts and suggestions run behind the reply only when asked (the real server asks); tests otherwise keep the one-call behaviour.
@@ -124,7 +125,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   if (opts.storage) registerRender(app, ctx, opts.storage);
   if (opts.storage) registerInference(app, ctx, opts.storage);
   // The worker door is off unless asked for twice (the switch and a key): a deployment that has neither has no such paths at all.
-  if ((opts.workerApi ?? process.env.CM_WORKER_API === "1") && (opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS))) registerWorkerApi(app, ctx, opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS), { requireAttestation: opts.requireWorkerAttestation ?? process.env.CM_REQUIRE_WORKER_ATTESTATION === "1" });
+  if ((opts.workerApi ?? process.env.CM_WORKER_API === "1") && (opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS))) registerWorkerApi(app, ctx, opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS), { requireAttestation: opts.requireWorkerAttestation ?? process.env.CM_REQUIRE_WORKER_ATTESTATION === "1", storage: opts.storage, access: opts.access !== undefined ? opts.access : accessConfigFrom({ issuer: process.env.CM_ACCESS_ISSUER, aud: process.env.CM_ACCESS_AUD, jwks: process.env.CM_ACCESS_JWKS, clients: process.env.CM_ACCESS_CLIENTS }), requireAccess: opts.requireAccess ?? process.env.CM_REQUIRE_ACCESS === "1" });
   await app.ready();
   // `idle` lets a test wait until every background run has finished.
   const withIdle: Server = Object.assign(app, { idle: (): Promise<void> => runner?.idle() ?? Promise.resolve() });

@@ -1,0 +1,201 @@
+import type { Pool, PoolClient } from "pg";
+import { withTenant } from "../../../../packages/db/src/withTenant";
+import type { Storage } from "../storage";
+import { verifyMedia } from "../media";
+import { claimNext, settleClaim, renewLease, cancel, recoverLost, registerWorker, LeaseLost, GatewayRefused, type Kind } from "./gateway";
+import type { Verified } from "./worker-auth";
+
+// CM-009: everything a worker may ask for over HTTP, decided here and nowhere else. The worker supplies only an identity it was given, a request
+// id and an attempt number it was handed; the company comes from its token, the owner of a lease from the database, prices from the request,
+// approvals and rights from the database. Nothing it says about those is read.
+export class JobRefused extends Error { constructor(readonly code: string, readonly status: number, message: string) { super(message); } }
+
+const KINDS: readonly Kind[] = ["text", "image", "image_edit", "text_to_video", "image_to_video", "video_extension"];
+const MIMES_BY_KIND: Record<Kind, readonly string[]> = { text: ["text/plain"], image: ["image/png", "image/jpeg"], image_edit: ["image/png", "image/jpeg"], text_to_video: ["video/mp4"], image_to_video: ["video/mp4"], video_extension: ["video/mp4"] };
+export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024, UPLOAD_TTL_SECONDS = 300, MAX_OPEN_UPLOADS = 3;
+const WORKER_FAILURE_CODES = new Set(["SYNTHETIC_PROVIDER_ERROR", "WORKER_ERROR", "OUT_OF_MEMORY", "TIMED_OUT"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX64 = /^[a-f0-9]{64}$/;
+const refuse = (code: string, status: number, msg = code): never => { throw new JobRefused(code, status, msg); };
+const uuid = (v: unknown, what: string) => (typeof v === "string" && UUID.test(v) ? v.toLowerCase() : refuse("BAD_REQUEST", 422, `${what} is not valid`));
+const attemptOf = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5 ? (v as number) : refuse("BAD_REQUEST", 422, "attempt is not valid"));
+
+// The identity must be one this very grant registered, still current, not retired, not put out of service.
+async function identityOk(c: PoolClient, v: Verified, identity: unknown): Promise<string> {
+  if (typeof identity !== "string" || identity.length > 100) return refuse("WORKER_NOT_ACCEPTED", 403);
+  const r = await c.query("SELECT capabilities FROM worker_heartbeats WHERE worker_id=$1 AND grant_id=$2 AND superseded_at IS NULL AND quarantined_at IS NULL", [identity, v.grantId]);
+  if (!r.rowCount) return refuse("WORKER_NOT_ACCEPTED", 403);
+  return identity;
+}
+const asIdentity = (pool: Pool, v: Verified, identity: unknown) => withTenant(pool, v.tenantId, (c) => identityOk(c, v, identity));
+
+export async function registerHttp(pool: Pool, v: Verified): Promise<{ identity: string }> {
+  return { identity: await registerWorker(pool, v.tenantId, v.workerBaseId, undefined, v.grantId) };
+}
+
+export async function declareCapabilities(pool: Pool, v: Verified, identity: unknown, body: { vram_gb?: unknown; kinds?: unknown }): Promise<{ kinds: Kind[]; vram_gb: number }> {
+  const vram = body.vram_gb, kinds = body.kinds;
+  if (!Number.isInteger(vram) || (vram as number) < 0 || (vram as number) > 1024) return refuse("BAD_REQUEST", 422, "vram_gb must be a whole number from 0 to 1024");
+  if (!Array.isArray(kinds) || !kinds.length || kinds.some((k) => !KINDS.includes(k as Kind))) return refuse("BAD_REQUEST", 422, "kinds must name known kinds of work");
+  const caps = { vram_gb: vram as number, kinds: [...new Set(kinds as Kind[])] };
+  await withTenant(pool, v.tenantId, async (c) => { await identityOk(c, v, identity); await c.query("UPDATE worker_heartbeats SET capabilities=$2 WHERE worker_id=$1", [identity, JSON.stringify(caps)]); });
+  return caps;
+}
+
+export type Job = { request_id: string; attempt: number; kind: Kind; request_hash: string; payload: Record<string, unknown>; lease_seconds: number };
+export async function claimHttp(pool: Pool, v: Verified, identity: unknown, o: { leaseSeconds?: unknown } = {}): Promise<{ job: Job | null; note?: string }> {
+  const caps = await withTenant(pool, v.tenantId, async (c) => { await identityOk(c, v, identity); return (await c.query("SELECT capabilities FROM worker_heartbeats WHERE worker_id=$1", [identity])).rows[0].capabilities as { vram_gb: number; kinds: Kind[] } | null; });
+  if (!caps) return refuse("CAPABILITIES_REQUIRED", 409, "Declare what this worker can do before asking for work.");
+  const lease = Math.min(300, Math.max(10, Number.isInteger(o.leaseSeconds) ? (o.leaseSeconds as number) : 60));   // the server bounds it; a worker cannot ask for a long hold
+  const got = await claimNext(pool, v.tenantId, { workerId: identity as string, leaseSeconds: lease, kinds: caps.kinds, maxVramGb: caps.vram_gb });
+  if (!got) return { job: null };
+  if ("refused" in got) return { job: null, note: got.id === "" ? "no capacity" : "a request was refused at dispatch" };
+  return { job: { request_id: got.id, attempt: got.attempt, kind: got.kind, request_hash: got.hash, payload: got.payload, lease_seconds: lease } };
+}
+
+// The row for one running attempt, if and only if this identity holds it right now.
+async function holding(c: PoolClient, identity: string, id: string, attempt: number) {
+  const r = (await c.query("SELECT kind, status, cancel_requested_at IS NOT NULL AS cancel_asked, (lease_owner=$2 AND attempts=$3 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)) AS owned, EXISTS (SELECT 1 FROM inference_halts) AS halted FROM inference_requests WHERE id=$1 FOR SHARE", [id, identity, attempt])).rows[0];
+  if (!r) return refuse("NOT_FOUND", 404);
+  return r as { kind: Kind; status: string; cancel_asked: boolean; owned: boolean; halted: boolean };
+}
+
+export async function renewHttp(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; progress?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity);
+  const pct = b.progress === undefined ? undefined : (Number.isInteger(b.progress) && (b.progress as number) >= 0 && (b.progress as number) <= 100 ? (b.progress as number) : refuse("BAD_REQUEST", 422, "progress must be 0 to 100"));
+  try { const r = await renewLease(pool, v.tenantId, who, { id, attempt }, 60, pct); return { lease_renewed: true, cancel_requested: r.cancelRequested }; }
+  catch (e) { if (e instanceof LeaseLost) return refuse("LEASE_LOST", 409, "This attempt is no longer yours."); if (e instanceof GatewayRefused && e.code === "CANCELLED") return refuse("CANCELLED", 409, "The request was cancelled."); throw e; }
+}
+
+// A worker may acknowledge a cancellation only if one was actually asked for. It cannot cancel work on its own say-so.
+export async function ackCancelHttp(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity);
+  const row = await withTenant(pool, v.tenantId, async (c) => { const h = await holding(c, who, id, attempt); if (h.status === "cancelled") return "already"; if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409); if (!h.cancel_asked) return refuse("NOT_REQUESTED", 409, "No cancellation was asked for."); return "ok"; });
+  if (row === "ok") {
+    await cancel(pool, v.tenantId, id);
+    await withTenant(pool, v.tenantId, async (c) => { await c.query("UPDATE inference_requests SET cancel_acked_at = clock_timestamp() WHERE id=$1", [id]); await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'cancel_acknowledged',NULL,$3)", [v.tenantId, id, JSON.stringify({ worker: who })]); });
+  }
+  return { status: "cancelled" };
+}
+
+// Authorizes ONE upload: this company, this request, this attempt, this worker, this exact type and size, for five minutes. The signed address
+// cannot be recalled once issued (no object store here can); what stops a late or stolen address from mattering is that nothing uploaded is
+// accepted unless this row is still 'issued', the lease is still this attempt's, and the company is not stopped.
+export async function authorizeUpload(pool: Pool, storage: Storage, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; mime?: unknown; bytes?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity);
+  const bytes = b.bytes, mime = b.mime;
+  if (!Number.isSafeInteger(bytes) || (bytes as number) < 1 || (bytes as number) > MAX_UPLOAD_BYTES) return refuse("TOO_LARGE", 413, `An upload is 1 to ${MAX_UPLOAD_BYTES} bytes.`);
+  const row = await withTenant(pool, v.tenantId, async (c) => {
+    const h = await holding(c, who, id, attempt);
+    if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409);
+    if (h.halted || h.cancel_asked) return refuse(h.halted ? "INFERENCE_SUSPENDED" : "CANCEL_REQUESTED", 409);
+    if (typeof mime !== "string" || !MIMES_BY_KIND[h.kind].includes(mime)) return refuse("TYPE_NOT_ALLOWED", 422, "That file type is not allowed for this kind of work.");
+    const open = (await c.query("SELECT count(*)::int n FROM worker_uploads WHERE request_id=$1 AND attempt=$2 AND state='issued' AND expires_at > clock_timestamp()", [id, attempt])).rows[0].n;
+    if (open >= MAX_OPEN_UPLOADS) return refuse("TOO_MANY_UPLOADS", 429);
+    const r = await c.query("INSERT INTO worker_uploads(tenant_id, request_id, attempt, worker_id, mime, bytes, expires_at) VALUES ($1,$2,$3,$4,$5,$6, clock_timestamp() + make_interval(secs => $7)) RETURNING id, expires_at", [v.tenantId, id, attempt, who, mime, bytes, UPLOAD_TTL_SECONDS]);
+    await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'upload_authorized',NULL,$3)", [v.tenantId, id, JSON.stringify({ upload: r.rows[0].id, worker: who, attempt, mime, bytes })]);
+    return r.rows[0] as { id: string; expires_at: Date };
+  });
+  const key = `tenant/${v.tenantId}/${row.id}`;
+  return { upload_id: row.id, key, url: await storage.signPut(key, mime as string, bytes as number), mime, bytes, expires_at: row.expires_at, revocable: false };
+}
+
+type UploadRow = { id: string; request_id: string; attempt: number; worker_id: string; mime: string; bytes: string; state: string; declared_sha256: string | null; accepted_key: string | null; seconds: string | null; expired: boolean };
+async function uploadFor(c: PoolClient, uploadId: string): Promise<UploadRow> {
+  const r = (await c.query("SELECT id, request_id, attempt, worker_id, mime, bytes, state, declared_sha256, accepted_key, seconds, (expires_at <= clock_timestamp()) AS expired FROM worker_uploads WHERE id=$1", [uploadId])).rows[0];
+  return r ?? refuse("NOT_FOUND", 404);
+}
+
+// The worker says the bytes are there and what they hash to. The server reads them itself, checks size and checksum against that claim, decodes
+// the media, and only then records them as accepted, content-addressed under the company. A claim that does not match is refused and the temporary object removed.
+export async function registerArtifact(pool: Pool, storage: Storage, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; upload_id?: unknown; sha256?: unknown; bytes?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity), uploadId = uuid(b.upload_id, "upload_id");
+  if (typeof b.sha256 !== "string" || !HEX64.test(b.sha256)) return refuse("BAD_REQUEST", 422, "sha256 must be 64 lowercase hex characters");
+  const sha = b.sha256, tmp = `tenant/${v.tenantId}/${uploadId}`;
+  const up = await withTenant(pool, v.tenantId, async (c) => {
+    const u = await uploadFor(c, uploadId);
+    if (u.request_id !== id || u.attempt !== attempt || u.worker_id !== who) return refuse("NOT_FOUND", 404);       // an upload belongs to exactly one attempt of one worker
+    if (u.state === "accepted") { if (u.declared_sha256 === sha) return { ...u, replay: true }; return refuse("ALREADY_REGISTERED", 409); }
+    if (u.state !== "issued") return refuse("UPLOAD_CLOSED", 409);
+    if (u.expired) return refuse("UPLOAD_EXPIRED", 409);
+    if (Number(b.bytes) !== Number(u.bytes)) return refuse("SIZE_MISMATCH", 422, "The size is not the size that was authorized.");
+    const h = await holding(c, who, id, attempt);
+    if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409);
+    if (h.halted) return refuse("INFERENCE_SUSPENDED", 409);
+    if (h.cancel_asked) return refuse("CANCEL_REQUESTED", 409);
+    return { ...u, replay: false };
+  });
+  if (up.replay) return { accepted: true, key: up.accepted_key, sha256: sha, replayed: true };
+  const blobKey = `tenant/${v.tenantId}/blobs/${sha}`;
+  const reject = async (reason: string, status = 422) => {
+    await storage.remove(tmp).catch(() => undefined);
+    await withTenant(pool, v.tenantId, async (c) => { await c.query("UPDATE worker_uploads SET state='rejected', declared_sha256=$2, reject_reason=$3 WHERE id=$1 AND state='issued'", [uploadId, sha, reason]); await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'artifact_rejected',$3,$4)", [v.tenantId, id, reason, JSON.stringify({ upload: uploadId, worker: who })]); });
+    return refuse(reason, status);
+  };
+  if (!(await storage.verifyAndPromote(tmp, blobKey, { bytes: Number(up.bytes), sha256: sha }))) return reject("ARTIFACT_CHECKSUM_MISMATCH");
+  let seconds: number | null = null;
+  if (up.mime !== "text/plain") {
+    const verdict = await storage.withLocalFile(blobKey, (p) => verifyMedia(p, up.mime));
+    if (!verdict.ok) return reject("ARTIFACT_NOT_PLAYABLE");
+    seconds = verdict.probe.durationSeconds ?? null;                                  // measured by the server, not claimed by the worker
+  }
+  await storage.remove(tmp).catch(() => undefined);
+  await withTenant(pool, v.tenantId, async (c) => {
+    const r = await c.query("UPDATE worker_uploads SET state='accepted', declared_sha256=$2, accepted_key=$3, accepted_at=clock_timestamp(), seconds=$4 WHERE id=$1 AND state='issued'", [uploadId, sha, blobKey, seconds]);
+    if (!r.rowCount) return refuse("UPLOAD_CLOSED", 409);                                // closed by a stop or a sweep while we were checking
+    await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'artifact_accepted',NULL,$3)", [v.tenantId, id, JSON.stringify({ upload: uploadId, worker: who, attempt, sha256: sha, bytes: Number(up.bytes), mime: up.mime })]);
+  });
+  return { accepted: true, key: blobKey, sha256: sha, bytes: Number(up.bytes), mime: up.mime, seconds };
+}
+
+export async function settleSuccess(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; upload_id?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity), uploadId = uuid(b.upload_id, "upload_id");
+  const st = await withTenant(pool, v.tenantId, async (c) => {
+    const u = await uploadFor(c, uploadId);
+    if (u.request_id !== id || u.attempt !== attempt || u.worker_id !== who) return refuse("NOT_FOUND", 404);
+    if (u.state !== "accepted" || !u.accepted_key) return refuse("NO_ACCEPTED_ARTIFACT", 409, "Register the artifact first; only an accepted one can settle a request.");
+    const r = (await c.query("SELECT status, output_key, output_sha256, lease_owner FROM inference_requests WHERE id=$1", [id])).rows[0];
+    return { u, r };
+  });
+  if (st.r.status === "succeeded") return st.r.output_key === st.u.accepted_key ? { status: "succeeded", replayed: true } : refuse("ALREADY_SETTLED", 409, "This request was settled with a different result.");
+  if (["failed", "cancelled", "timed_out", "quarantined"].includes(st.r.status)) return refuse("ALREADY_SETTLED", 409, `This request is already ${st.r.status}.`);
+  const sha = st.u.declared_sha256 as string;
+  const done = await settleClaim(pool, v.tenantId, who, { id, attempt }, "succeeded", { sha, bytes: Number(st.u.bytes), key: st.u.accepted_key!, mime: st.u.mime, seconds: st.u.seconds === null ? null : Number(st.u.seconds) });
+  if (done === "succeeded") return { status: "succeeded", replayed: false };
+  if (done === "failed") return { status: "failed", code: "RIGHTS_NOT_CLEARED" };
+  const why = await withTenant(pool, v.tenantId, async (c) => holding(c, who, id, attempt));
+  return refuse(why.halted ? "INFERENCE_SUSPENDED" : why.cancel_asked ? "CANCEL_REQUESTED" : "LEASE_LOST", 409, "The result was not accepted.");
+}
+
+export async function settleFailure(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; code?: unknown; message?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity);
+  const code = typeof b.code === "string" && WORKER_FAILURE_CODES.has(b.code) ? b.code : "WORKER_ERROR";           // a worker cannot invent a code the studio would show as meaningful
+  const message = typeof b.message === "string" ? b.message.replace(/[^\x20-\x7e]/g, " ").slice(0, 200) : "The worker could not finish this request.";
+  const cur = await withTenant(pool, v.tenantId, async (c) => (await c.query("SELECT status, error_code FROM inference_requests WHERE id=$1", [id])).rows[0]);
+  if (!cur) return refuse("NOT_FOUND", 404);
+  if (cur.status === "failed" && cur.error_code === code) return { status: "failed", replayed: true };
+  if (cur.status !== "running") return refuse("ALREADY_SETTLED", 409, `This request is already ${cur.status}.`);
+  const done = await settleClaim(pool, v.tenantId, who, { id, attempt }, code === "TIMED_OUT" ? "timed_out" : "failed", { code, message });
+  if (!done) return refuse("LEASE_LOST", 409);
+  return { status: done, replayed: false };
+}
+
+export async function deregisterHttp(pool: Pool, v: Verified, identity: unknown) {
+  const who = await asIdentity(pool, v, identity);
+  await withTenant(pool, v.tenantId, async (c) => {
+    await c.query("UPDATE worker_heartbeats SET superseded_at = clock_timestamp() WHERE worker_id=$1 AND superseded_at IS NULL", [who]);
+    await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,NULL,'worker_deregistered',NULL,$2)", [v.tenantId, JSON.stringify({ worker: who })]);
+  });
+  return { recovered: await recoverLost(pool, v.tenantId) };
+}
+
+// Housekeeping: uploads that were authorized and never finished are closed and their temporary objects removed. Nothing accepted is touched.
+export async function sweepUploads(pool: Pool, storage: Storage, tenantId: string, o: { all?: boolean } = {}): Promise<number> {
+  const rows = await withTenant(pool, tenantId, async (c) => (await c.query(
+    "UPDATE worker_uploads SET state='abandoned' WHERE state='issued' AND ($1::boolean OR expires_at <= clock_timestamp() OR request_id IN (SELECT id FROM inference_requests WHERE status <> 'running')) RETURNING id, request_id", [o.all === true])).rows);
+  for (const r of rows) {
+    await storage.remove(`tenant/${tenantId}/${r.id}`).catch(() => undefined);
+    await withTenant(pool, tenantId, (c) => c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'upload_abandoned',NULL,$3)", [tenantId, r.request_id, JSON.stringify({ upload: r.id })]));
+  }
+  return rows.length;
+}

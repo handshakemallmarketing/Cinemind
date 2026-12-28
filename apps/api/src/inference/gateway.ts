@@ -140,10 +140,10 @@ export async function progressOf(pool: Pool, tenantId: string, id: string, proje
 // A worker that died leaves a leased request behind. Once its lease has lapsed the request goes back in the queue, up to five tries.
 // Every start of a worker is a new identity, "<name>#<incarnation>". Starting one supersedes earlier incarnations of the same name: they can no
 // longer pulse, and their lease-owner string differs, so they cannot take, refresh or finish work under the new process's name.
-export async function registerWorker(pool: Pool, tenantId: string, name: string, pid?: number): Promise<string> {
+export async function registerWorker(pool: Pool, tenantId: string, name: string, pid?: number, grantId?: string): Promise<string> {
   const identity = `${name}#${randomUUID().slice(0, 8)}`;
   await withTenant(pool, tenantId, async (c) => {
-    await c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, base_id, pid) VALUES ($1,$2,$3,$4)", [tenantId, identity, name, pid ?? null]);
+    await c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, base_id, pid, grant_id) VALUES ($1,$2,$3,$4,$5)", [tenantId, identity, name, pid ?? null, grantId ?? null]);
     await c.query("UPDATE worker_heartbeats SET superseded_at = clock_timestamp() WHERE base_id = $1 AND worker_id <> $2 AND superseded_at IS NULL", [name, identity]);
   });
   return identity;
@@ -188,18 +188,17 @@ export async function confirmTermination(pool: Pool, tenantId: string, requestId
   return withTenant(pool, tenantId, async (c) => { const r = await c.query("SELECT confirm_termination($1,$2,$3,$4) AS outcome", [requestId, kind, by, detail]); await receipt(c, tenantId, requestId, `termination_confirmed:${kind}`, "WORKER_LOST"); return r.rows[0].outcome as string; });
 }
 
-// Worker IDs can be reused after a restart. The database-incremented attempt is the claim fence.
-class LeaseLost extends Error {}
-export type WorkerOptions = { workerId: string; storage: Storage; leaseSeconds?: number; sleep?: (ms: number) => Promise<void>; stopAfterStart?: boolean };
-// Takes the oldest queued request and runs it to the end. Returns what happened, or null if nothing was waiting.
-export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): Promise<{ id: string; outcome: "succeeded" | "failed" | "cancelled" | "timed_out" | "refused" | "abandoned" | "no_capacity" } | null> {
-  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+// Takes the oldest queued request that this worker may do and leases it. The database decides everything: who the worker is, which request,
+// the attempt number (the fence) and the lease. Nothing the worker says is consulted. Used by the in-process worker and by the HTTP door.
+export type Claimed = { id: string; attempt: number; hash: string; kind: Kind; payload: Record<string, unknown> };
+export type ClaimResult = null | { id: string; refused: string } | Claimed;
+export async function claimNext(pool: Pool, tenantId: string, o: { workerId: string; leaseSeconds?: number; kinds?: readonly Kind[]; maxVramGb?: number }): Promise<ClaimResult> {
   const lease = Math.max(5, o.leaseSeconds ?? 60);
   // Dispatch: queued -> running. The database re-checks the model here, so a suspension after acceptance stops the work.
-  const taken = await withTenant(pool, tenantId, async (c) => {
+  return await withTenant(pool, tenantId, async (c) => {
     // A stopped company dispatches nothing: queued work waits, running work finishes. The database refuses the start as well (migration 0052).
     if ((await c.query("SELECT 1 FROM inference_halts")).rowCount) return null;
-    const q = await c.query("SELECT i.id, i.kind, i.request_hash, i.payload, i.deadline_at < now() AS late, m.min_vram_gb FROM inference_requests i JOIN model_checkpoints m ON m.id = i.checkpoint_id WHERE i.status='queued' ORDER BY i.created_at LIMIT 20 FOR UPDATE OF i SKIP LOCKED");
+    const q = await c.query("SELECT i.id, i.kind, i.request_hash, i.payload, i.deadline_at < now() AS late, m.min_vram_gb FROM inference_requests i JOIN model_checkpoints m ON m.id = i.checkpoint_id WHERE i.status='queued' AND ($1::text[] IS NULL OR i.kind = ANY($1::text[])) AND ($2::int IS NULL OR coalesce(m.min_vram_gb, 0) <= $2::int) ORDER BY i.created_at LIMIT 20 FOR UPDATE OF i SKIP LOCKED", [o.kinds ? [...o.kinds] : null, o.maxVramGb ?? null]);
     if (!q.rowCount) return null;
     let waiting = false;
     for (const row of q.rows) {
@@ -224,39 +223,63 @@ export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): P
     }
     return waiting ? { id: "", refused: "NO_CAPACITY" as const } : null;
   });
+}
+
+export type SettleExtra = { code?: string; message?: string; sha?: string; bytes?: number; key?: string; mime?: string; seconds?: number | null };
+// The one place a result is accepted. Rights are asked again; a stopped company or a cancellation request refuses a success; only the
+// current owner of the current attempt, with a live lease, can settle, and only once (a request that is no longer running changes nothing).
+export async function settleClaim(pool: Pool, tenantId: string, workerId: string, taken: { id: string; attempt: number }, status: string, extra: SettleExtra): Promise<string | false> {
+  return withTenant(pool, tenantId, async (c) => {
+    if (status === "succeeded") {
+      const stop = (await c.query("SELECT (EXISTS (SELECT 1 FROM inference_halts)) AS halted, cancel_requested_at IS NOT NULL AS cancel_asked FROM inference_requests WHERE id=$1", [taken.id])).rows[0];
+      if (stop?.halted || stop?.cancel_asked) return false;           // a late result after a stop or a cancel request is rejected, never accepted
+      const gone = await unclearedInput(c, taken.id);
+      if (gone) { status = "failed"; extra = { code: "RIGHTS_NOT_CLEARED", message: "Rights for an input were withdrawn while the work ran; the result was discarded." }; }
+    }
+    const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, output_key=$9, output_mime=$10, output_seconds=$11, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)",
+      [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, workerId, taken.attempt, extra.key ?? null, extra.mime ?? null, extra.seconds ?? null]);
+    if (r.rowCount) await receipt(c, tenantId, taken.id, status, extra.code ?? null, extra.sha ? { sha256: extra.sha, bytes: extra.bytes, simulated: true } : {});
+    if (r.rowCount) await c.query("SELECT release_gpu($1)", [taken.id]);
+    return r.rowCount ? status : false;
+  });
+}
+
+// A worker's progress report doubles as a lease renewal. Throws LeaseLost when the request is no longer this attempt's, GatewayRefused CANCELLED when it was cancelled.
+// Returns whether a cancellation or stop has been asked for, so the worker can wind down and acknowledge.
+export async function renewLease(pool: Pool, tenantId: string, workerId: string, taken: { id: string; attempt: number }, lease: number, pct?: number): Promise<{ cancelRequested: boolean }> {
+  return withTenant(pool, tenantId, async (c) => {
+    const r = await c.query("UPDATE inference_requests SET progress=greatest(progress, coalesce($2::int, progress)), lease_expires_at=now() + make_interval(secs => $4) WHERE id=$1 AND status='running' AND lease_owner=$3 AND attempts=$5 AND lease_expires_at > clock_timestamp() AND holds_gpu(id) RETURNING cancel_requested_at IS NOT NULL AS asked", [taken.id, pct ?? null, workerId, lease, taken.attempt]);
+    if (!r.rowCount) {
+      const current = (await c.query("SELECT status, (lease_owner=$2 AND attempts=$3 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)) AS still_owned FROM inference_requests WHERE id=$1", [taken.id, workerId, taken.attempt])).rows[0];
+      if (current?.status === "cancelled") throw new GatewayRefused("CANCELLED", "The request was cancelled.");
+      if (current?.status !== "running" || !current.still_owned) throw new LeaseLost();
+    }
+    if (pct !== undefined) await receipt(c, tenantId, taken.id, "progress", null, { pct });
+    return { cancelRequested: r.rows[0]?.asked === true };
+  });
+}
+
+// Worker IDs can be reused after a restart. The database-incremented attempt is the claim fence.
+export class LeaseLost extends Error {}
+export type WorkerOptions = { workerId: string; storage: Storage; leaseSeconds?: number; sleep?: (ms: number) => Promise<void>; stopAfterStart?: boolean };
+// Takes the oldest queued request and runs it to the end. Returns what happened, or null if nothing was waiting.
+export async function runNext(pool: Pool, tenantId: string, o: WorkerOptions): Promise<{ id: string; outcome: "succeeded" | "failed" | "cancelled" | "timed_out" | "refused" | "abandoned" | "no_capacity" } | null> {
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const lease = Math.max(5, o.leaseSeconds ?? 60);
+  const taken = await claimNext(pool, tenantId, { workerId: o.workerId, leaseSeconds: o.leaseSeconds });
   if (!taken) return null;
   if ("refused" in taken) return taken.refused === "NO_CAPACITY" ? { id: "", outcome: "no_capacity" } : { id: taken.id, outcome: taken.refused === "timed_out" ? "timed_out" : "refused" };
   if (o.stopAfterStart) return { id: taken.id, outcome: "abandoned" }; // for tests: the worker "dies" holding the lease
   const scenario = (taken.payload.synthetic_scenario as Scenario | undefined) ?? "ok";
   const timeoutMs = await withTenant(pool, tenantId, async (c) => Math.max(1, Number((await c.query("SELECT extract(epoch FROM (deadline_at - now())) AS s FROM inference_requests WHERE id=$1", [taken.id])).rows[0].s)) * 1000);
-  const settle = async (status: string, extra: { code?: string; message?: string; sha?: string; bytes?: number; key?: string; mime?: string; seconds?: number | null }): Promise<string | false> => withTenant(pool, tenantId, async (c) => {
-    // Before a result is accepted, rights are asked again: a grant revoked while the work ran means the artifact is discarded.
-    if (status === "succeeded") {
-      const gone = await unclearedInput(c, taken.id);
-      if (gone) { status = "failed"; extra = { code: "RIGHTS_NOT_CLEARED", message: "Rights for an input were withdrawn while the work ran; the result was discarded." }; }
-    }
-    // Only a request that is still running can be settled: a cancellation that arrived first wins.
-    const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, output_key=$9, output_mime=$10, output_seconds=$11, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)",
-      [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, o.workerId, taken.attempt, extra.key ?? null, extra.mime ?? null, extra.seconds ?? null]);
-    if (r.rowCount) await receipt(c, tenantId, taken.id, status, extra.code ?? null, extra.sha ? { sha256: extra.sha, bytes: extra.bytes, simulated: true } : {});
-    if (r.rowCount) await c.query("SELECT release_gpu($1)", [taken.id]);
-    return r.rowCount ? status : false;
-  });
+  const settle = (status: string, extra: SettleExtra) => settleClaim(pool, tenantId, o.workerId, { id: taken.id, attempt: taken.attempt }, status, extra);
   // When settling is refused, say why: a cancellation that won, or a lease that was lost (the work is then someone else's to finish).
   const done = async (won: string | false, _outcome: "succeeded" | "failed" | "timed_out"): Promise<"succeeded" | "failed" | "timed_out" | "cancelled" | "abandoned"> => {
     if (won) return won as "succeeded" | "failed" | "timed_out";
     const st = await withTenant(pool, tenantId, async (c) => (await c.query("SELECT status FROM inference_requests WHERE id=$1", [taken.id])).rows[0]?.status);
     return st === "cancelled" ? "cancelled" : "abandoned";
   };
-  const progress = (pct: number) => withTenant(pool, tenantId, async (c) => {
-    const r = await c.query("UPDATE inference_requests SET progress=$2, lease_expires_at=now() + make_interval(secs => $4) WHERE id=$1 AND status='running' AND lease_owner=$3 AND progress < $2 AND attempts=$5 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)", [taken.id, pct, o.workerId, lease, taken.attempt]);
-    if (!r.rowCount) {
-      const current = (await c.query("SELECT status, (lease_owner=$2 AND attempts=$3 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)) AS still_owned FROM inference_requests WHERE id=$1", [taken.id, o.workerId, taken.attempt])).rows[0];
-      if (current?.status === "cancelled") throw new GatewayRefused("CANCELLED", "The request was cancelled.");
-      if (current?.status !== "running" || !current.still_owned) throw new LeaseLost();
-    }
-    else await receipt(c, tenantId, taken.id, "progress", null, { pct });
-  });
+  const progress = async (pct: number) => { await renewLease(pool, tenantId, o.workerId, { id: taken.id, attempt: taken.attempt }, lease, pct); };
   try {
     const out = await Promise.race([
       runSynthetic({ requestId: taken.id, requestHash: taken.hash, kind: taken.kind, payload: taken.payload, scenario }, progress, sleep),
@@ -288,12 +311,17 @@ export async function reconcileExposure(pool: Pool, tenantId: string, id: string
 
 // Emergency stop for one company: nothing new is accepted, nothing queued starts, and every worker grant it holds is revoked at once.
 // Work already running is not killed (its result is still checked for rights and checksum); cancel it separately if it must stop.
-export async function suspendInference(pool: Pool, tenantId: string, by: string, reason: string): Promise<{ revokedGrants: number }> {
+export async function suspendInference(pool: Pool, tenantId: string, by: string, reason: string): Promise<{ revokedGrants: number; cancelRequested: number }> {
   return withTenant(pool, tenantId, async (c) => {
     await c.query("INSERT INTO inference_halts(tenant_id, halted_by, reason) VALUES ($1,$2,$3) ON CONFLICT (tenant_id) DO NOTHING", [tenantId, by, reason.slice(0, 500)]);
     const r = await c.query("UPDATE worker_token_grants SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL");
-    await receipt(c, tenantId, null, "inference_suspended", null, { by, grants_revoked: r.rowCount });
-    return { revokedGrants: r.rowCount ?? 0 };
+    // Running work is asked to stop. Asking is not stopping: the API cannot reach into a worker. What it can do is refuse every later call and every result.
+    const asked = await c.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp() WHERE status='running' AND cancel_requested_at IS NULL RETURNING id");
+    for (const a of asked.rows) await receipt(c, tenantId, a.id, "cancel_requested", null, { by, why: "company stop" });
+    // Uploads that were authorized and not finished can no longer become artifacts.
+    await c.query("UPDATE worker_uploads SET state='abandoned' WHERE state='issued'");
+    await receipt(c, tenantId, null, "inference_suspended", null, { by, grants_revoked: r.rowCount, cancel_requested: asked.rowCount });
+    return { revokedGrants: r.rowCount ?? 0, cancelRequested: asked.rowCount ?? 0 };
   });
 }
 export async function resumeInference(pool: Pool, tenantId: string, by: string): Promise<boolean> {
@@ -305,4 +333,22 @@ export async function resumeInference(pool: Pool, tenantId: string, by: string):
 }
 export async function isSuspended(pool: Pool, tenantId: string): Promise<boolean> {
   return withTenant(pool, tenantId, async (c) => (await c.query("SELECT 1 FROM inference_halts")).rowCount === 1);
+}
+
+// Bounded escalation. A request asked to stop that has not been acknowledged within the grace period is cancelled by the control plane (so its late
+// result can never be accepted, and its estimate stays counted as open exposure until reconciled) and the worker that held it is put out of service.
+// This does NOT terminate the computation: only the worker's own host (or the provider) can, and until that is evidenced the money is treated as spent.
+export async function escalateCancellations(pool: Pool, tenantId: string, graceSeconds = 60): Promise<{ cancelled: number; quarantinedWorkers: string[] }> {
+  const stuck = await withTenant(pool, tenantId, async (c) => (await c.query(
+    "SELECT id, lease_owner FROM inference_requests WHERE status='running' AND cancel_requested_at IS NOT NULL AND cancel_acked_at IS NULL AND cancel_requested_at < clock_timestamp() - make_interval(secs => $1)", [graceSeconds])).rows);
+  const workers = new Set<string>();
+  for (const r of stuck) {
+    await cancel(pool, tenantId, r.id);
+    if (r.lease_owner) workers.add(r.lease_owner);
+    await withTenant(pool, tenantId, async (c) => {
+      if (r.lease_owner) await c.query("UPDATE worker_heartbeats SET quarantined_at = coalesce(quarantined_at, clock_timestamp()) WHERE worker_id=$1", [r.lease_owner]);
+      await receipt(c, tenantId, r.id, "worker_quarantined", null, { worker: r.lease_owner, why: "did not acknowledge a stop within the grace period", terminated: false });
+    });
+  }
+  return { cancelled: stuck.length, quarantinedWorkers: [...workers] };
 }
