@@ -5,8 +5,8 @@ import type { PoolClient } from "pg";
 // STORY time. Where a scene sits in the screenplay or the edit never matters, so
 // a flashback cut late in the film still sees the world as it was earlier.
 
-export const ATTRIBUTES = ["appearance", "wardrobe_condition", "location", "position", "knowledge", "emotional_objective", "prop_owner", "environment", "weather", "lighting", "historical_context", "story_event"] as const;
-export const SUBJECTS = ["character", "prop", "location", "project"] as const;
+export const ATTRIBUTES = ["appearance", "wardrobe_condition", "location", "position", "knowledge", "emotional_objective", "prop_owner", "environment", "weather", "lighting", "historical_context", "story_event", "relationship", "costume", "camera_direction", "previous_shot"] as const;
+export const SUBJECTS = ["character", "prop", "location", "project", "shot"] as const;
 
 export type Resolved = { key: string; subject_kind: string; subject_ref: string; attribute: string; value: string; fact_id: string; story_time: number };
 

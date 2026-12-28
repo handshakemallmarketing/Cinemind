@@ -19,6 +19,8 @@ function checkSubject(b: Subject) {
 async function requireSubject(c: PoolClient, projectId: string, b: Subject) {
   if (b.subject_kind === "character" && !(await c.query("SELECT 1 FROM characters WHERE id::text=lower($1) AND project_id=$2", [b.subject_ref, projectId])).rowCount)
     throw new Problem(404, "NOT_FOUND", "That character is not in this project", "Use the character's ID.");
+  if (b.subject_kind === "shot" && !(await c.query("SELECT 1 FROM shots sh JOIN scenes sc ON sc.tenant_id=sh.tenant_id AND sc.id=sh.scene_id WHERE sh.id::text=lower($1) AND sc.project_id=$2", [b.subject_ref, projectId])).rowCount)
+    throw new Problem(404, "NOT_FOUND", "That shot is not in this project", "Use the shot's ID.");
 }
 const int = (v: unknown, name: string) => { if (!Number.isInteger(v)) throw new Problem(422, "INVALID", `${name} must be a whole number`); return v as number; };
 
@@ -150,6 +152,39 @@ export function registerContinuity(app: FastifyInstance, ctx: Ctx) {
         `SELECT f.id, f.subject_kind, f.subject_ref, f.attribute, f.value, f.story_time, f.origin, f.supersedes_fact_id, f.created_by,
            COALESCE((SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=f.id ORDER BY d.seq DESC LIMIT 1),'PROPOSED') AS status
          FROM continuity_facts f WHERE f.project_id=$1 ORDER BY f.seq`, [id])).rows;
+    });
+  });
+
+  // Film Memory 2.0: one structured read of everything the film knows at a story time, with each kind of knowledge kept apart.
+  // Only the first group is authoritative. Suggestions, unverified claims, rejected and superseded facts are shown so nobody mistakes them for history.
+  app.get("/v1/projects/:id/continuity/memory", async (req) => {
+    const s = requireSession(req, ctx); const { id } = req.params as { id: string };
+    const q = req.query as { story_time?: string; subject_kind?: string; subject_ref?: string; attribute?: string };
+    const at = q.story_time === undefined ? null : Number(q.story_time);
+    if (at !== null && !Number.isInteger(at)) throw new Problem(422, "INVALID", "story_time must be a whole number");
+    if (q.subject_kind !== undefined && !SUBJECTS.includes(q.subject_kind as never)) throw new Problem(422, "INVALID", "Unknown subject_kind");
+    if (q.attribute !== undefined && !ATTRIBUTES.includes(q.attribute as never)) throw new Problem(422, "INVALID", "Unknown attribute");
+    return withTenant(ctx.pool, s.tenantId, async (c) => {
+      await authorizeProject(req, c, s, [...ALL], { project: id });
+      if (!(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Project not found");
+      const t = at ?? (await c.query("SELECT COALESCE(max(story_time), 0)::int AS t FROM continuity_facts WHERE project_id=$1", [id])).rows[0].t as number;
+      const match = (x: { subject_kind: string; subject_ref: string; attribute: string }) => (!q.subject_kind || x.subject_kind === q.subject_kind) && (!q.subject_ref || x.subject_ref.toLowerCase() === q.subject_ref.toLowerCase()) && (!q.attribute || x.attribute === q.attribute);
+      const all = (await c.query(
+        `SELECT f.id, f.subject_kind, f.subject_ref, f.attribute, f.value, f.story_time, f.origin, f.supersedes_fact_id,
+           COALESCE((SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=f.id ORDER BY d.seq DESC LIMIT 1),'PROPOSED') AS status,
+           EXISTS (SELECT 1 FROM continuity_facts h WHERE h.supersedes_fact_id=f.id AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=h.id ORDER BY d.seq DESC LIMIT 1)='APPROVED') AS replaced
+         FROM continuity_facts f WHERE f.project_id=$1 ORDER BY f.seq`, [id])).rows.filter(match);
+      const authoritative = (await resolveAt(c, id, t)).filter(match);
+      const scenes = (await c.query("SELECT id FROM scenes WHERE project_id=$1", [id])).rows as { id: string }[];
+      const contradictions = []; for (const sc of scenes) for (const k of await openConflicts(c, sc.id)) contradictions.push({ scene_id: sc.id, ...k });
+      return {
+        story_time: t, authoritative,
+        ai_suggestions: all.filter((x) => x.status === "PROPOSED" && x.origin === "ai_proposed"),
+        unverified: all.filter((x) => x.status === "PROPOSED" && x.origin !== "ai_proposed"),
+        rejected: all.filter((x) => x.status === "REJECTED" || x.status === "WITHDRAWN"),
+        superseded: all.filter((x) => x.status === "APPROVED" && x.replaced),
+        contradictions,
+      };
     });
   });
 
