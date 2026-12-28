@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { decisionTime } from "../rights";
+import { validDecision } from "./production";
 import { evaluate, record } from "../policy";
 import { unverifiedAmong } from "../media-evidence";
 import { blackFramesOf, captionFiles, buildPlan, decoderVersion, dropDir, hashFile, PROFILE, renderFiles, RenderRefused, workDir, type Built } from "../render";
@@ -47,6 +48,8 @@ export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage)
       if (first && !rebuild) return { reuse: shape(first) };
       const e = await evaluate(c, { action: "private_render", subjectId: id, role, now: await decisionTime(c) });
       if (!e.eligible) throw new Problem(409, "NOT_READY", "This timeline cannot be rendered", "Fix the items listed, then try again.", { blockers: e.failed, policy_version: e.policy_version });
+      const authorized = await validDecision(c, id, "render_authorization", rev.id, rev.edl_hash, await decisionTime(c));
+      if (!authorized) throw new Problem(409, "NOT_AUTHORIZED", "Rendering has not been authorized for this edit", "A director or owner must authorize rendering of this exact timeline revision first.");
       let plan; try { plan = buildPlan(rev.edl, rev.duration_frames, rev.sources.map((x) => ({ asset_version_id: x.asset_version_id, mime: x.mime }))); }
       catch (err) { if (err instanceof RenderRefused) throw new Problem(422, err.code, err.message); throw err; }
       // The saved record and the stored media must still agree, and the media must still pass its checks.

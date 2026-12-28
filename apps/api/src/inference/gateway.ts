@@ -47,7 +47,7 @@ async function receipt(c: PoolClient, tenantId: string, requestId: string | null
 }
 
 // The same rights question as at submission, asked again against the inputs saved with the request. Returns the first one not cleared.
-async function unclearedInput(c: PoolClient, requestId: string): Promise<Subject | null> {
+export async function unclearedInput(c: PoolClient, requestId: string): Promise<Subject | null> {
   const now = new Date();
   const rows = (await c.query("SELECT subject_kind, subject_id FROM inference_inputs WHERE request_id=$1 ORDER BY ord", [requestId])).rows;
   for (const r of rows) { const subj: Subject = { kind: r.subject_kind, id: r.subject_id }; if (!(await isCleared(c, subj, now, null, INTERNAL))) return subj; }

@@ -99,7 +99,7 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
   it("5. twelve simulated renders are requested over HTTP for the current shot versions; a worker dies and another finishes the job", async () => {
     for (let i = 0; i < 12; i++) {
       const ver = (await owner.query("SELECT max(version_no)::int AS v FROM shot_versions WHERE shot_id=$1", [shots[i]])).rows[0].v;
-      const r = await ok(call("POST", `/v1/projects/${P}/inference`, BOSS, { kind: "text_to_video", territory: "GH", use: "internal_testing", payload: { seconds: 1, shot_id: shots[i], shot_version: ver, scene: Math.floor(i / 4) + 1, shot: i + 1 } }, A, { "idempotency-key": `t2-shot-${i}-v${ver}` }), 202);
+      const r = await ok(call("POST", `/v1/projects/${P}/inference`, BOSS, { kind: "text_to_video", territory: "GH", use: "internal_testing", shot_id: shots[i], payload: { seconds: 1, shot_id: shots[i], shot_version: ver, scene: Math.floor(i / 4) + 1, shot: i + 1 } }, A, { "idempotency-key": `t2-shot-${i}-v${ver}` }), 202);
       requests.push(r.id);
     }
     expect((await runNext(app, A, { storage: store, workerId: "doomed", stopAfterStart: true }))?.outcome).toBe("abandoned");
@@ -113,17 +113,17 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     const shotVersion = (await owner.query("SELECT payload FROM inference_requests WHERE id=$1", [requests[0]])).rows[0].payload.shot_version;
     expect(shotVersion).toBe(3);
   });
-  it("7. the twelve results are imported as media through the real upload and verification path", async () => {
+  it("7. the twelve results are imported by the server, with receipts, and repeating an import returns the same asset", async () => {
     for (const rid of requests) {
-      const row = (await owner.query("SELECT output_key, output_sha256, output_mime, output_bytes FROM inference_requests WHERE id=$1", [rid])).rows[0];
-      const bytes = await store.withLocalFile(row.output_key, async (p) => readFileSync(p));
-      expect(sha(bytes)).toBe(row.output_sha256);
-      const i = await ok(call("POST", "/v1/assets/uploads", BOSS, { mime: row.output_mime, bytes: bytes.length, sha256: row.output_sha256 }));
-      await store.putBytes(i.object_key, bytes);
-      await ok(call("POST", `/v1/assets/uploads/${i.upload_id}/complete`, BOSS));
-      assets.push((await owner.query("SELECT id FROM asset_versions WHERE sha256=$1 AND tenant_id=$2", [row.output_sha256, A])).rows[0].id);
+      const r = await ok(call("POST", `/v1/projects/${P}/inference/${rid}/import`, BOSS, {}));
+      expect(r.synthetic).toBe(true); assets.push(r.asset_version_id);
+      const again = await ok(call("POST", `/v1/projects/${P}/inference/${rid}/import`, BOSS, {}), 200);
+      expect(again.asset_version_id).toBe(r.asset_version_id); expect(again.replayed).toBe(true);
     }
     expect(new Set(assets).size).toBe(12);
+    expect((await owner.query("SELECT count(*)::int AS n FROM media_imports WHERE project_id=$1 AND synthetic", [P])).rows[0].n).toBe(12);
+    // Another company, and a request that is not finished, cannot be imported.
+    expect((await call("POST", `/v1/projects/${P}/inference/${requests[0]}/import`, OUT, {}, B)).statusCode).toBe(404);
   });
   it("8. a timeline is assembled, edited into a second revision, and compared", async () => {
     const clip = (i: number, start: number, out = 12) => ({ asset_version_id: assets[i], src_in_frame: 0, src_out_frame: out, start_frame: start });
@@ -136,6 +136,35 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     expect(t2.edl_hash).not.toBe(t1.edl_hash);
     expect((await ok(call("GET", `/v1/projects/${P}/timeline/revisions/1`, BOSS), 200)).edl_hash).toBe(t1.edl_hash); // revision 1 is still exactly what it was
     timelineRev = 2;
+  });
+  const approveAllShots = async () => { for (const sh of shots) { const v = (await owner.query("SELECT id, hash FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [sh])).rows[0];
+    await call("POST", "/v1/approvals", DIR, { subject_version_id: v.id, hash: v.hash, decision: "APPROVED", scope: "creative_review" }); } };
+  const authorizeLatest = async () => { const rev = (await owner.query("SELECT revision_no, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0];
+    return call("POST", `/v1/projects/${P}/production/render-authorizations`, DIR, { revision_no: rev.revision_no, edl_hash: rev.edl_hash }); };
+  // What a filmmaker does after changing shots: render and import the current version of each, rebuild the edit, authorize and render again.
+  const refreshFilm = async () => {
+    await approveAllShots();
+    const clips: object[] = [];
+    for (let i = 0; i < 12; i++) {
+      const cur = (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [shots[i]])).rows[0].id;
+      let imp = (await owner.query("SELECT i.asset_version_id FROM media_imports i JOIN inference_shot_bindings b ON b.request_id=i.request_id WHERE b.shot_id=$1 AND b.shot_version_id=$2 LIMIT 1", [shots[i], cur])).rows[0];
+      if (!imp) {
+        const r = await ok(call("POST", `/v1/projects/${P}/inference`, BOSS, { kind: "text_to_video", territory: "GH", use: "internal_testing", shot_id: shots[i], payload: { seconds: 1, shot: i + 1, version: cur } }, A, { "idempotency-key": `t2-refresh-${i}-${cur}` }), 202);
+        for (let k = 0; k < 50; k++) { const w = await runNext(app, A, { storage: store, workerId: `rf-${k % 2}` }); if (!w || w.outcome === "no_capacity") break; }
+        const im = await ok(call("POST", `/v1/projects/${P}/inference/${r.id}/import`, BOSS, {}));
+        imp = { asset_version_id: im.asset_version_id };
+      }
+      clips.push({ asset_version_id: imp.asset_version_id, src_in_frame: 0, src_out_frame: 12, start_frame: i * 12 });
+    }
+    const base = (await owner.query("SELECT max(revision_no)::int AS n FROM timeline_revisions WHERE project_id=$1", [P])).rows[0].n;
+    const t = await ok(call("POST", `/v1/projects/${P}/timeline/revisions`, EDITOR, { base_revision: base, width: 64, height: 36, tracks: [{ kind: "video", name: "V1", items: clips }] }));
+    await ok(authorizeLatest());
+    const r = await ok(call("POST", `/v1/projects/${P}/timeline/revisions/${t.revision_no}/renders`, BOSS, {}), 201);
+    return { render: r.id as string, sha: (await owner.query("SELECT output_sha256 FROM renders WHERE id=$1", [r.id])).rows[0].output_sha256 as string, revision_no: t.revision_no as number, edl_hash: t.edl_hash as string };
+  };
+  it("9a. rendering is refused until a director authorizes the exact edit", async () => {
+    const no = await call("POST", `/v1/projects/${P}/timeline/revisions/${timelineRev}/renders`, BOSS, {}); expect(no.statusCode).toBe(409); expect(no.json().code).toBe("NOT_AUTHORIZED");
+    await approveAllShots(); await ok(authorizeLatest());
   });
   it("9. the edited timeline renders to a playable film of the edited length, and the same edit is not rendered twice", async () => {
     const r = await ok(call("POST", `/v1/projects/${P}/timeline/revisions/${timelineRev}/renders`, BOSS, {}), 201).catch(async () => ok(call("POST", `/v1/projects/${P}/timeline/revisions/${timelineRev}/renders`, BOSS, {}), 200));
@@ -168,10 +197,12 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     const board = (await ok(call("GET", `/v1/projects/${P}/production`, BOSS), 200)) as { stages: { id: string; done: boolean; blocked_by: string[] }[] };
     expect(board.stages).toHaveLength(19);
     const done = (id: string) => board.stages.find((x) => x.id === id)!.done;
-    for (const id of ["brief", "screenplay", "scene_breakdown", "character_dna", "shot_planning", "human_approval", "preview_render", "preview_review", "hero_render", "continuity_inspection", "scene_assembly", "post_production"]) expect(done(id), id).toBe(true);
+    for (const id of ["brief", "screenplay", "scene_breakdown", "character_dna", "shot_planning", "human_approval", "hero_render", "continuity_inspection", "scene_assembly", "post_production"]) expect(done(id), id).toBe(true);
+    expect(done("preview_render")).toBe(false); // shot 1 was revised after its render: the old render is not the current shot
+    expect(done("preview_review")).toBe(false);
     expect(done("final_authorization")).toBe(false); // a saved timeline is not an authorization
     expect(done("final_review")).toBe(false); // eleven shots still have no approval
-    expect(done("export_authorization")).toBe(false);
+    expect(done("export_authorization")).toBe(false);  // not exported yet at this point
     expect((await call("GET", `/v1/projects/${P}/production`, OUT, undefined, B)).statusCode).toBe(404);
     const empty = (await ok(call("POST", "/v1/projects", BOSS, { brief: "empty" }))).id;
     const fresh = (await ok(call("GET", `/v1/projects/${empty}/production`, BOSS), 200)) as { stages: { id: string; done: boolean }[] };
@@ -180,10 +211,13 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
   it("13. CM-005: authorization and film approval are real decisions, bound to exact hashes, and fall when their basis changes", async () => {
     const rev = (await owner.query("SELECT revision_no, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0];
     const auth = (body: object, who = DIR) => call("POST", `/v1/projects/${P}/production/render-authorizations`, who, body);
-    // CM-R20: eleven shots are unapproved, so nothing can be authorized.
+    // Shot 1 was revised after the authorization in step 9a, so that authorization is stale and the board says so.
+    const board0 = async () => ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json() as { stages: { id: string; done: boolean }[] }).stages;
+    expect(board0().then((x) => x.find((y) => y.id === "final_authorization")!.done)).resolves.toBe(false);
+    // CM-R20: a new shot version with no approval blocks authorization.
+    await ok(call("POST", `/v1/shots/${shots[5]}/versions`, BOSS, { base_version: 1, duration_frames: 24, instructions: "pending" }));
     const early = await auth({ revision_no: rev.revision_no, edl_hash: rev.edl_hash }); expect(early.statusCode).toBe(409); expect(early.json().code).toBe("SHOTS_NOT_APPROVED");
-    for (const sh of shots) { const v = (await owner.query("SELECT id, hash FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [sh])).rows[0];
-      if ((await call("POST", "/v1/approvals", DIR, { subject_version_id: v.id, hash: v.hash, decision: "APPROVED", scope: "creative_review" })).statusCode !== 201) { /* already approved */ } }
+    await approveAllShots();
     expect((await auth({ revision_no: rev.revision_no, edl_hash: "0".repeat(64) })).statusCode).toBe(409);            // wrong hash
     expect((await auth({ revision_no: rev.revision_no, edl_hash: rev.edl_hash }, EDITOR)).statusCode).toBe(403);       // editors cannot authorize
     const granted = await ok(auth({ revision_no: rev.revision_no, edl_hash: rev.edl_hash }));
@@ -191,9 +225,13 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     const doneOf = async (id: string) => (await board()).find((x) => x.id === id)!.done;
     expect(await doneOf("final_authorization")).toBe(true);
     // CM-R21: approving needs the exact finished film.
-    const render = (await owner.query("SELECT id, output_sha256 FROM renders WHERE project_id=$1 AND status='succeeded' ORDER BY created_at DESC LIMIT 1", [P])).rows[0];
-    expect(await doneOf("final_review")).toBe(false);
     const film = (body: object) => call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, body);
+    const old = (await owner.query("SELECT id, output_sha256 FROM renders WHERE project_id=$1 AND status='succeeded' ORDER BY created_at DESC LIMIT 1", [P])).rows[0];
+    const stale = await film({ render_id: old.id, sha256: old.output_sha256 }); expect(stale.statusCode).toBe(409); expect(stale.json().code).toBe("STALE_FILM"); // made before the shot revisions
+    expect(await doneOf("final_review")).toBe(false);
+    // The old film also uses old renders of revised shots: it is refused for that reason even apart from its date.
+    const rf = await refreshFilm();
+    const render = { id: rf.render, output_sha256: rf.sha }; Object.assign(rev, { revision_no: rf.revision_no, edl_hash: rf.edl_hash });
     expect((await film({ render_id: render.id, sha256: "f".repeat(64) })).statusCode).toBe(409);
     const fa = await ok(film({ render_id: render.id, sha256: render.output_sha256 }));
     expect(await doneOf("final_review")).toBe(true);
@@ -212,10 +250,16 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     await ok(call("POST", `/v1/shots/${shots[3]}/versions`, BOSS, { base_version: 1, duration_frames: 24, instructions: "Re-framed" }));
     expect(await doneOf("final_review")).toBe(false);
     expect(await doneOf("human_approval")).toBe(true);
-    // A shot approval that lapsed is not an approval.
+    // CM-R24: approving the revised shot does NOT bring the old film approval back; the film must be authorized, rendered and approved again.
     const v = (await owner.query("SELECT id, hash FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [shots[3]])).rows[0];
     await ok(call("POST", "/v1/approvals", DIR, { subject_version_id: v.id, hash: v.hash, decision: "APPROVED", expires_at: new Date(Date.now() + 3600_000).toISOString() }));
+    expect(await doneOf("final_review")).toBe(false);
+    expect(await doneOf("final_authorization")).toBe(false);
+    const oldFilm = await film({ render_id: render.id, sha256: render.output_sha256 }); expect(oldFilm.statusCode).toBe(409); expect(oldFilm.json().code).toBe("STALE_FILM");
+    const rf2 = await refreshFilm();
+    await ok(film({ render_id: rf2.render, sha256: rf2.sha }));
     expect(await doneOf("final_review")).toBe(true);
+    // A shot approval that lapsed is not an approval.
     await owner.query("ALTER TABLE approvals DISABLE TRIGGER USER"); await owner.query("UPDATE approvals SET expires_at = now() - interval '1 minute' WHERE subject_version_id=$1", [v.id]); await owner.query("ALTER TABLE approvals ENABLE TRIGGER USER");
     expect(await doneOf("final_review")).toBe(false);
     void granted;
@@ -229,5 +273,37 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     expect(await st()).toBe(false);                                   // an AI draft with no review
     await ok(call("POST", `/v1/projects/${p2}/screenplay/review`, BOSS, {}), 200);
     expect(await st()).toBe(true);
+  });
+  it("15. CM-005: private export, download, revocation, and blocking when rights are revoked after delivery", async () => {
+    const rev = (await owner.query("SELECT revision_no FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0].revision_no;
+    // The last shot approval lapsed in step 13: the export cannot be made until the shots are approved and the film approved again.
+    const lapsed = (await owner.query("SELECT id FROM production_decisions WHERE project_id=$1 AND kind='film_approval' ORDER BY created_at DESC LIMIT 1", [P])).rows[0].id;
+    const early = await call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: lapsed }); expect(early.statusCode).toBe(409);
+    const rf = await refreshFilm();
+    const fa = (await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }))).id as string;
+    void rev;
+    const noEditor = await call("POST", `/v1/projects/${P}/production/exports`, EDITOR, { film_approval_id: fa }); expect(noEditor.statusCode).toBe(403);
+    const ex = await ok(call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: fa }));
+    expect(ex.private).toBe(true); expect(ex.synthetic).toBe(true);
+    expect((await ok(call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: fa }), 200)).replayed).toBe(true); // no second export
+    const dl = await ok(call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, DIR), 200);
+    const filmRow = (await owner.query("SELECT output_key FROM renders WHERE id=$1", [rf.render])).rows[0];
+    const played = await store.withLocalFile(filmRow.output_key, (p) => verifyMedia(p, "video/mp4")); expect(played.ok).toBe(true);   // the exported file decodes as video
+    expect(((await call("GET", `/v1/projects/${P}/production`, BOSS)).json().stages as { id: string; done: boolean }[]).find((x) => x.id === "export_authorization")!.done).toBe(true);
+    expect(dl.label).toMatch(/SYNTHETIC/); expect(dl.expires_in).toBeLessThanOrEqual(300);
+    expect((await call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, EDITOR)).statusCode).toBe(403);
+    expect((await call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, OUT, undefined, B)).statusCode).toBe(404);
+    // Rights are granted to a source clip and then revoked: the download is refused.
+    const src = (await owner.query("SELECT sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0].sources[0].asset_version_id;
+    const g = await ok(call("POST", "/v1/rights", BOSS, { subject: { kind: "asset_version", id: src }, source: "licence", purposes: ["internal_review"] }));
+    expect((await call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, DIR)).statusCode).toBe(200);
+    const rv = await call("POST", `/v1/rights/${g.id}/revoke`, BOSS, { reason: "licence withdrawn" });
+    if (rv.statusCode === 200 || rv.statusCode === 201) { const blocked = await call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, DIR); expect(blocked.statusCode).toBe(409); expect(blocked.json().code).toBe("RIGHTS_NOT_CLEARED"); }
+    // Revoking the export ends access.
+    await ok(call("POST", `/v1/production/decisions/${ex.id}/revoke`, DIR, { reason: "withdrawn" }), 200);
+    expect((await call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, DIR)).statusCode).toBe(409);
+    // The audit rows cannot be changed or removed, even by the table owner.
+    await expect(owner.query("UPDATE production_decisions SET role='owner'")).rejects.toThrow(/PRODUCTION_DECISION_IMMUTABLE/);
+    await expect(owner.query("DELETE FROM media_imports")).rejects.toThrow(/PRODUCTION_DECISION_IMMUTABLE/);
   });
 });

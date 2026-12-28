@@ -27,7 +27,7 @@ export const STAGES: readonly Stage[] = [
   S(16, "scene_assembly", "Scene assembly", ["owner", "director", "editor"], ["continuity_inspection"], "A timeline that covers the scenes", ["post_production"], "The latest timeline has at least one clip."),
   S(17, "post_production", "Post-production", ["owner", "director", "editor"], ["scene_assembly"], "An edited timeline revision", ["final_review"], "More than one timeline revision, or a render of the latest revision.", true),
   S(18, "final_review", "Final review", ["owner", "director"], ["post_production"], "An approval of the exact finished film", ["export_authorization"], "A person with authority approved the checksum of a succeeded render of the latest timeline, unexpired and unrevoked, and every current shot version is still approved."),
-  S(19, "export_authorization", "Export authorization", ["owner", "director"], ["final_review"], "A policy decision for private export", [], "Not built: no export route exists yet, so this stage never reports done."),
+  S(19, "export_authorization", "Export authorization", ["owner", "director"], ["final_review"], "A private export of the approved film", [], "A person with authority exported the approved film privately; the export is unrevoked and the film approval behind it is still valid."),
 ];
 
 export type StageState = { id: StageId; n: number; title: string; owner: Role[]; output: string; criteria: string; done: boolean; blocked_by: StageId[]; note?: string };
@@ -54,8 +54,15 @@ export async function productionStatus(c: PoolClient, projectId: string): Promis
   const currentShotVersions = `SELECT av.id, av.hash FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id JOIN artifact_versions av ON av.logical_id=sh.id AND av.version_no=(SELECT max(version_no) FROM artifact_versions WHERE logical_id=sh.id) WHERE sc.project_id=$1`;
   const approved = await q(`WITH cur AS (${currentShotVersions}) SELECT count(*) n FROM cur WHERE EXISTS (SELECT 1 FROM approvals a WHERE a.subject_version_id=cur.id AND a.decision='APPROVED' AND a.hash=cur.hash AND (a.expires_at IS NULL OR a.expires_at > now()) AND NOT EXISTS (SELECT 1 FROM approval_events e WHERE e.approval_id=a.id))`);
   const unapprovedShots = shots - approved;
-  const rendered = await q("SELECT count(DISTINCT payload->>'shot_id') n FROM inference_requests WHERE project_id=$1 AND status='succeeded' AND mode='simulation' AND payload ? 'shot_id'");
-  const imported = await q("SELECT count(DISTINCT r.id) n FROM inference_requests r JOIN asset_versions a ON a.sha256=r.output_sha256 AND a.tenant_id=r.tenant_id JOIN media_verifications m ON m.asset_version_id=a.id AND m.status='verified' WHERE r.project_id=$1 AND r.status='succeeded'");
+  // A shot is rendered only when a succeeded simulated request bound by the server to that shot's CURRENT version exists.
+  const rendered = await q(`SELECT count(*) n FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id WHERE sc.project_id=$1 AND EXISTS (
+      SELECT 1 FROM inference_shot_bindings b JOIN inference_requests r ON r.id=b.request_id AND r.tenant_id=b.tenant_id
+       WHERE b.shot_id=sh.id AND r.status='succeeded' AND r.mode='simulation'
+         AND b.shot_version_id=(SELECT id FROM artifact_versions WHERE logical_id=sh.id ORDER BY version_no DESC LIMIT 1))`);
+  // Imported means a recorded server-side import receipt for a render of the current shot version, whose media is still verified.
+  const imported = await q(`SELECT count(DISTINCT b.shot_id) n FROM media_imports i JOIN inference_shot_bindings b ON b.request_id=i.request_id AND b.tenant_id=i.tenant_id
+      JOIN media_verifications m ON m.asset_version_id=i.asset_version_id AND m.status='verified'
+     WHERE i.project_id=$1 AND b.shot_version_id=(SELECT id FROM artifact_versions WHERE logical_id=b.shot_id ORDER BY version_no DESC LIMIT 1)`);
   const tl = await q("SELECT count(*) n FROM timeline_revisions WHERE project_id=$1");
   const tlClips = await q("SELECT coalesce(max(jsonb_array_length(coalesce(edl->'tracks'->0->'items','[]'::jsonb))),0) n FROM timeline_revisions WHERE project_id=$1 AND revision_no=(SELECT max(revision_no) FROM timeline_revisions WHERE project_id=$1)");
   const renderLatest = await q("SELECT count(*) n FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE t.project_id=$1 AND r.status='succeeded' AND t.revision_no=(SELECT max(revision_no) FROM timeline_revisions WHERE project_id=$1)");
@@ -70,16 +77,18 @@ export async function productionStatus(c: PoolClient, projectId: string): Promis
   const filmRow = latest ? (await c.query("SELECT id, output_sha256 FROM renders WHERE timeline_revision_id=$1 AND status='succeeded' AND output_sha256 IS NOT NULL ORDER BY created_at DESC", [latest.id])).rows as { id: string; output_sha256: string }[] : [];
   let filmApproved = false;
   for (const f of filmRow) if (await validDecision(c, projectId, "film_approval", f.id, f.output_sha256, now)) filmApproved = true;
+  let exported = false;
+  for (const f of filmRow) if (await validDecision(c, projectId, "private_export", f.id, f.output_sha256, now)) exported = true;
   const done: Record<StageId, boolean> = {
     brief: brief > 0, screenplay: rev > 0, script_review: rev > 0 && unreviewed === 0, historical_review: histFacts === 0 || histOpen === 0, scene_breakdown: scenes > 0 && untimed === 0,
     character_dna: chars > 0 && unapprovedChars === 0, locations: locFacts > 0, shot_planning: shots > 0 && scenesWithoutShots === 0, storyboard: specs > 0, human_approval: approved > 0,
     preview_render: shots > 0 && rendered >= shots, preview_review: imported > 0 && imported >= shots, final_authorization: authorized, hero_render: renderAny > 0, continuity_inspection: conflicts === 0 && scenes > 0,
-    scene_assembly: tlClips > 0, post_production: tl > 1 || renderLatest > 0, final_review: filmApproved && shots > 0 && unapprovedShots === 0, export_authorization: false,
+    scene_assembly: tlClips > 0, post_production: tl > 1 || renderLatest > 0, final_review: filmApproved && shots > 0 && unapprovedShots === 0, export_authorization: exported && filmApproved,
   };
   const byId = new Map(STAGES.map((s) => [s.id, s]));
   const stages = STAGES.map((s) => {
     const blocked_by = s.needs.filter((n) => !done[n] && !byId.get(n)!.optional);
-    return { id: s.id, n: s.n, title: s.title, owner: s.owner, output: s.output, criteria: s.criteria, done: done[s.id], blocked_by, ...(s.id === "export_authorization" ? { note: "Not built." } : {}) };
+    return { id: s.id, n: s.n, title: s.title, owner: s.owner, output: s.output, criteria: s.criteria, done: done[s.id], blocked_by };
   });
   return { stages, next: stages.filter((s) => !s.done && !s.blocked_by.length).map((s) => s.id) };
 }

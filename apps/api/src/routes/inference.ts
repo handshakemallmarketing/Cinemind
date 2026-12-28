@@ -40,9 +40,19 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
     const inputs = Array.isArray(b.inputs) ? (b.inputs as { kind: "asset_version" | "actor"; id: string }[]).filter((x) => x && (x.kind === "asset_version" || x.kind === "actor") && isUuid(x.id)) : [];
     if (Array.isArray(b.inputs) && inputs.length !== b.inputs.length) throw new Problem(422, "INVALID", "An input must name an asset version or an actor by id");
     await withTenant(ctx.pool, s.tenantId, (c) => project(req, c, s, id));
+    // The shot a render is for is named at the top of the request and checked here; a shot id inside the payload proves nothing.
+    if (b.shot_id !== undefined && !isUuid(b.shot_id)) throw new Problem(422, "INVALID", "shot_id must be a shot id");
+    if (b.shot_id) {
+      const ok = await withTenant(ctx.pool, s.tenantId, async (c) => (await c.query("SELECT 1 FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id WHERE sh.id=$1 AND sc.project_id=$2", [b.shot_id, id])).rowCount);
+      if (!ok) throw new Problem(404, "NOT_FOUND", "That shot is not in this project");
+    }
     try {
       const r = await routeAndSubmit(ctx.pool, { tenantId: s.tenantId, principalId: s.principalId, projectId: id, kind: b.kind as Kind, role: b.role as never, quality: b.quality as never,
         mode: typeof b.mode === "string" ? b.mode : "simulation", territory: b.territory, use: b.use as never, idempotencyKey: key, payload, inputs });
+      if (b.shot_id) await withTenant(ctx.pool, s.tenantId, async (c) => {
+        const cur = (await c.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [b.shot_id])).rows[0];
+        if (cur) await c.query("INSERT INTO inference_shot_bindings(tenant_id, request_id, project_id, shot_id, shot_version_id, bound_by) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", [s.tenantId, r.accepted.id, id, b.shot_id, cur.id, s.principalId]);
+      });
       reply.code(r.accepted.replayed ? 200 : 202);
       return { id: r.accepted.id, status: r.accepted.status, replayed: r.accepted.replayed, estimate_micros: r.accepted.estimateMicros, simulated: true,
         model: { checkpoint_id: r.decision.chosen.checkpointId, family: r.decision.chosen.family, role: r.decision.chosen.role }, considered: r.decision.considered };

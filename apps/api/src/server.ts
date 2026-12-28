@@ -84,7 +84,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerAccess(app, ctx);
   registerAuth(app, ctx);
   registerContinuity(app, ctx);
-  registerProduction(app, ctx);
+  registerProduction(app, ctx, opts.storage);
   registerScreenplay(app, ctx);
   registerDrafting(app, ctx);
   registerSuggesting(app, ctx);

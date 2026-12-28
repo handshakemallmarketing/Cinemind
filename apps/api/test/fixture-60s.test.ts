@@ -92,6 +92,10 @@ describe("the 60-second placeholder pilot fixture", { timeout: 300_000 }, () => 
   });
 
   it("renders the minute privately and the film passes its technical checks", async () => {
+    // A director approves the current version of every shot before authorizing the render.
+    for (const v of (await owner.query("SELECT av.id, av.hash FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id JOIN artifact_versions av ON av.logical_id=sh.id AND av.version_no=(SELECT max(version_no) FROM artifact_versions WHERE logical_id=sh.id) WHERE sc.project_id=$1", [P])).rows) await call("POST", "/v1/approvals", { subject_version_id: v.id, hash: v.hash, decision: "APPROVED" });
+    const h = (await owner.query("SELECT edl_hash FROM timeline_revisions WHERE project_id=$1 AND revision_no=$2", [P, revision])).rows[0].edl_hash;
+    expect((await call("POST", `/v1/projects/${P}/production/render-authorizations`, { revision_no: revision, edl_hash: h })).json()).toMatchObject({ id: expect.any(String) });
     const r = await call("POST", `/v1/projects/${P}/timeline/revisions/${revision}/renders`, {});
     expect(r.statusCode, JSON.stringify(r.json())).toBe(201);
     render = r.json();
