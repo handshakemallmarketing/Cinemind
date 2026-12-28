@@ -5,6 +5,7 @@ import type { Storage } from "../storage";
 import { verifyWorkerCall, recordAttestation, WorkerAuthRefused, type Keys, type Scope } from "../inference/worker-auth";
 import { heartbeat } from "../inference/gateway";
 import { verifyAccessAssertion, AccessRefused, type AccessConfig } from "../inference/access-verify";
+import { verifyOrigin, OriginRefused, ORIGIN_HEADER, type OriginConfig } from "../inference/origin-guard";
 import * as jobs from "../inference/worker-jobs";
 
 // CM-008/CM-009: the only door a worker outside the private network uses. It exists only when CM_WORKER_API=1 and a signing key is set; otherwise these
@@ -16,8 +17,12 @@ import * as jobs from "../inference/worker-jobs";
 const isSeq = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
 const NO = () => new Problem(401, "WORKER_NOT_ACCEPTED", "The worker was not accepted.");
 
-export function registerWorkerApi(app: FastifyInstance, ctx: Ctx, keys: Keys | null, o: { requireAttestation?: boolean; storage?: Storage; access?: AccessConfig | null; requireAccess?: boolean } = {}) {
+export function registerWorkerApi(app: FastifyInstance, ctx: Ctx, keys: Keys | null, o: { requireAttestation?: boolean; storage?: Storage; access?: AccessConfig | null; requireAccess?: boolean; origin?: OriginConfig | null; requireOrigin?: boolean } = {}) {
   const call = async (req: FastifyRequest, scope: Scope, extra: { requireAttestation?: boolean } = {}) => {
+    if (o.requireOrigin) {
+      try { verifyOrigin(o.origin ?? null, req.headers[ORIGIN_HEADER]); }
+      catch (e) { if (e instanceof OriginRefused) { req.log.warn({ reason: e.reason }, "worker call that did not come through the front door"); throw NO(); } throw e; }
+    }
     if (o.requireAccess) {
       try { if (!o.access) throw new AccessRefused("MISSING"); verifyAccessAssertion(o.access, req.headers["cf-access-jwt-assertion"]); }
       catch (e) { if (e instanceof AccessRefused) { req.log.warn({ reason: e.reason }, "worker call without valid Access assertion"); throw NO(); } throw e; }
