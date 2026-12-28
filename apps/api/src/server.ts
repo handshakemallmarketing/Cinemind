@@ -26,6 +26,7 @@ import { registerTimeline } from "./routes/timeline";
 import { registerMediaLibrary } from "./routes/media-library";
 import { registerBoard } from "./routes/board";
 import { registerRender } from "./routes/render";
+import { registerInference } from "./routes/inference";
 import { registerAuth } from "./routes/auth";
 import { registerRightsConsent } from "./routes/rights-consent";
 import { rememberSession } from "./auth";
@@ -93,6 +94,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   registerBoard(app, ctx);
   if (opts.storage) registerAssets(app, ctx, opts.storage);
   if (opts.storage) registerRender(app, ctx, opts.storage);
+  if (opts.storage) registerInference(app, ctx, opts.storage);
   await app.ready();
   // `idle` lets a test wait until every background run has finished.
   const withIdle: Server = Object.assign(app, { idle: (): Promise<void> => runner?.idle() ?? Promise.resolve() });
