@@ -12,13 +12,14 @@ import { runNext, recoverLost } from "../src/inference/gateway";
 import { verifyMedia } from "../src/media";
 import { assetVersion } from "./helpers-cast";
 import { manifestOf } from "./dna-fixture";
+import { withTenant } from "../../../packages/db/src/withTenant";
 import { DNA_SCHEMA_V2 } from "../src/dna-schema";
 
 // CM-TEST-002, "The Cartographer's Lantern": one synthetic film made through the studio's own routes: characters with Character DNA 2.0,
 // Film Memory, scenes and shots with versioned revisions, simulated renders through the inference gateway and a worker that dies, the
 // outputs imported as media through the real upload and verification path, an editable timeline, a render of that timeline, and approvals.
 // Every picture is a labelled test pattern; no model ran and nothing was spent.
-const store = new FsStorage(mkdtempSync(join(tmpdir(), "cm-test-002-")));
+const store = new FsStorage(mkdtempSync(join(tmpdir(), "cm-test-003-")));
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string, P: string;
 const BOSS = "00000000-0000-0000-0000-0000000000a1", DIR = "00000000-0000-0000-0000-0000000000a3", EDITOR = "00000000-0000-0000-0000-0000000000a2", OUT = "00000000-0000-0000-0000-0000000000b1";
 const as = (t: string, p: string) => ({ authorization: `Bearer test:${t}:${p}` });
@@ -48,7 +49,7 @@ beforeAll(async () => {
 }, 90000);
 afterAll(async () => { await srv?.close(); await owner?.end(); await app?.end(); });
 
-describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workflow", { timeout: 300_000 }, () => {
+describe("CM-TEST-003: the Cartographer's Lantern, whole production and recovery, made through the studio workflow", { timeout: 300_000 }, () => {
   it("1. two synthetic characters carry Character DNA 2.0 and keep one identity", async () => {
     for (const name of ["Ines", "Tomas"]) {
       const actor = (await ok(call("POST", "/v1/actors", BOSS, { identity_type: "synthetic", name: `Synthetic ${name}` }))).id;
@@ -305,5 +306,69 @@ describe("CM-TEST-002: the Cartographer's Lantern, made through the studio workf
     // The audit rows cannot be changed or removed, even by the table owner.
     await expect(owner.query("UPDATE production_decisions SET role='owner'")).rejects.toThrow(/PRODUCTION_DECISION_IMMUTABLE/);
     await expect(owner.query("DELETE FROM media_imports")).rejects.toThrow(/PRODUCTION_DECISION_IMMUTABLE/);
+  });
+  it("16. CM-005-R1: the database refuses decisions that skip the chain, and a decision falls when what it depended on is withdrawn, with no timestamp involved", async () => {
+    const rf = await refreshFilm();
+    // Step 15 withdrew the rights on one source clip; that clearance is renewed here, which is what a person would have to do.
+    const renewed = (await owner.query("SELECT sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0].sources[0].asset_version_id;
+    await ok(call("POST", "/v1/rights", BOSS, { subject: { kind: "asset_version", id: renewed }, source: "licence", purposes: ["internal_review"] }));
+    const insert = (who: string, kind: string, subject: string, hash: string, role: string) => withTenant(app, A, (c) => c.query(
+      "INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role) VALUES ($1,$2,$3,$4,$5,$6,$7)", [A, P, kind, subject, hash, who, role]));
+    // Authorization exists (refreshFilm made it). A forged hash, a non-director and a skipped authorization are all refused by the database itself.
+    await expect(insert(DIR, "film_approval", rf.render, "a".repeat(64), "director")).rejects.toThrow(/DECISION_SUBJECT_INVALID/);
+    await expect(insert(EDITOR, "film_approval", rf.render, rf.sha, "editor")).rejects.toThrow(/DECISION_NOT_AUTHORIZED/);
+    await expect(insert(EDITOR, "film_approval", rf.render, rf.sha, "director")).rejects.toThrow(/DECISION_NOT_AUTHORIZED/);   // a role the person does not hold
+    await expect(insert(OUT, "film_approval", rf.render, rf.sha, "owner")).rejects.toThrow();                                   // a person from another company
+    const authId = (await owner.query("SELECT id FROM production_decisions WHERE project_id=$1 AND kind='render_authorization' ORDER BY created_at DESC LIMIT 1", [P])).rows[0].id;
+    await ok(call("POST", `/v1/production/decisions/${authId}/revoke`, DIR, { reason: "test" }), 200);
+    await expect(insert(DIR, "film_approval", rf.render, rf.sha, "director")).rejects.toThrow(/DECISION_CHAIN_BROKEN/);        // authorization withdrawn
+    await expect(insert(DIR, "private_export", rf.render, rf.sha, "director")).rejects.toThrow(/DECISION_CHAIN_BROKEN/);        // never approved
+    // Chain restored through the routes, then approve and export.
+    await ok(call("POST", `/v1/projects/${P}/production/render-authorizations`, DIR, { revision_no: rf.revision_no, edl_hash: rf.edl_hash }));
+    const fa = await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }));
+    const stage = async (id: string) => ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json().stages as { id: string; done: boolean }[]).find((x) => x.id === id)!.done;
+    expect(await stage("final_review")).toBe(true);
+    // Withdraw one shot approval with an approval event (nothing is created later than the decision, so no timestamp rule can catch it).
+    const ap = (await owner.query("SELECT a.id FROM approvals a JOIN artifact_versions av ON av.id=a.subject_version_id WHERE av.logical_id=$1 AND a.decision='APPROVED' ORDER BY a.created_at DESC LIMIT 1", [shots[0]])).rows[0].id;
+    await owner.query("INSERT INTO approval_events(tenant_id, approval_id, kind, reason) VALUES ($1,$2,'REVOKED','withdrawn in test')", [A, ap]);
+    expect(await stage("final_review")).toBe(false);
+    expect((await call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: fa.id })).statusCode).toBe(409);
+    await owner.query("DELETE FROM approval_events WHERE approval_id=$1", [ap]).catch(() => undefined);
+  });
+  it("17. CM-TEST-003: after recovery from a database interruption and a rights lapse, the film is approved and exported again and all 19 stages are done", async () => {
+    // Stages 7 and 9: an approved location fact, and a compiled specification for a shot (context frozen, reviewed, then compiled).
+    const loc = await ok(call("POST", `/v1/projects/${P}/continuity/facts`, BOSS, { subject_kind: "location", subject_ref: "lighthouse", attribute: "environment", value: "salt-streaked lamp room at dusk", story_time: 30, origin: "human_authored" }));
+    await ok(call("POST", `/v1/continuity/facts/${loc.id}/decisions`, BOSS, { decision: "APPROVED", reason: "location bible" }));
+    const sv = (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [shots[0]])).rows[0].id;
+    await ok(call("POST", `/v1/projects/${P}/scripts`, BOSS, { content: "The Cartographer's Lantern (synthetic): Ines and Tomas light the old lighthouse.", base_revision: 0 }));
+    const other = (await call("GET", `/v1/projects/${P}`, BOSS)).json().script.version_id as string;
+    const sh = (await call("GET", `/v1/projects/${P}/scripts`, BOSS)).json() as { hash: string }[];
+    await ok(call("POST", "/v1/approvals", DIR, { subject_version_id: other, hash: sh[sh.length - 1]!.hash, decision: "APPROVED" }));
+    const ctx = await ok(call("POST", `/v1/shots/${shots[0]}/production-contexts`, BOSS, { shot_version_id: sv, input_version_ids: [other], base_revision: 0 }));
+    await ok(call("POST", `/v1/production-contexts/${ctx.id}/approvals`, DIR, { scope: "creative_review", decision: "APPROVED", context_hash: ctx.context_hash }));
+    const tree = (await call("GET", `/v1/projects/${P}/screenplay`, BOSS)).json().scenes[0];
+    await ok(call("POST", `/v1/shots/${shots[0]}/specs`, BOSS, { context_id: ctx.id, base_revision: 0, narrative_purpose: "Ines finds the lantern", beat_element_id: tree.beats[0].id, dialogue_element_ids: [], character_ids: [], framing: { shot_size: "close_up", angle: "eye_level", movement: "static" } }));
+    // The shot approval withdrawn in step 16 is approved again, a new authorization and film are made, and the film is approved.
+    const rf = await refreshFilm();
+    const fa = await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }));
+    // Interrupt the database: every connection the application holds is terminated. The next calls must work again without help.
+    await owner.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'cinemind_app' AND pid <> pg_backend_pid()");
+    let board: { id: string; done: boolean }[] = [];
+    for (let k = 0; k < 5 && !board.length; k++) { const r = await call("GET", `/v1/projects/${P}/production`, BOSS); if (r.statusCode === 200) board = r.json().stages; }
+    expect(board.length, "the studio did not recover after the database connections were cut").toBe(19);
+    expect(board.find((x) => x.id === "final_review")!.done).toBe(true);
+    // The old export was revoked in step 15 and one export per film is allowed, so export the new approved film.
+    const ex = await ok(call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: fa.id }));
+    const dl = await ok(call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, DIR), 200);
+    expect(dl.sha256).toBe(rf.sha);
+    const key = (await owner.query("SELECT output_key FROM renders WHERE id=$1", [rf.render])).rows[0].output_key;
+    const bytes = await store.withLocalFile(key, async (p) => readFileSync(p));
+    expect(sha(bytes as Buffer)).toBe(rf.sha);                                                    // the exported file is the approved file, byte for byte
+    expect((await store.withLocalFile(key, (p) => verifyMedia(p, "video/mp4"))).ok).toBe(true);  // and it plays
+    const final = ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json().stages as { id: string; done: boolean; name?: string }[]);
+    expect(final.filter((x) => !x.done).map((x) => x.id), "stages not done at the end").toEqual([]);
+    // Receipts: every decision behind this film is recorded, immutable and tied to a manifest.
+    const rec = (await owner.query("SELECT kind, manifest_hash FROM production_decisions WHERE project_id=$1 AND id IN ($2,$3) ORDER BY kind", [P, fa.id, ex.id])).rows;
+    expect(rec.map((x) => x.kind)).toEqual(["film_approval", "private_export"]); expect(rec.every((x) => /^[0-9a-f]{64}$/.test(x.manifest_hash))).toBe(true);
   });
 });

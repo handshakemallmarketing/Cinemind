@@ -200,5 +200,6 @@ export async function validDecision(c: PoolClient, project: string, kind: string
        AND (d.expires_at IS NULL OR d.expires_at > $5)
        AND d.created_at >= COALESCE((SELECT max(av.created_at) FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id JOIN artifact_versions av ON av.logical_id=sh.id WHERE sc.project_id=d.project_id), '-infinity'::timestamptz)
        AND d.created_at >= COALESCE((SELECT max(a.created_at) FROM approvals a JOIN artifact_versions av ON av.id=a.subject_version_id JOIN shots sh ON sh.id=av.logical_id JOIN scenes sc ON sc.id=sh.scene_id WHERE sc.project_id=d.project_id AND a.decision <> 'APPROVED'), '-infinity'::timestamptz)
-       AND NOT EXISTS (SELECT 1 FROM production_decision_revocations r WHERE r.decision_id=d.id) LIMIT 1`, [project, kind, subjectId, hash, now])).rows[0];
+       AND NOT EXISTS (SELECT 1 FROM production_decision_revocations r WHERE r.decision_id=d.id)
+       AND d.manifest_hash = encode(sha256(convert_to(production_manifest(d.project_id, d.kind, d.subject_id, d.subject_hash, $5::timestamptz)::text, 'UTF8')), 'hex') LIMIT 1`, [project, kind, subjectId, hash, now])).rows[0];
 }
