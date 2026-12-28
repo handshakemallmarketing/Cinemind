@@ -52,6 +52,7 @@ const queue = async (o: Partial<Submission> = {}) => (await submit(app, base(o))
 beforeAll(async () => {
   ({ owner, app } = await freshDb());
   app.on("error", () => undefined);
+  app.on("connect", (c) => { c.on("error", () => undefined); });   // the connection-loss test cuts live connections; a cut one must not surface as an unrelated crash
   A = (await owner.query("INSERT INTO tenants(name) VALUES('A') RETURNING id")).rows[0].id; B = (await owner.query("INSERT INTO tenants(name) VALUES('B') RETURNING id")).rows[0].id;
   PA = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'p') RETURNING id", [A])).rows[0].id;
   await owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1, 1000000000), ($2, 1000000000)", [A, B]);

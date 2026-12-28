@@ -43,14 +43,19 @@ import { registerMembers } from "./routes/members";
 export type Server = FastifyInstance & { idle(): Promise<void> };
 import { accessConfigFrom, type AccessConfig } from "./inference/access-verify";
 import { registerWorkerApi } from "./routes/worker-api";
+import { Housekeeping, housekeepingStatus, type Options as HousekeepingOptions } from "./inference/housekeeping";
 import { keysFrom, type Keys } from "./inference/worker-auth";
-export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number; writerKey?: string; workerKeys?: Keys | null; workerApi?: boolean; access?: AccessConfig | null; requireAccess?: boolean; requireWorkerAttestation?: boolean }): Promise<Server> {
+export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number; writerKey?: string; workerKeys?: Keys | null; workerApi?: boolean; access?: AccessConfig | null; requireAccess?: boolean; requireWorkerAttestation?: boolean; housekeeping?: boolean | HousekeepingOptions }): Promise<Server> {
   if (process.env.NODE_ENV === "production" && opts.allowTestSessions) throw new Error("Test authentication is disabled in production");
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024, genReqId: () => randomUUID() });
   // Drafts and suggestions run behind the reply only when asked (the real server asks); tests otherwise keep the one-call behaviour.
   const runner = opts.runInBackground ? new JobRunner() : null;
   const ctx = { writerKey: opts.writerKey, pool: opts.pool, allowTestSessions: opts.allowTestSessions === true, runner, writerDelayMs: opts.allowTestSessions === true ? (opts.simulatedWriterDelayMs ?? 0) : 0 };
-  app.addHook("onClose", async () => { await runner?.close(); });
+  // The two housekeeping jobs run inside the real server (and in a test that asks), never as a separate service. Closing the server stops them cleanly.
+  const hk = (opts.housekeeping ?? (opts.runInBackground && process.env.CM_HOUSEKEEPING !== "0")) ? new Housekeeping(opts.pool, opts.storage, typeof opts.housekeeping === "object" ? opts.housekeeping : {
+    intervals: { sweep_uploads: Number(process.env.CM_SWEEP_UPLOADS_SECONDS) || undefined, escalate_cancellations: Number(process.env.CM_ESCALATE_CANCELLATIONS_SECONDS) || undefined }, graceSeconds: Number(process.env.CM_CANCEL_GRACE_SECONDS) || undefined }) : null;
+  hk?.start();
+  app.addHook("onClose", async () => { await hk?.stop(); await runner?.close(); });
   // A service credential is checked before any route runs. One that does not check out leaves the request unauthenticated.
   app.addHook("onRequest", async (req) => {
     const h = req.headers.authorization ?? "";
@@ -81,7 +86,9 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   app.get("/v1/health/capacity", async (_req, reply) => {
     let verdict = "unknown";
     try { verdict = (await opts.pool.query("SELECT fleet_capacity() AS v")).rows[0].v; } catch { return reply.code(503).send({ status: "unknown" }); }
-    return reply.code(verdict === "stalled" ? 503 : 200).send({ status: verdict });
+    // Whether the two housekeeping jobs are keeping up. A verdict only: no company, worker or count. It is informational and never changes the status code.
+    const housekeeping = await housekeepingStatus(opts.pool).then((h) => h.verdict).catch(() => "unknown");
+    return reply.code(verdict === "stalled" ? 503 : 200).send({ status: verdict, housekeeping });
   });
   registerPeopleHook(app, opts.pool, { appOrigin: opts.appOrigin });
   app.setErrorHandler((err: any, req, reply) => {

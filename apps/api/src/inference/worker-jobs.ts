@@ -68,14 +68,33 @@ export async function renewHttp(pool: Pool, v: Verified, identity: unknown, b: {
 }
 
 // A worker may acknowledge a cancellation only if one was actually asked for. It cannot cancel work on its own say-so.
-export async function ackCancelHttp(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown }) {
+export async function ackCancelHttp(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; termination?: unknown }) {
   const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity);
   const row = await withTenant(pool, v.tenantId, async (c) => { const h = await holding(c, who, id, attempt); if (h.status === "cancelled") return "already"; if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409); if (!h.cancel_asked) return refuse("NOT_REQUESTED", 409, "No cancellation was asked for."); return "ok"; });
   if (row === "ok") {
     await cancel(pool, v.tenantId, id);
     await withTenant(pool, v.tenantId, async (c) => { await c.query("UPDATE inference_requests SET cancel_acked_at = clock_timestamp() WHERE id=$1", [id]); await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'cancel_acknowledged',NULL,$3)", [v.tenantId, id, JSON.stringify({ worker: who })]); });
   }
+  if (b.termination !== undefined) await reportTermination(pool, v, identity, { request_id: id, termination: b.termination });
   return { status: "cancelled" };
+}
+
+export const TERMINATION_REPORTS = new Set(["exited_after_request", "killed_after_grace", "could_not_stop"]);
+// What the worker says happened to its own process after a stop or a cancel. It is recorded as a REPORT: the API cannot see the process, so this is
+// never proof that it ended, and it says nothing about what the provider is charging. 'could_not_stop' puts the worker out of service.
+export async function reportTermination(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; termination?: unknown }) {
+  const id = uuid(b.request_id, "request_id"), who = await asIdentity(pool, v, identity);
+  if (typeof b.termination !== "string" || !TERMINATION_REPORTS.has(b.termination)) return refuse("BAD_REQUEST", 422, "termination must be one of: exited_after_request, killed_after_grace, could_not_stop");
+  const t = b.termination;
+  return withTenant(pool, v.tenantId, async (c) => {
+    const r = (await c.query("SELECT cancel_worker_id, termination_report, status FROM inference_requests WHERE id=$1", [id])).rows[0];
+    if (!r || r.cancel_worker_id !== who) return refuse("NOT_FOUND", 404);                  // only the worker that held the work, and only after a stop or cancel was asked
+    if (r.termination_report) return r.termination_report === t ? { recorded: true, replayed: true } : refuse("ALREADY_REPORTED", 409);
+    await c.query("UPDATE inference_requests SET termination_reported_at = clock_timestamp(), termination_report = $2 WHERE id=$1", [id, t]);
+    await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'termination_reported',NULL,$3)", [v.tenantId, id, JSON.stringify({ worker: who, report: t, basis: "worker_self_report", independently_confirmed: false })]);
+    if (t === "could_not_stop") await c.query("UPDATE worker_heartbeats SET quarantined_at = coalesce(quarantined_at, clock_timestamp()) WHERE worker_id=$1", [who]);
+    return { recorded: true, replayed: false };
+  });
 }
 
 // Authorizes ONE upload: this company, this request, this attempt, this worker, this exact type and size, for five minutes. The signed address
@@ -148,6 +167,11 @@ export async function registerArtifact(pool: Pool, storage: Storage, v: Verified
   return { accepted: true, key: blobKey, sha256: sha, bytes: Number(up.bytes), mime: up.mime, seconds };
 }
 
+// Refusing a result is a fact worth keeping: it shows a worker kept working after it should have stopped. It is not a statement that the process stopped.
+async function lateRejected(pool: Pool, v: Verified, id: string, who: string, why: string) {
+  await withTenant(pool, v.tenantId, (c) => c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'late_result_rejected',NULL,$3)", [v.tenantId, id, JSON.stringify({ worker: who, why })])).catch(() => undefined);
+}
+
 export async function settleSuccess(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; upload_id?: unknown }) {
   const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity), uploadId = uuid(b.upload_id, "upload_id");
   const st = await withTenant(pool, v.tenantId, async (c) => {
@@ -158,12 +182,13 @@ export async function settleSuccess(pool: Pool, v: Verified, identity: unknown, 
     return { u, r };
   });
   if (st.r.status === "succeeded") return st.r.output_key === st.u.accepted_key ? { status: "succeeded", replayed: true } : refuse("ALREADY_SETTLED", 409, "This request was settled with a different result.");
-  if (["failed", "cancelled", "timed_out", "quarantined"].includes(st.r.status)) return refuse("ALREADY_SETTLED", 409, `This request is already ${st.r.status}.`);
+  if (["failed", "cancelled", "timed_out", "quarantined"].includes(st.r.status)) { await lateRejected(pool, v, id, who, `request already ${st.r.status}`); return refuse("ALREADY_SETTLED", 409, `This request is already ${st.r.status}.`); }
   const sha = st.u.declared_sha256 as string;
   const done = await settleClaim(pool, v.tenantId, who, { id, attempt }, "succeeded", { sha, bytes: Number(st.u.bytes), key: st.u.accepted_key!, mime: st.u.mime, seconds: st.u.seconds === null ? null : Number(st.u.seconds) });
   if (done === "succeeded") return { status: "succeeded", replayed: false };
   if (done === "failed") return { status: "failed", code: "RIGHTS_NOT_CLEARED" };
   const why = await withTenant(pool, v.tenantId, async (c) => holding(c, who, id, attempt));
+  await lateRejected(pool, v, id, who, why.halted ? "company stopped" : why.cancel_asked ? "cancel requested" : "lease lost");
   return refuse(why.halted ? "INFERENCE_SUSPENDED" : why.cancel_asked ? "CANCEL_REQUESTED" : "LEASE_LOST", 409, "The result was not accepted.");
 }
 
@@ -198,4 +223,25 @@ export async function sweepUploads(pool: Pool, storage: Storage, tenantId: strin
     await withTenant(pool, tenantId, (c) => c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'upload_abandoned',NULL,$3)", [tenantId, r.request_id, JSON.stringify({ upload: r.id })]));
   }
   return rows.length;
+}
+
+// The stop, kept as seven separate facts. They are never merged: a request can have the first and nothing else, and the last is never claimed here.
+export async function stopReport(pool: Pool, tenantId: string, requestId: string) {
+  return withTenant(pool, tenantId, async (c) => {
+    const r = (await c.query("SELECT status, cancel_requested_at, cancel_acked_at, cancel_worker_id, termination_report, termination_reported_at, exposure_open, settled_micros, estimate_micros FROM inference_requests WHERE id=$1", [requestId])).rows[0];
+    if (!r) return null;
+    const q = r.cancel_worker_id ? (await c.query("SELECT quarantined_at FROM worker_heartbeats WHERE worker_id=$1", [r.cancel_worker_id])).rows[0] : undefined;
+    const late = (await c.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='late_result_rejected'", [requestId])).rows[0].n as number;
+    const asked = r.cancel_requested_at !== null || r.status === "cancelled";
+    return {
+      request_status: r.status as string,
+      cancellation_requested: asked,
+      cancellation_acknowledged_by_worker: r.cancel_acked_at !== null,
+      process_termination: { state: r.termination_report ? "reported_by_worker" : "not_reported", report: r.termination_report as string | null, independently_confirmed: false },
+      worker_quarantined: Boolean(q?.quarantined_at),
+      late_results_rejected: late,
+      financial_reservation: r.exposure_open ? "open_exposure_still_counted" : r.settled_micros !== null ? "reconciled_to_provider_figure" : "nothing_reserved_or_not_applicable",
+      provider_spending_stopped: "not_established",
+    };
+  });
 }

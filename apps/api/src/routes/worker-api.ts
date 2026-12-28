@@ -53,6 +53,7 @@ export function registerWorkerApi(app: FastifyInstance, ctx: Ctx, keys: Keys | n
   app.post(`${base}/renew`, async (req) => { const v = await call(req, "claim"); return run(() => jobs.renewHttp(ctx.pool, v, body(req).identity, body(req))); });
   app.post(`${base}/cancel-ack`, async (req) => { const v = await call(req, "claim"); return run(() => jobs.ackCancelHttp(ctx.pool, v, body(req).identity, body(req))); });
 
+  app.post(`${base}/termination`, async (req) => { const v = await call(req, "claim"); return run(() => jobs.reportTermination(ctx.pool, v, body(req).identity, body(req))); });
   app.post(`${base}/uploads`, async (req) => { const v = await call(req, "settle"); return run(() => jobs.authorizeUpload(ctx.pool, need(), v, body(req).identity, body(req))); });
   app.post(`${base}/artifacts`, async (req) => { const v = await call(req, "settle"); return run(() => jobs.registerArtifact(ctx.pool, need(), v, body(req).identity, body(req))); });
   app.post(`${base}/settle`, async (req) => { const v = await call(req, "settle"); return run(() => jobs.settleSuccess(ctx.pool, v, body(req).identity, body(req))); });

@@ -4,6 +4,8 @@ import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import type { Storage } from "../storage";
 import { authorize, authorizeProject, requireSession, type Ctx } from "./projects";
+import { stopReport } from "../inference/worker-jobs";
+import { housekeepingStatus } from "../inference/housekeeping";
 import { cancel, workerStatus, suspendInference, resumeInference, isSuspended, GatewayRefused, progressOf, type Failure, type Kind } from "../inference/gateway";
 import { NoRoute, routeAndSubmit } from "../inference/router";
 
@@ -64,6 +66,23 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
     const s = requireSession(req, ctx);
     await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner", "director"]));
     return workerStatus(ctx.pool, s.tenantId);
+  });
+
+  // Whether the two housekeeping jobs (close abandoned uploads; escalate unacknowledged stops) are running and succeeding. Owners and directors only.
+  app.get("/v1/inference/housekeeping", async (req) => {
+    const s = requireSession(req, ctx);
+    await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner", "director"]));
+    return housekeepingStatus(ctx.pool);
+  });
+
+  // What is and is not known about a stop on one request. Seven separate facts; "the provider stopped charging" is never among the true ones.
+  app.get("/v1/inference/requests/:id/stop-report", async (req) => {
+    const s = requireSession(req, ctx);
+    await withTenant(ctx.pool, s.tenantId, (c) => authorize(req, c, s, ["owner", "director"]));
+    const id = (req.params as { id: string }).id;
+    if (!/^[0-9a-f-]{36}$/.test(id)) return asProblem(new GatewayRefused("BAD_REQUEST", "No such request."));
+    const r = await stopReport(ctx.pool, s.tenantId, id);
+    return r ?? asProblem(new GatewayRefused("BAD_REQUEST", "No such request."));
   });
 
   // Emergency stop and restart for the whole company. Owners only: it is the one switch that halts every film at once.

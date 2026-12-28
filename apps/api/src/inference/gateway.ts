@@ -126,7 +126,7 @@ export async function cancel(pool: Pool, tenantId: string, id: string, projectId
     // A request that a worker was running may already have cost something the provider has not reported, so its estimate stays counted
     // (open exposure) until reconcileExposure() settles it. A request that never started cost nothing.
     const wasRunning = r.rows[0].status === "running";
-    await c.query("UPDATE inference_requests SET status='cancelled', lease_owner=NULL, lease_expires_at=NULL, exposure_open=$2 WHERE id=$1", [id, wasRunning]);
+    await c.query("UPDATE inference_requests SET status='cancelled', cancel_worker_id=coalesce(lease_owner, cancel_worker_id), lease_owner=NULL, lease_expires_at=NULL, exposure_open=$2 WHERE id=$1", [id, wasRunning]);
     await c.query("SELECT release_gpu($1)", [id]);
     await receipt(c, tenantId, id, "cancelled", "CANCELLED", wasRunning ? { exposure_open: true } : {});
     return "cancelled";
@@ -316,7 +316,7 @@ export async function suspendInference(pool: Pool, tenantId: string, by: string,
     await c.query("INSERT INTO inference_halts(tenant_id, halted_by, reason) VALUES ($1,$2,$3) ON CONFLICT (tenant_id) DO NOTHING", [tenantId, by, reason.slice(0, 500)]);
     const r = await c.query("UPDATE worker_token_grants SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL");
     // Running work is asked to stop. Asking is not stopping: the API cannot reach into a worker. What it can do is refuse every later call and every result.
-    const asked = await c.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp() WHERE status='running' AND cancel_requested_at IS NULL RETURNING id");
+    const asked = await c.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp(), cancel_worker_id = lease_owner WHERE status='running' AND cancel_requested_at IS NULL RETURNING id");
     for (const a of asked.rows) await receipt(c, tenantId, a.id, "cancel_requested", null, { by, why: "company stop" });
     // Uploads that were authorized and not finished can no longer become artifacts.
     await c.query("UPDATE worker_uploads SET state='abandoned' WHERE state='issued'");
