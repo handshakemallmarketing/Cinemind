@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { freshDb, OWNER_URL } from "./helpers";
+import { APP_URL, freshDb, OWNER_URL } from "./helpers";
 
 // CM-006: a backup taken from a working database restores into a separate, empty database, and the restored copy still keeps companies apart,
 // still has forced row-level security and still has the triggers that protect decisions. It is run against an isolated scratch database only.
 const RESTORE_URL = OWNER_URL.replace("/cinemind_test", "/cinemind_restore_check");
-const APP_RESTORE_URL = "postgres://cinemind_app@%2Ftmp:54329/cinemind_restore_check";
+const APP_RESTORE_URL = APP_URL.replace("/cinemind_test", "/cinemind_restore_check");
 let owner: pg.Pool, restored: pg.Pool, A: string, B: string;
 const admin = async (sql: string) => { const c = new pg.Client({ connectionString: OWNER_URL.replace("/cinemind_test", "/postgres") }); await c.connect(); try { await c.query(sql); } finally { await c.end(); } };
 
