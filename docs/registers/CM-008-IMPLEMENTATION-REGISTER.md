@@ -1,3 +1,5 @@
+> **Update (CM-009):** the "specified but not built" items for worker claim/settle over HTTP, worker-scoped storage, the Access check, the host firewall spec and the R2 backup adapter are now implemented and tested locally; see `CM-009-IMPLEMENTATION-REGISTER.md`. Hosted evidence for every CM-008 item is still NOT TESTED.
+
 # CM-008 implementation register
 
 Written 2026-12-28 on `claude/cm-oss-002`. Status per item: **DONE (local)** = built and passing local tests, not hosted; **SPECIFIED** = in the architecture, not built; **BLOCKED** = needs an external decision or authorization. Requirements marked *proposed* are new in CM-008. Nothing is provisioned, deployed or spent. M2 and M3 NOT CERTIFIED; gate RED.

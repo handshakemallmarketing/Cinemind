@@ -40,3 +40,24 @@ A forbidden address answers from the worker host; a worker token works after rev
 ## Reproducibility
 
 Local half: `pnpm vitest run apps/api/test/cm-test-004.test.ts apps/api/test/worker-auth.test.ts packages/db/test/backup-vault.test.ts`. Hosted half: the CM-007 runner pattern in `docs/deploy/cert-drivers/` shows how a driver was run inside the hosted project; it must be rewritten for steps 2, 6 and 9 and has not been tried against this design.
+
+
+## CM-009 update: local integration coverage per step (not hosted evidence)
+
+The 18 steps of the CM-009 mandate map to local tests as follows. Every hosted result is still **NOT TESTED**; the parameters of the hosted run are in `CM-009-HOSTED-CERTIFICATION-PLAN.md`.
+
+| Step | Local test (VERIFIED LOCALLY) |
+|---|---|
+| 1-2 request and human authorization | `cm-test-004.test.ts`, `inference-gateway.test.ts` (submission with a signed-in person) |
+| 3 worker authentication | `worker-http.test.ts`, `access-verify.test.ts` |
+| 4 atomic claim | `worker-http.test.ts` "concurrent claims" |
+| 5-8 inference, upload, integrity, acceptance | `worker-http.test.ts` happy path, "uploads" |
+| 9 termination and replacement | "stale workers", `cm-test-004.test.ts` |
+| 10 database interruption | "lost database connection" (connection loss only; PostgreSQL restart is `pg-recovery` in CI) |
+| 11 storage interruption | NOT covered locally beyond refusing partial uploads; hosted procedure in the plan |
+| 12 rights withdrawal | `worker-http.test.ts` "rights withdrawn" |
+| 13 emergency suspension | `worker-http.test.ts` "CM-R42" |
+| 14 backup restoration | `r2-backup-recovery.test.ts` |
+| 15-16 final approval and private export | existing render/export suites (outside CM-009 code) |
+| 17 cross-company rejection | `worker-http.test.ts`, `access-verify.test.ts`, restored-database check |
+| 18 audit evidence | receipts compared after restore |

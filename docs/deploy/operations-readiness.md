@@ -61,3 +61,11 @@ One temporary Railway project plus one private R2 bucket ran the exact commit b7
 - **Blocked or not tested:** hosted artifact delivery and checksum across recovery, Railway-native backup (Pro plan), studio forwarding.
 - **Still true:** the API, studio and Postgres belong on Railway; the inference worker does not. See CM-008.
 - The "What must happen before this is called ready" list above is superseded by `docs/deploy/CM-008-DEPLOYMENT-AUTHORIZATION-REQUEST.md`.
+
+## CM-009 additions (local evidence only)
+
+- **A private worker never touches the database.** It uses `/internal/worker/v1/*` (contract: `docs/registers/CM-009-WORKER-SECURITY-CONTRACT.md`). The in-process worker (`worker-main.ts`) remains for same-network use and shares `claimNext`/`settleClaim`/`renewLease` with the HTTP door.
+- **New settings (all off by default):** `CM_WORKER_API`, `CM_WORKER_SIGNING_KEYS`, `CM_REQUIRE_WORKER_ATTESTATION`, `CM_REQUIRE_ACCESS`, `CM_ACCESS_ISSUER`, `CM_ACCESS_AUD`, `CM_ACCESS_JWKS`, `CM_ACCESS_CLIENTS`. Required-but-misconfigured Access refuses every worker call.
+- **Housekeeping not yet scheduled:** `sweepUploads` (abandoned uploads) and `escalateCancellations` (stop not acknowledged); call them from a supervisor before any hosted run. Until then an abandoned temporary upload object stays until swept.
+- **Backups:** sealed backup, completeness check and retention exist as library functions (`packages/db/src/r2-vault.ts`); there is no schedule and no real bucket. Proposed objectives RPO 24 h / RTO 4 h are unmeasured.
+- **Host isolation:** `deploy/worker-host/`; verified only in a kernel namespace.
