@@ -25,3 +25,8 @@ All six tests run (none skipped) and pass, and the bucket is empty afterwards (l
 ## What a pass does not show
 
 Behaviour under a Cloudflare outage, signed-URL expiry against Cloudflare's clock, or the production bucket's permissions. Those need their own checks.
+
+
+## Storage interruption (corrected 2026-12-28)
+
+Use reversible failure injection only: set the API's R2 secret to a wrong value, observe that the new deployment refuses to start and the old one keeps serving, then restore the real secret. Never revoke the token to simulate an outage.

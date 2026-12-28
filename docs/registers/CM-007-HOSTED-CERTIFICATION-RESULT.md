@@ -23,4 +23,17 @@ Gate status: **RED. M2 and M3 remain NOT CERTIFIED.** This is not a readiness de
 | Railway-native backup and independent scratch restore | BLOCKED | Railway manual backups need a Pro workspace; the plan was not changed. Local pg_dump restore tests (CI) are the only evidence. |
 | Studio forwarding (H-06) | NOT TESTED | The studio service was used as the in-project test runner. |
 
-Cleanup: the R2 token is revoked and the bucket (emptied first) is deleted; the account's other bucket is untouched. Deleting the four Railway services and the volume needs the account owner's confirmation in the Railway tool, which had not been given when this was written; see the final report for the current state.
+## Cleanup (verified 2026-12-28)
+
+- R2 token revoked; bucket `cinemind-cert-20261228` emptied (4 synthetic objects) and deleted; the account's one other bucket is untouched.
+- Railway: studio, worker, api and postgres services and the 1 GB volume `cert-pgdata` deleted under William Adofo's written authorization. `cinemind-cert` now has no services, no volumes and no buckets. The empty project shell remains because no project-delete tool was available; it has no cost and can be removed in the Railway dashboard.
+- `cinemind-staging` (api, studio, Postgres and their volumes) and the eight other projects were not touched and show their earlier deployments.
+- Expenditure: workspace usage was $3.29 before and $3.39 after, a difference of about $0.10. It is a workspace estimate, not an independently reconciled project charge; the invoice at period end is the authority.
+
+## Finding for the next milestone
+
+Railway cannot give the worker a private network namespace, so the egress-isolation requirement cannot be met there and was not weakened. The next step (CM-008) is a private inference worker with restricted egress, plus hosted backup restore, studio forwarding and end-to-end artifact checks, before any GPU is rented.
+
+## Corrected storage-interruption procedure (control 9)
+
+Do not revoke the token. Replace the storage secret on the API with a wrong value (reversible), confirm the new deployment refuses to start with "R2 refused the access key" while the previous deployment keeps serving, then restore the real secret and confirm a healthy deployment.

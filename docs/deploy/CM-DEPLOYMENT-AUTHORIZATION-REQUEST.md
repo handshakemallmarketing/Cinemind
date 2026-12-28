@@ -63,3 +63,8 @@ I cannot quote prices from here. The approver should expect: four small Railway 
 | Approver | Date | Candidate SHA | Spending limit | Decision |
 |---|---|---|---|---|
 | | | | | |
+
+
+## Approval recorded
+
+Approved by William Adofo on 2026-12-28: commit b7d0c50d2d6b07953959aae5d25c174a03123991, maximum $25 incremental spend, seven days. Executed and cleaned up the same day; see docs/registers/CM-007-HOSTED-CERTIFICATION-RESULT.md. Deletion of the Railway services was separately authorized in writing.
