@@ -44,9 +44,11 @@ export default function TimelinePage({ params }: { params: Promise<{ id: string 
     if (!data) return;
     setBusy(true); setStatus("Rendering. This can take a minute for a long film.");
     try {
+      // Rendering needs a recorded authorization of this exact edit; pressing the button is that decision.
+      await api(`/v1/projects/${id}/production/render-authorizations`, { method: "POST", body: JSON.stringify({ revision_no: data.rev.revision_no, edl_hash: data.rev.edl_hash }) });
       const r = await api<{ status: string; qc_status: string | null; reused?: boolean }>(`/v1/projects/${id}/timeline/revisions/${data.rev.revision_no}/renders`, { method: "POST", body: JSON.stringify({}) });
       setStatus(r.status === "succeeded" ? `Rendered. Technical checks: ${r.qc_status === "pass" ? "passed" : r.qc_status === "warn" ? "passed with notes" : "failed"}. Open Renders to watch it.` : "The render did not produce a film. Open Renders to see why.");
-    } catch (e: any) { setStatus(e.code === "SOURCE_NOT_READY" ? "A media file used here is not ready or has changed. Check the media again, then render." : `${e.message}${e.detail ? ` ${e.detail}` : ""}`); }
+    } catch (e: any) { setStatus(e.code === "SHOTS_NOT_APPROVED" ? "Some shots have no current approval. Approve them, then render." : e.code === "SOURCE_NOT_READY" ? "A media file used here is not ready or has changed. Check the media again, then render." : `${e.message}${e.detail ? ` ${e.detail}` : ""}`); }
     finally { setBusy(false); }
   }
 
@@ -80,6 +82,7 @@ export default function TimelinePage({ params }: { params: Promise<{ id: string 
               <button className="act" onClick={render} disabled={busy}>Render this revision</button>
               {latest ? <button className="quiet" onClick={() => { setNote(""); setEditing(true); }}>Edit this timeline</button> : <span className="note">Only the latest revision can be edited. Open it to make changes.</span>}
             </div>
+            <p className="note">Rendering this revision records your authorization of this exact edit.</p>
             <p role="status" aria-live="polite">{status}</p>
             <p className="note">Saved {when(rev.created_at)}. Fingerprint <span className="mono">{short(rev.edl_hash)}</span>.{cmp && (cmp.same ? ` Identical to revision ${rev.revision_no - 1}.` : ` Since revision ${rev.revision_no - 1}: ${plural(cmp.items.added.length, "clip")} added, ${plural(cmp.items.removed.length, "clip")} removed, ${plural(cmp.items.changed.length + cmp.items.retimed.length + cmp.items.moved_track.length, "clip")} changed.`)}</p>
 
