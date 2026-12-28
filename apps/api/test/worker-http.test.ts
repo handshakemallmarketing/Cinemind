@@ -206,6 +206,15 @@ describe("CM-R37: job claim and settlement over HTTP", () => {
     await expect(owner.query("UPDATE worker_uploads SET bytes = 1 WHERE id=$1", [orphan.upload_id])).rejects.toThrow(/cannot be changed/);
     await expect(owner.query("UPDATE worker_uploads SET state='accepted', accepted_key='k' WHERE id=$1", [orphan.upload_id])).rejects.toThrow(/settled cannot change/);
   });
+  it("within one company, an upload belongs to the worker and attempt it was issued to: another worker, or another attempt number, is told it does not exist", async () => {
+    const w1 = await newWorker("bind1"); await w1.register(); const id = await queue(); const job = (await claim(w1)).job; const d = await deliver(w1, job);
+    const w2 = await newWorker("bind2"); await w2.register();
+    const body = { request_id: id, upload_id: d.up.upload_id, sha256: d.sha, bytes: d.bytes.length };
+    expect((await w2.post("artifacts", { identity: w2.identity, attempt: 1, ...body })).statusCode).toBe(404);
+    expect((await w1.post("artifacts", { identity: w1.identity, attempt: 2, ...body })).statusCode).toBe(404);
+    expect((await w2.post("settle", { identity: w2.identity, attempt: 1, request_id: id, upload_id: d.up.upload_id })).statusCode).toBe(404);
+    expect((await d.register()).statusCode).toBe(200);
+  });
   it("one company's upload id, key or blob can never be used by another company's worker", async () => {
     const w = await newWorker("xa"); await w.register(); const id = await queue(); const job = (await claim(w)).job; const d = await deliver(w, job);
     const b = await newWorker("xb", B); await b.register();
