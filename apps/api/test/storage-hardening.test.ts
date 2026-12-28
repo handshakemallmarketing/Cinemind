@@ -96,6 +96,13 @@ describe("CM-009A: storage authorization and reconciliation", () => {
     expect(await sweepUploads(app, store, A)).toBeGreaterThanOrEqual(1); expect(await state(d.up.upload_id)).toBe("abandoned"); expect(await store.head(d.up.key)).toBeNull();
   });
 
+  it("a stop that has been asked for but not yet finished (work still running, token still valid) also blocks registering an earlier-authorized upload", async () => {
+    const w = await newWorker("sh-asked"); await w.register(); const id = await queue(); const job = (await claim(w)).job; const d = await deliver(w, job);
+    await owner.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp() WHERE id=$1", [id]);
+    const r = await d.register(); expect(r.statusCode).toBe(409); expect(r.json().code).toBe("CANCEL_REQUESTED");
+    expect(await state(d.up.upload_id)).toBe("issued"); expect((await d.settle()).statusCode).toBeGreaterThanOrEqual(409);
+  });
+
   it("an upload authorized BEFORE a company stop cannot be registered after it (the stop cuts the worker's tokens and closes open uploads)", async () => {
     const w = await newWorker("sh-stop"); await w.register(); const id = await queue(); const job = (await claim(w)).job; const d = await deliver(w, job);
     await suspendInference(app, A, USER, "storage drill");

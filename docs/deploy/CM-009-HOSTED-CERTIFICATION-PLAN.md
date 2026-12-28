@@ -3,6 +3,24 @@
 **Status: PLAN ONLY. NOT AUTHORIZED. Nothing in this document has been provisioned, ordered, created or spent.** No VM, bucket, credential, Cloudflare Access application or Railway service exists because of CM-009. M2 and M3 remain NOT CERTIFIED; the GPU gate stays RED; no GPU, model weight or paid inference is part of this plan.
 Replaces the parameters of `CM-008-DEPLOYMENT-AUTHORIZATION-REQUEST.md` where they differ; that request is superseded by this plan once it is approved. Every cost below is an **estimate from public price lists read during CM-008, not a provider quotation**; re-check at order time.
 
+## 0. CM-009A update (supersedes this plan where it differs; status lives in `CM-009A-IMPLEMENTATION-REGISTER.md`)
+
+Nothing here is authorized. The $25 ceiling and seven-day maximum in §1 are still **unapproved proposals**.
+
+**Candidate.** The hosted run is for ONE exact commit, named by SHA in the authorization, built by Railway from that SHA. Any later commit voids it. The SHA is recorded on the last line of the CM-009A register once the candidate is frozen.
+
+**Final deployment configuration (replaces §5's firewall description).**
+- Worker host: `nftables.proxied.conf.tmpl` (render with `render-firewall.sh --proxied`), not `nftables.conf.tmpl`. The worker user may open one connection type, to 127.0.0.1:443, where `cinemind-egress-proxy.service` listens as its own user. The proxy allows only the exact hostnames in `/etc/cinemind/egress.env` (`CM_EGRESS_ALLOW`), resolves them itself, refuses non-public answers, and connects to the address it checked. The worker's hosts file maps those names to 127.0.0.1 so it needs no resolver. The old per-address sets in `nftables.conf.tmpl` stay only as a fallback and are not the design under test.
+- Worker program: `/opt/cinemind/bin/remote-worker` (`remote-worker-main.ts`). Environment: `CM_CONTROL_URL`, `CM_WORKER_NAME`, `CM_WORKER_TOKEN_FILE`, optional `CM_ACCESS_CLIENT_ID_FILE`, `CM_ACCESS_CLIENT_SECRET_FILE`, `CM_ORIGIN_SECRET_FILE`. It refuses to start if it holds a database address, storage key, signing key or the token itself in its environment.
+- Reporter: `/opt/cinemind/bin/isolation-report --attest` with `CM_REPORTER_TOKEN_FILE`.
+- API service additions: `CM_ORIGIN_SECRETS` (two values during rotation), `CM_REQUIRE_ORIGIN_SECRET=1`; the Cloudflare rule that adds the `x-cm-origin-auth` header to requests for the worker path is created by the owner (not by Claude). Housekeeping runs inside the API process: `CM_SWEEP_UPLOADS_SECONDS` (default 60), `CM_ESCALATE_CANCELLATIONS_SECONDS` (default 15), `CM_CANCEL_GRACE_SECONDS`, `CM_HOUSEKEEPING=0` to switch off. No other Railway service and no external schedule is created.
+
+**Review requirements before the owner authorizes this run.** (1) Copilot and Codex automated reviews of the exact SHA have been read and every finding dispositioned by a person (they are evidence, not approval). (2) CM-R52: a qualified person who did not write this code has reviewed the exact SHA and recommends proceeding. (3) Exact-head CI is green and every skipped test is explained in the register.
+
+**Additional failure injection (in the hosted CM-TEST-004 after the existing steps).** Kill the worker process and check no job process remains; freeze the worker (`SIGSTOP`) through an escalation and check it is quarantined, exposure stays open and a replacement finishes the work once; from the worker user, try a direct IP, an alternate port, a second resolver, the metadata address and (if the host has IPv6) an IPv6 address, and record each result; send a request to the origin without the Cloudflare header and without Access and check both are refused; restart the API during a housekeeping run and check the next supervisor takes over and the capacity route shows the verdict; take two backups at once and a verified restore; corrupt the newest backup and run retention, checking the last good backup remains. IPv6 and provider flow logs are only VERIFIED if the provider can show them; otherwise they are recorded PARTIAL.
+
+**Costs and teardown.** Unchanged in structure (§11): estimated spend remains the proposal in §1 until the owner approves a number; the proxy adds no service. Teardown now also removes the proxy and worker users and `/etc/cinemind`, deletes the Access service token and the origin-secret rule, and revokes every worker token. **Spending enforcement:** there is still no hard cap on the hosted plan; the controls are the hour-by-hour teardown time, the provider's own budget alert if the owner sets one, and the fact that no paid inference provider is enabled.
+
 ## 1. Proposed limits (all UNAPPROVED parameters)
 
 | Parameter | Proposed | Note |

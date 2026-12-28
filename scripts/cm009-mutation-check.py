@@ -21,8 +21,22 @@ M = [
  ("firewall-port-restriction", "deploy/worker-host/nftables.conf.tmpl", "ip daddr @control_v4 tcp dport 443 accept", "ip daddr @control_v4 accept", "apps/api/test/host-firewall.test.ts"),
  ("backup-checksum", "packages/db/src/backup-vault.ts", "if (sealed.length !== manifest.sealed_bytes || sha(sealed) !== manifest.sealed_sha256) throw", "if (false) throw", "apps/api/test/r2-backup-recovery.test.ts"),
  ("backup-create-only", "packages/db/src/r2-vault.ts", "if ((await this.store.putIfAbsent(this.k(name), bytes)) === \"exists\") throw", "await this.store.putIfAbsent(this.k(name), bytes); if (false) throw", "apps/api/test/r2-backup-recovery.test.ts"),
+ # ---- CM-009A ----
+ ("origin-required-at-door", "apps/api/src/routes/worker-api.ts", "if (o.requireOrigin) {", "if (false) {", "apps/api/test/origin-guard.test.ts"),
+ ("termination-report-owner-only", "apps/api/src/inference/worker-jobs.ts", "r.cancel_worker_id !== who) return refuse(\"NOT_FOUND\", 404);", "false) return refuse(\"NOT_FOUND\", 404);", "apps/api/test/remote-worker-process.test.ts"),
+ ("worker-refuses-database-credentials", "apps/api/src/inference/remote-worker-config.ts", "if (held.length) throw new ConfigRefused(", "if (false) throw new ConfigRefused(", "apps/api/test/remote-worker-process.test.ts"),
+ ("job-process-killed-after-grace", "apps/api/src/inference/supervised-run.ts", "        groupKill(\"SIGKILL\");\n        if (await waitExit(o.killGraceMs ?? 3000) &&", "        if (await waitExit(o.killGraceMs ?? 3000) &&", "apps/api/test/remote-worker-process.test.ts"),
+ ("job-process-gets-no-secrets", "apps/api/src/inference/supervised-run.ts", "export const childEnv = (): Record<string, string> => {", "export const childEnv = (): Record<string, string> => { if (process.env.CM_WORKER_TOKEN_FILE !== undefined) return { ...process.env } as Record<string, string>;", "apps/api/test/remote-worker-process.test.ts"),
+ ("housekeeping-lease", "apps/api/src/inference/housekeeping.ts", "AND (h.lease_until IS NULL OR h.lease_until <= clock_timestamp())", "", "apps/api/test/housekeeping.test.ts"),
+ ("proxy-name-allowlist", "apps/api/src/inference/egress-proxy.ts", "if (!ports) return refuse(c, \"name_not_allowed\", { host });", "", "apps/api/test/egress-proxy.test.ts"),
+ ("proxy-address-policy", "apps/api/src/inference/egress-proxy.ts", "const bad = addrs.find((a) => !addressOk(a)); if (bad)", "const bad = undefined as string | undefined; if (bad)", "apps/api/test/egress-proxy.test.ts"),
+ ("proxy-refuses-hidden-name", "apps/api/src/inference/egress-proxy.ts", "if (h.ech) return refuse(c, \"ech\");", "", "apps/api/test/egress-proxy.test.ts"),
+ ("proxy-only-worker-door", "deploy/worker-host/nftables.proxied.conf.tmpl", "oifname \"lo\" ip daddr 127.0.0.1 tcp dport @PROXY_PORT@ accept", "oifname \"lo\" ip daddr 127.0.0.1 accept", "apps/api/test/egress-proxy-kernel.test.ts"),
+ ("retention-needs-a-verified-backup", "packages/db/src/r2-vault.ts", "if (!good.length) return {", "if (false) return {", "apps/api/test/backup-safety.test.ts"),
+ ("cancelled-upload-not-accepted", "apps/api/src/inference/worker-jobs.ts", "if (h.cancel_asked) return refuse(\"CANCEL_REQUESTED\", 409);\n    return { ...u, replay: false };", "return { ...u, replay: false };", "apps/api/test/storage-hardening.test.ts"),
+ ("reporter-fails-root", "apps/api/src/inference/isolation-report.ts", "else if (f.uid === 0) reasons.push(\"the worker runs as root\");", "", "apps/api/test/isolation-report-process.test.ts"),
 ]
-want = set(sys.argv[1:]); rows = []
+want =set(sys.argv[1:]); rows = []
 for name, f, old, new, test in M:
     if want and name not in want: continue
     p = ROOT / f; src = p.read_text()
