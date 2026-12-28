@@ -122,11 +122,12 @@ describe("CM-R41: sealed backup to an object store and independent recovery", ()
       return bid;
     };
     const ids = [await put(1, 100), await put(2, 50), await put(3, 20), await put(4, 5), await put(5, 1)]; const unreadable = await put(6, 0, { bad: true });
-    const dry = await applyRetention(v, { keepLast: 2, keepDays: 10, now, dryRun: true });
+    const verify = async (bid: string) => bid !== unreadable;   // stand-in verifier: every readable set is whole (real verification is tested below)
+    const dry = await applyRetention(v, { keepLast: 2, keepDays: 10, now, dryRun: true, verify });
     expect(dry.deleted.sort()).toEqual([ids[0], ids[1], ids[2]].sort()); expect(dry.unreadable).toEqual([unreadable]); expect((await listBackups(v)).length).toBe(6);
-    const real = await applyRetention(v, { keepLast: 2, keepDays: 10, now });
+    const real = await applyRetention(v, { keepLast: 2, keepDays: 10, now, verify });
     expect(real.deleted.length).toBe(3); expect((await listBackups(v)).map((x) => x.id).sort()).toEqual([ids[3], ids[4], unreadable].sort());
-    const tiny = await applyRetention(v, { keepLast: 0, keepDays: 0, minKeep: 2, now });                    // an aggressive policy still leaves two
+    const tiny = await applyRetention(v, { keepLast: 0, keepDays: 0, minKeep: 2, now, verify });                    // an aggressive policy still leaves two
     expect((await listBackups(v)).length).toBeGreaterThanOrEqual(2); expect(tiny.deleted.length).toBe(0);
   });
   it("the S3 store adapter makes create-only atomic and reads a missing object as missing, using a fake sender (no network)", async () => {

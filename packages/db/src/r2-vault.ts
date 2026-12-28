@@ -44,17 +44,29 @@ export async function verifyBackup(v: R2Vault, id: string, key: Buffer, workDir 
   return manifest;
 }
 
-// Retention: keep the newest `keepLast` verified-complete backups AND anything younger than `keepDays`; delete the rest. Never deletes below `minKeep`,
-// never touches a set it could not read the date of, and removes the sealed object before its manifest so a half-deleted set shows up as an orphan, not a lie.
-export async function applyRetention(v: R2Vault, o: { keepLast: number; keepDays: number; minKeep?: number; now?: Date; dryRun?: boolean }): Promise<{ deleted: string[]; kept: string[]; unreadable: string[] }> {
+// Retention (CM-009A): only backups that PASS a real verification count as backups. It keeps the newest `keepLast` verified ones and anything verified younger
+// than `keepDays`, never fewer than `minKeep` verified ones, and deletes the rest of the verified ones. It never deletes a set it cannot read or cannot verify
+// (those are reported for a person), never deletes anything when no backup verifies (a corrupted newest backup must not cost the last good one), and before
+// deleting it verifies the newest kept backup once more, so a backup that went bad since the first look stops the run. Without a verifier it refuses to delete.
+// It removes the sealed object before its manifest so a half-deleted set shows up as an orphan, not a lie.
+export type RetentionResult = { deleted: string[]; kept: string[]; unreadable: string[]; unverified: string[]; note?: string };
+export async function applyRetention(v: R2Vault, o: { keepLast: number; keepDays: number; minKeep?: number; now?: Date; dryRun?: boolean; verify?: (id: string) => Promise<boolean> }): Promise<RetentionResult> {
   const minKeep = Math.max(1, o.minKeep ?? 2), now = (o.now ?? new Date()).getTime();
-  const dated: { id: string; at: number }[] = [], unreadable: string[] = [];
+  const dated: { id: string; at: number }[] = [], unreadable: string[] = [], unverified: string[] = [];
   for (const s of (await listBackups(v)).filter((x) => x.sealed && x.manifest)) {
     try { dated.push({ id: s.id, at: Date.parse((JSON.parse((await v.get(`${BACKUP_PREFIX}${s.id}.manifest.json`)).toString("utf8")) as Manifest).taken_at) }); } catch { unreadable.push(s.id); }
   }
   dated.sort((a, b) => b.at - a.at);
-  const keep = new Set(dated.filter((d, i) => i < Math.max(o.keepLast, minKeep) || (Number.isFinite(d.at) && now - d.at < o.keepDays * 86_400_000) || !Number.isFinite(d.at)).map((d) => d.id));
-  const gone = dated.filter((d) => !keep.has(d.id)).map((d) => d.id);
-  if (!o.dryRun) for (const id of gone) { await v.remove(`${BACKUP_PREFIX}${id}.sealed`); await v.remove(`${BACKUP_PREFIX}${id}.manifest.json`); }
-  return { deleted: gone, kept: [...keep], unreadable };
+  if (!o.verify) return { deleted: [], kept: dated.map((d) => d.id), unreadable, unverified, note: "no verifier was given, so nothing was deleted" };
+  const good: { id: string; at: number }[] = [];
+  for (const d of dated) { let ok = false; try { ok = await o.verify(d.id); } catch { ok = false; } if (ok) good.push(d); else unverified.push(d.id); }
+  if (!good.length) return { deleted: [], kept: dated.map((d) => d.id), unreadable, unverified, note: "no backup could be verified, so nothing was deleted" };
+  const keep = new Set(good.filter((d, i) => i < Math.max(o.keepLast, minKeep) || (Number.isFinite(d.at) && now - d.at < o.keepDays * 86_400_000) || !Number.isFinite(d.at)).map((d) => d.id));
+  const gone = good.filter((d) => !keep.has(d.id)).map((d) => d.id);
+  if (!o.dryRun && gone.length) {
+    let still = false; try { still = await o.verify(good[0]!.id); } catch { still = false; }
+    if (!still) return { deleted: [], kept: dated.map((d) => d.id), unreadable, unverified, note: "the newest verified backup no longer verifies, so nothing was deleted" };
+    for (const id of gone) { await v.remove(`${BACKUP_PREFIX}${id}.sealed`); await v.remove(`${BACKUP_PREFIX}${id}.manifest.json`); }
+  }
+  return { deleted: gone, kept: [...keep, ...unverified], unreadable, unverified };
 }
