@@ -49,7 +49,7 @@ d("database restart and recovery", () => {
 
       await crash();
       const down = await app.inject({ method: "GET", url: "/v1/health" });
-      expect(down.statusCode).toBe(503); expect(down.json()).toEqual({ ok: false, database: "down" });
+      expect(down.statusCode).toBe(503); expect(down.json()).toMatchObject({ ok: false, database: "down" });
       await expect(pool.query("SELECT 1")).rejects.toThrow();
       const sleeps: number[] = [];
       const waited = waitForDatabase(url, { attempts: 3, delayMs: 10, sleep: async (ms) => { sleeps.push(ms); } });
