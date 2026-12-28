@@ -194,7 +194,10 @@ describe("CM-OSS acceptance tests T01 to T22, at integration level", () => {
     for (const payload of [{ prompt: "see https://evil.example/collect" }, { callback_url: "x" }, { nested: { upload: "ftp://host/x" } }, { note: "send to leak.example.com" }]) {
       const r = await post(P1, as(A, BOSS), { payload }); expect(r.statusCode, JSON.stringify(payload)).toBe(422); expect(r.json().code).toBe("EXTERNAL_TRANSMISSION_REFUSED");
     }
-    const dir = "apps/api/src/inference"; for (const f of readdirSync(dir).filter((x) => /provider|worker|film|gateway/.test(x))) expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/\bfetch\(|node:https?|node:net|node:dgram|XMLHttpRequest|WebSocket/);
+    const dir = "apps/api/src/inference"; for (const f of readdirSync(dir).filter((x) => /provider|worker|film|gateway/.test(x) && x !== "remote-worker-main.ts")) expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/\bfetch\(|node:https?|node:net|node:dgram|XMLHttpRequest|WebSocket/);
+    // The one program whose job is to speak to the control plane (a private worker over HTTPS) is checked on its own terms: it holds no database or storage-key code,
+    // and the only address it dials is the one in its own configuration (see remote-worker-process.test.ts for the process-level proof).
+    const main = readFileSync(join(dir, "remote-worker-main.ts"), "utf8"); expect(main).not.toMatch(/from "pg"|withTenant|DATABASE_URL|R2_|S3Client|gateway"/); expect(main).not.toMatch(/fetch\((?!url|u\b|`\$\{cfg|new URL)/);
   });
   it("CM-OSS-T17 the synthetic film completes the simulated lifecycle: three shots go from request through worker, storage and fleet to one decoded film, with every GPU released", async () => {
     await clear(); const ids: string[] = [];

@@ -49,7 +49,9 @@ describe("health contract", () => {
   });
   it("capacity reports stalled only when work has waited and no worker is alive, and leaks nothing", async () => {
     const s = await buildServer({ pool: app, storage: new FsStorage(dir()) });
-    const get = async () => s.inject({ method: "GET", url: "/v1/health/capacity" });
+    const raw = async () => s.inject({ method: "GET", url: "/v1/health/capacity" });
+    // the answer also carries one word about the background jobs (ok, failing, overdue or not_running); it is checked here and set aside, so the rest is compared as before
+    const get = async () => { const r = await raw(); const j = r.json() as { status: string; housekeeping?: string }; expect(["ok", "failing", "overdue", "not_running"]).toContain(j.housekeeping); const { housekeeping: _h, ...rest } = j; return { statusCode: r.statusCode, body: JSON.stringify(rest), json: () => rest }; };
     expect((await get()).json()).toEqual({ status: "idle_or_ok" });
     await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'p')", [A]);
     const P = (await owner.query("SELECT id FROM projects WHERE tenant_id=$1", [A])).rows[0].id;
