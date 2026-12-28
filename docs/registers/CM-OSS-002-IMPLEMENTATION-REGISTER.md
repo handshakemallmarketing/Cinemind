@@ -25,7 +25,7 @@ Evidence words: Implemented, Tested, Simulated, Independently verified, Producti
 | CM-OSS-T03 unauthorized live inference refused | Tested at the rule level; the database also refuses to store the switch as on |
 | CM-OSS-T13 unapproved fallback refused | Partly: model selection never falls back; provider-level fallback has no code to test yet |
 | CM-OSS-T22 production inference disabled | Tested (database check and rule level) |
-| T04 to T12, T14 to T21 | Superseded: see CM-CERTIFICATION-EVIDENCE.md |
+| T04 to T21 | Re-mapped against the mandate's own definitions: see CM-CERTIFICATION-EVIDENCE.md (the earlier labels were wrong) |
 
 ## Notes
 - The earlier commercial live-writer design (Anthropic, OpenAI) is superseded in direction by CM-OSS-001 and is paused. Its gates and at-most-once sending are built and stay as safeguards. No key, provider call or spend exists.
@@ -92,7 +92,7 @@ What it does: one door (`submit`, `cancel`, `progressOf`, `runNext`, `recoverLos
 
 Live inference is denied at five places: the API (`mode` other than `simulation`), the gateway's re-check, the worker's dispatch re-check, the queue table (`mode` and `provider` are constrained to `simulation` and `synthetic`), and the database trigger that calls `assert_checkpoint_usable` on insert and on dispatch.
 
-Acceptance tests covered at integration level so far (all in `apps/api/test/inference-gateway.test.ts`): T03, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16, T17, T22. Break checks: removing the dispatch re-check failed T08; removing the budget check failed T10.
+Acceptance-test mapping here was wrong and is superseded by CM-CERTIFICATION-EVIDENCE.md. Break checks: removing the dispatch re-check failed T08; removing the budget check failed T10.
 
 Not done: the HTTP routes that expose the gateway, the router (Phase D), and any tie from a take or shot to a request. The synthetic prices are invented placeholders, not provider quotes.
 
