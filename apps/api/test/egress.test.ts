@@ -21,3 +21,24 @@ describe("network egress from media and render child processes", () => {
     } finally { srv.close(); }
   });
 });
+
+// Fail closed: when the host cannot isolate (simulated with CM_EGRESS_ISOLATION=off), a required-isolation setting refuses to start the child.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+describe("when isolation is unavailable", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cm-egress-")); const file = join(dir, "probe.mts");
+  writeFileSync(file, `import { egressIsolation, sandboxed } from ${JSON.stringify(join(process.cwd(), "apps/api/src/media.ts"))};
+const m = await egressIsolation();
+try { await sandboxed("true", []); console.log("RAN " + m); } catch (e) { console.log("REFUSED " + m + " " + String((e as Error).message).slice(0, 40)); }`);
+  const run = (env: Record<string, string>) => spawnSync(process.execPath, [join(process.cwd(), "node_modules/tsx/dist/cli.mjs"), file], { env: { PATH: process.env.PATH!, CM_EGRESS_ISOLATION: "off", ...env }, encoding: "utf8", cwd: dir });
+  it("refuses to start the child when isolation is required", () => {
+    const r = run({ CM_REQUIRE_EGRESS_ISOLATION: "1" });
+    expect(r.stdout, r.stderr).toContain("REFUSED none EGRESS_ISOLATION_UNAVAILABLE");
+  });
+  it("reports 'none' rather than pretending, when isolation is not required", () => {
+    const r = run({});
+    expect(r.stdout, r.stderr).toContain("RAN none");   // runs, but the health answer says media_network_isolation is none
+  });
+});

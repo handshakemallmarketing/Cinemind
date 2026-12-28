@@ -1,4 +1,5 @@
 import { JobRunner } from "./runner";
+import { egressIsolation } from "./media";
 import { databaseAnswers } from "../../../packages/db/src/pool";
 import Fastify, { type FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
@@ -55,7 +56,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
     if (s) rememberSession(req, s);
   });
   // A yes-or-no for the host to ask, with no company data in it. 503 while the database does not answer, so a host holds traffic back.
-  app.get("/v1/health", async (_req, reply) => { const ok = await databaseAnswers(opts.pool); return reply.code(ok ? 200 : 503).send({ ok, database: ok ? "up" : "down" }); });
+  app.get("/v1/health", async (_req, reply) => { const ok = await databaseAnswers(opts.pool); const iso = await egressIsolation(); return reply.code(ok ? 200 : 503).send({ ok, database: ok ? "up" : "down", media_network_isolation: iso, media_isolation_required: process.env.CM_REQUIRE_EGRESS_ISOLATION === "1" }); });
   registerPeopleHook(app, opts.pool, { appOrigin: opts.appOrigin });
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err

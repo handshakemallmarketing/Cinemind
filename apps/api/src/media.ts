@@ -57,7 +57,8 @@ export function decoderVersion(): Promise<string> {
 // CM_REQUIRE_EGRESS_ISOLATION=1, the child is refused instead of run unisolated.
 let isolation: Promise<"network-namespace" | "none"> | undefined;
 export function egressIsolation(): Promise<"network-namespace" | "none"> {
-  isolation ??= run("unshare", ["-n", "true"], { timeout: 5000, env: { PATH: "/usr/bin:/bin" } }).then(() => "network-namespace" as const, () => "none" as const);
+  // CM_EGRESS_ISOLATION=off is for a host known not to allow namespaces (and for tests): the answer is then plainly "none", never a guess.
+  isolation ??= process.env.CM_EGRESS_ISOLATION === "off" ? Promise.resolve("none" as const) : run("unshare", ["-n", "true"], { timeout: 5000, env: { PATH: "/usr/bin:/bin" } }).then(() => "network-namespace" as const, () => "none" as const);
   return isolation;
 }
 export async function sandboxed(bin: string, args: string[], over: { timeoutMs?: number; cpuSeconds?: number; maxOutputBytes?: number; cwd?: string; fsizeBytes?: number } = {}) {

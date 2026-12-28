@@ -34,7 +34,7 @@ const SCENES = [
 ];
 const scenes: string[] = [], shots: string[] = [], requests: string[] = [], assets: string[] = [];
 const chars: Record<string, string> = {};
-let timelineRev = 0, filmKey = "";
+let REV: Awaited<ReturnType<typeof reviewers>>["reviewer"]; let timelineRev = 0, filmKey = "";
 
 beforeAll(async () => {
   ({ owner, app } = await freshDb());
@@ -42,7 +42,7 @@ beforeAll(async () => {
   await owner.query("INSERT INTO members(tenant_id,principal_id,role,project_scope) VALUES ($1,$2,'owner','all'),($1,$3,'director','all'),($1,$4,'editor','all'),($5,$6,'owner','all')", [A, BOSS, DIR, EDITOR, B, OUT]);
   await owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1, 1000000000)", [A]);
   await owner.query("SELECT provision_simulated_node('sim-24', 'Simulated 24GB', 24, 1), provision_simulated_node('sim-48', 'Simulated 48GB', 48, 1)");
-  const { reviewer } = await reviewers(owner);
+  const { reviewer } = await reviewers(owner); REV = reviewer;
   await syntheticCheckpoint(owner, reviewer, "t2-wan", { family: "wan", role: "preview", modes: ["text_to_video"], vram: 12 });
   srv = await buildServer({ pool: app, allowTestSessions: true, storage: store });
   P = (await ok(call("POST", "/v1/projects", BOSS, { brief: "CM-TEST-002 The Cartographer's Lantern (synthetic)" }))).id;
@@ -372,5 +372,31 @@ describe("CM-TEST-003: the Cartographer's Lantern, whole production and recovery
     // Receipts: every decision behind this film is recorded, immutable and tied to a manifest.
     const rec = (await owner.query("SELECT kind, manifest_hash FROM production_decisions WHERE project_id=$1 AND id IN ($2,$3) ORDER BY kind", [P, fa.id, ex.id])).rows;
     expect(rec.map((x) => x.kind)).toEqual(["film_approval", "private_export"]); expect(rec.every((x) => /^[0-9a-f]{64}$/.test(x.manifest_hash))).toBe(true);
+  });
+  it("18. CM-006: storage interruption and emergency suspension are survived, with nothing lost, duplicated or paid for twice", async () => {
+    const ex = (await owner.query("SELECT id FROM production_decisions WHERE project_id=$1 AND kind='private_export' AND id NOT IN (SELECT decision_id FROM production_decision_revocations) ORDER BY created_at DESC LIMIT 1", [P])).rows[0].id;
+    const url = `/v1/projects/${P}/production/exports/${ex}/download`;
+    expect((await call("GET", url, DIR)).statusCode).toBe(200);
+    // The object store goes away: the download is refused plainly, nothing about the approval changes, and it works again when storage returns.
+    const real = store.withLocalFile.bind(store); const before = (await owner.query("SELECT count(*)::int n FROM production_decisions")).rows[0].n;
+    (store as { withLocalFile: unknown }).withLocalFile = async () => { throw new Error("storage unavailable"); };
+    try {
+      const down = await call("GET", url, DIR); expect(down.statusCode).toBeGreaterThanOrEqual(500); expect(down.json().code ?? "").not.toBe("");
+      expect((await call("POST", `/v1/projects/${P}/inference/${requests[0]}/import`, BOSS, {})).statusCode).toBe(200);   // already imported: the receipt answers without touching storage
+    } finally { (store as { withLocalFile: unknown }).withLocalFile = real; }
+    expect((await owner.query("SELECT count(*)::int n FROM production_decisions")).rows[0].n).toBe(before);
+    expect((await call("GET", url, DIR)).statusCode).toBe(200);
+    // Emergency suspension: work accepted before the suspension is not run, is never imported, and its reserved spend is released.
+    const reviewer = REV;
+    const ck = await syntheticCheckpoint(owner, reviewer, "t3-suspend", { family: "qwen_image", role: "image", modes: ["image"], vram: 12 });
+    const held = async () => (await owner.query("SELECT coalesce(sum(estimate_micros),0)::bigint n FROM inference_requests WHERE tenant_id=$1 AND exposure_open", [A])).rows[0].n;
+    const was = await held();
+    const r = await ok(call("POST", `/v1/projects/${P}/inference`, BOSS, { kind: "image", territory: "GH", use: "internal_testing", payload: { prompt: "a lantern" } }, A, { "idempotency-key": "t3-suspend-0001" }), 202);
+    await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [reviewer.secret, ck.id, "Emergency suspension during CM-TEST-003."]);
+    for (let k = 0; k < 20; k++) { const w = await runNext(app, A, { storage: store, workerId: `sus-${k % 2}` }); if (!w || w.outcome === "no_capacity") break; }
+    const row = (await owner.query("SELECT status FROM inference_requests WHERE id=$1", [r.id])).rows[0];
+    expect(row.status).toBe("failed");
+    expect((await call("POST", `/v1/projects/${P}/inference/${r.id}/import`, BOSS, {})).statusCode).toBe(409);   // nothing to import
+    expect(await held()).toEqual(was);                                                                          // no exposure left open
   });
 });
