@@ -134,6 +134,33 @@ describe("the inference gateway, with the synthetic provider only", () => {
     expect(await row(a.id)).toMatchObject({ status: "succeeded", attempts: 2 });
     expect(await receipts(a.id)).toContain("requeued:WORKER_LOST");
   });
+  it("an expired attempt cannot settle work reclaimed by the same worker ID", async () => {
+    const tenant = (await owner.query("INSERT INTO tenants(name) VALUES('Fence') RETURNING id")).rows[0].id;
+    const project = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'b') RETURNING id", [tenant])).rows[0].id;
+    await setCeiling(tenant, 100_000_000);
+    const a = await submit(app, base({ tenantId: tenant, projectId: project, payload: { seconds: 1, synthetic_scenario: "slow" } }));
+    const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const firstStarted = deferred(), firstRelease = deferred(), secondStarted = deferred(), secondRelease = deferred();
+    const first = runNext(app, tenant, { workerId: "reused-id", sleep: async () => { firstStarted.resolve(); await firstRelease.promise; } });
+    let second: ReturnType<typeof runNext> | undefined;
+    try {
+      await firstStarted.promise;
+      await owner.query("UPDATE inference_requests SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [a.id]);
+      expect(await recoverLost(app, tenant)).toBe(1);
+      second = runNext(app, tenant, { workerId: "reused-id", sleep: async () => { secondStarted.resolve(); await secondRelease.promise; } });
+      await secondStarted.promise;
+      expect(await row(a.id)).toMatchObject({ status: "running", attempts: 2 });
+      firstRelease.resolve();
+      expect(await first).toEqual({ id: a.id, outcome: "abandoned" });
+      expect(await row(a.id)).toMatchObject({ status: "running", attempts: 2, progress: 25, output_sha256: null });
+      secondRelease.resolve();
+      expect(await second).toEqual({ id: a.id, outcome: "succeeded" });
+      expect((await receipts(a.id)).filter((e) => e === "succeeded")).toHaveLength(1);
+    } finally {
+      firstRelease.resolve(); secondRelease.resolve();
+      await Promise.allSettled([first, ...(second ? [second] : [])]);
+    }
+  }, 15000);
   it("receipts cannot be edited or removed, and refusals leave a receipt too", async () => {
     await expect(owner.query("UPDATE inference_receipts SET event='accepted'")).rejects.toThrow(/cannot be changed/);
     await expect(owner.query("DELETE FROM inference_receipts")).rejects.toThrow(/cannot be changed/);
