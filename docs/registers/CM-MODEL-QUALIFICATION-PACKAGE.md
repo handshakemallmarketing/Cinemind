@@ -56,3 +56,28 @@ Evidence scope: the license page was read through an external read-only connecto
 1. Obtain approval for scoped read-only access to official Hugging Face model-repository metadata, license files and file manifests. No weights, remote code execution or inference. The external license-page evidence above does not establish that the engineering runtime has network access.
 2. Then, for each checkpoint, record the exact commit SHA, the license file at that SHA with its hash, the file list with sizes, and the declared hardware figure, as `registry` rows. Leave `commercial_use` as `unverified` until a person signs the finding.
 3. Qualification for GPU benchmarking additionally needs the benchmark protocol approved. That is outside this package.
+
+
+## Hugging Face metadata read 2026-12-28 (CM-006, read-only; no weights downloaded)
+
+Access: `huggingface.co` allowed by the owner for license, revision, configuration and manifest reading only. Only the repository metadata API and files named LICENSE or NOTICE (under 300 KB) were fetched. Full manifests with per-file sizes and LFS SHA-256 hashes are in `evidence/hf-metadata-2026-12-28.json`. The revision is the repository head at read time, not a revision anyone has approved.
+
+| Checkpoint | Head revision read | License per card | License files at that revision (SHA-256 prefix) | Manifest |
+|---|---|---|---|---|
+| Wan-AI/Wan2.2-TI2V-5B | `921dbaf3f1674a56f47e83fb80a34bac8a8f203e` | apache-2.0 | none in repo (card metadata only) | 23 files, 34.2 GB |
+| Wan-AI/Wan2.2-I2V-A14B | `206a9ee1b7bfaaf8f7e4d81335650533490646a3` | apache-2.0 | none in repo (card metadata only) | 33 files, 126.2 GB |
+| tencent/HunyuanVideo-1.5 | `9b49404b3f5df2a8f0b31df27a0c7ab872e7b038` | other / tencent-hunyuan-community | `LICENSE` `c38236952096107a…`; `NOTICE` `534cc588b1883900…` | 46 files, 371.8 GB |
+| Skywork/SkyReels-V2-DF-14B-720P | `21bae7ad4dd1335500988ce7ad56d6c532fc8a44` | other / skywork-license | `LICENSE` `62fd7840fe6fa183…` | 19 files, 69.0 GB |
+| Skywork/SkyReels-V3-R2V-14B | `8df04fa97e062099633b366d19a6b0b2dabd5a69` | other / skywork-license | `LICENSE` `89479612798f44f4…` | 21 files, 51.8 GB |
+| Qwen/Qwen3.5-9B | `c202236235762e1c871ad0ccb60c8ee5ba337b9a` | apache-2.0 | `LICENSE` `bbedc3fda3305820…` | 16 files, 19.3 GB |
+| Qwen/Qwen-Image-2512 | `25468b98e3276ca6700de15c6628e51b7de54a26` | apache-2.0 | none in repo (card metadata only) | 30 files, 57.7 GB |
+| Qwen/Qwen-Image-Edit-2511 | `6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9` | apache-2.0 | none in repo (card metadata only) | 35 files, 57.7 GB |
+| deepseek-ai/DeepSeek-R1-Distill-Qwen-14B | `1df8507178afcc1bef68cd8c393f61a886323761` | mit | `LICENSE` `1c8f573e830ca9b3…` | 13 files, 29.5 GB |
+
+Findings:
+- **Hunyuan:** the license text at head `9b49404…` is byte-identical to the text at the reviewer's pinned revision `6c23f06…` (SHA-256 `c38236952096107a…`). Territory, output-use and training restrictions above stand. Recommendation accepted: Hunyuan stays a restricted candidate, not a default.
+- **Wan 2.2 (both):** the card says `apache-2.0` but the repositories contain **no LICENSE file**. The grant rests on card metadata, which is weaker than a license file. Needs a person's decision.
+- **SkyReels V2 and V3:** the card says `other / skywork-license`; the LICENSE file is a model-card page that points to the Skywork Community License PDF, whose terms remain **unread**. The two files differ, so each must be read.
+- **Qwen3.5-9B, DeepSeek R1 distill:** license files present (Apache-2.0 and MIT texts). The R1 distill is derived from Qwen2.5; the upstream Qwen license obligations are not read.
+- **Qwen-Image-2512 and Edit-2511:** `apache-2.0` on the card, no license file in the repository.
+- Component licenses (VAE, text encoder, tokenizer inside each repository) and hardware requirements beyond what each model card states have **not** been assessed. No checkpoint advances from `discovered`.

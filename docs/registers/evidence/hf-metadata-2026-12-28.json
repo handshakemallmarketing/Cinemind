@@ -1,0 +1,1319 @@
+[
+ {
+  "repo": "Wan-AI/Wan2.2-TI2V-5B",
+  "sha": "921dbaf3f1674a56f47e83fb80a34bac8a8f203e",
+  "license_tag": "apache-2.0",
+  "license_name": null,
+  "gated": false,
+  "lastModified": "2025-08-07T10:22:24.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1866,
+    "lfs_sha256": null
+   },
+   {
+    "path": ".msc",
+    "bytes": 507,
+    "lfs_sha256": null
+   },
+   {
+    "path": ".mv",
+    "bytes": 36,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 15935,
+    "lfs_sha256": null
+   },
+   {
+    "path": "Wan2.2_VAE.pth",
+    "bytes": 2818839170,
+    "lfs_sha256": "20eb789667fa5e60e7516bf509512f6cb61f01b0aa0695eadaea930c13892b36"
+   },
+   {
+    "path": "assets/comp_effic.png",
+    "bytes": 202156,
+    "lfs_sha256": "75ee012dcfb08365bec67a3ec7afc126fc2817f79b9f80e38711792d4770e32b"
+   },
+   {
+    "path": "assets/logo.png",
+    "bytes": 56322,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/moe_2.png",
+    "bytes": 527914,
+    "lfs_sha256": "4ea471ccb64349bd08bc9a78f336ae000e9ca3b40da9a652b8028b214a8c6093"
+   },
+   {
+    "path": "assets/moe_arch.png",
+    "bytes": 74900,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/performance.png",
+    "bytes": 306535,
+    "lfs_sha256": "97ef99c13c8ae717a8a11c8d8ec927b69077c647cc6689755d08fc38e7fbb830"
+   },
+   {
+    "path": "assets/vae.png",
+    "bytes": 165486,
+    "lfs_sha256": "4aaea5e187f1c5908e15ade5bef24c9fb59882986bc3d2ad75f7fe820f3d772f"
+   },
+   {
+    "path": "config.json",
+    "bytes": 251,
+    "lfs_sha256": null
+   },
+   {
+    "path": "configuration.json",
+    "bytes": 43,
+    "lfs_sha256": null
+   },
+   {
+    "path": "diffusion_pytorch_model-00001-of-00003.safetensors",
+    "bytes": 9825014472,
+    "lfs_sha256": "720b06c4ade5e87c1246bba8ac95b664c638749cd9b102cf84d823bb44c026a1"
+   },
+   {
+    "path": "diffusion_pytorch_model-00002-of-00003.safetensors",
+    "bytes": 9995661736,
+    "lfs_sha256": "09ec5ef720d8396f6cfa51fbdcbdb2327e37722afd6e89fd38f1e7e5e782c283"
+   },
+   {
+    "path": "diffusion_pytorch_model-00003-of-00003.safetensors",
+    "bytes": 178558176,
+    "lfs_sha256": "6306f7894c345de9093ad588771c2abfaeb668a81f7a6d9a918bd26ba3568e49"
+   },
+   {
+    "path": "diffusion_pytorch_model.safetensors.index.json",
+    "bytes": 72865,
+    "lfs_sha256": null
+   },
+   {
+    "path": "examples/i2v_input.JPG",
+    "bytes": 250628,
+    "lfs_sha256": "077e3d965090c9028c69c00931675f42e1acc815c6eb450ab291b3b72d211a8e"
+   },
+   {
+    "path": "google/umt5-xxl/special_tokens_map.json",
+    "bytes": 6623,
+    "lfs_sha256": null
+   },
+   {
+    "path": "google/umt5-xxl/spiece.model",
+    "bytes": 4548313,
+    "lfs_sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+   },
+   {
+    "path": "google/umt5-xxl/tokenizer.json",
+    "bytes": 16837417,
+    "lfs_sha256": "6e197b4d3dbd71da14b4eb255f4fa91c9c1f2068b20a2de2472967ca3d22602b"
+   },
+   {
+    "path": "google/umt5-xxl/tokenizer_config.json",
+    "bytes": 61728,
+    "lfs_sha256": null
+   },
+   {
+    "path": "models_t5_umt5-xxl-enc-bf16.pth",
+    "bytes": 11361920418,
+    "lfs_sha256": "7cace0da2b446bbbbc57d031ab6cf163a3d59b366da94e5afe36745b746fd81d"
+   }
+  ],
+  "total_bytes": 34203123497,
+  "license_files": {}
+ },
+ {
+  "repo": "Wan-AI/Wan2.2-I2V-A14B",
+  "sha": "206a9ee1b7bfaaf8f7e4d81335650533490646a3",
+  "license_tag": "apache-2.0",
+  "license_name": null,
+  "gated": false,
+  "lastModified": "2025-08-07T09:42:48.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1866,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 16192,
+    "lfs_sha256": null
+   },
+   {
+    "path": "Wan2.1_VAE.pth",
+    "bytes": 507609880,
+    "lfs_sha256": "38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981"
+   },
+   {
+    "path": "assets/comp_effic.png",
+    "bytes": 202156,
+    "lfs_sha256": "75ee012dcfb08365bec67a3ec7afc126fc2817f79b9f80e38711792d4770e32b"
+   },
+   {
+    "path": "assets/logo.png",
+    "bytes": 56322,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/moe_2.png",
+    "bytes": 527914,
+    "lfs_sha256": "4ea471ccb64349bd08bc9a78f336ae000e9ca3b40da9a652b8028b214a8c6093"
+   },
+   {
+    "path": "assets/moe_arch.png",
+    "bytes": 74900,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/performance.png",
+    "bytes": 306535,
+    "lfs_sha256": "97ef99c13c8ae717a8a11c8d8ec927b69077c647cc6689755d08fc38e7fbb830"
+   },
+   {
+    "path": "assets/vae.png",
+    "bytes": 165486,
+    "lfs_sha256": "4aaea5e187f1c5908e15ade5bef24c9fb59882986bc3d2ad75f7fe820f3d772f"
+   },
+   {
+    "path": "configuration.json",
+    "bytes": 47,
+    "lfs_sha256": null
+   },
+   {
+    "path": "examples/i2v_input.JPG",
+    "bytes": 250628,
+    "lfs_sha256": "077e3d965090c9028c69c00931675f42e1acc815c6eb450ab291b3b72d211a8e"
+   },
+   {
+    "path": "google/umt5-xxl/special_tokens_map.json",
+    "bytes": 6623,
+    "lfs_sha256": null
+   },
+   {
+    "path": "google/umt5-xxl/spiece.model",
+    "bytes": 4548313,
+    "lfs_sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+   },
+   {
+    "path": "google/umt5-xxl/tokenizer.json",
+    "bytes": 16837417,
+    "lfs_sha256": "6e197b4d3dbd71da14b4eb255f4fa91c9c1f2068b20a2de2472967ca3d22602b"
+   },
+   {
+    "path": "google/umt5-xxl/tokenizer_config.json",
+    "bytes": 61728,
+    "lfs_sha256": null
+   },
+   {
+    "path": "high_noise_model/config.json",
+    "bytes": 250,
+    "lfs_sha256": null
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model-00001-of-00006.safetensors",
+    "bytes": 9994119944,
+    "lfs_sha256": "aeea563f9d38ec434b6761c497027ed2843220ee3efaf8c92c815255ade955e3"
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model-00002-of-00006.safetensors",
+    "bytes": 9943937936,
+    "lfs_sha256": "fe3b3fcab2b50ff967d971eafbf45e24269c66adacc0881fd6e7f72cd24051e8"
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model-00003-of-00006.safetensors",
+    "bytes": 9943979184,
+    "lfs_sha256": "c5d7ddaae0ef24ab452d852a7a53dde7bdad598cd8542e6824e65b0666f39e7f"
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model-00004-of-00006.safetensors",
+    "bytes": 9839059744,
+    "lfs_sha256": "4e954c73022c0c8cfc09ebe1ad9aa069571af0c8954c0ed3a6b77c5c3d6b542d"
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model-00005-of-00006.safetensors",
+    "bytes": 9839059744,
+    "lfs_sha256": "7c7328fa67ab849427db27145740a3b6531f915ae05f08c0b77c356fd1120be3"
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model-00006-of-00006.safetensors",
+    "bytes": 7595559224,
+    "lfs_sha256": "a95d645bfdac3bf13f96d52299fac1a416c7a3bc8741a3ea58e5b7fd0eb3505f"
+   },
+   {
+    "path": "high_noise_model/diffusion_pytorch_model.safetensors.index.json",
+    "bytes": 96805,
+    "lfs_sha256": null
+   },
+   {
+    "path": "low_noise_model/config.json",
+    "bytes": 250,
+    "lfs_sha256": null
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model-00001-of-00006.safetensors",
+    "bytes": 9994119944,
+    "lfs_sha256": "1127e3dea8c08cd746e36d1a7047a3197449adf13d90725ae0a276aeccaf8521"
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model-00002-of-00006.safetensors",
+    "bytes": 9943937936,
+    "lfs_sha256": "8250fff242339c31ccb55236e3e1cc25566a2c1d777d1833f3231391fd7d0006"
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model-00003-of-00006.safetensors",
+    "bytes": 9943979184,
+    "lfs_sha256": "d0f75d2f41fdab239dbc0624c13ca1c56d79196f2aa0ac57f5f5c68cb53220ea"
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model-00004-of-00006.safetensors",
+    "bytes": 9839059744,
+    "lfs_sha256": "aa6119d3ebf5bae827a1fe19dc8e7cba9dbc5f798635a49f80cc0629ed8a74bf"
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model-00005-of-00006.safetensors",
+    "bytes": 9839059744,
+    "lfs_sha256": "686cedb30b1696e1ba7034c9287cf1e96471aa997815bb6c183dff9fc7994663"
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model-00006-of-00006.safetensors",
+    "bytes": 7595559224,
+    "lfs_sha256": "8b024bda8fb709ba69ec91f1efa5edc19e173d40dcb5b0936050c985167a1be9"
+   },
+   {
+    "path": "low_noise_model/diffusion_pytorch_model.safetensors.index.json",
+    "bytes": 96805,
+    "lfs_sha256": null
+   },
+   {
+    "path": "models_t5_umt5-xxl-enc-bf16.pth",
+    "bytes": 11361920418,
+    "lfs_sha256": "7cace0da2b446bbbbc57d031ab6cf163a3d59b366da94e5afe36745b746fd81d"
+   },
+   {
+    "path": "nohup.out",
+    "bytes": 1147616,
+    "lfs_sha256": null
+   }
+  ],
+  "total_bytes": 126205359703,
+  "license_files": {}
+ },
+ {
+  "repo": "tencent/HunyuanVideo-1.5",
+  "sha": "9b49404b3f5df2a8f0b31df27a0c7ab872e7b038",
+  "license_tag": "other",
+  "license_name": "tencent-hunyuan-community",
+  "gated": false,
+  "lastModified": "2025-12-25T03:58:59.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1937,
+    "lfs_sha256": null
+   },
+   {
+    "path": "LICENSE",
+    "bytes": 16424,
+    "lfs_sha256": null
+   },
+   {
+    "path": "NOTICE",
+    "bytes": 25734,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 59386,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README_CN.md",
+    "bytes": 57481,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/HunyuanVideo_1_5.pdf",
+    "bytes": 8752537,
+    "lfs_sha256": "e8a406684ff3eaed2de3b67414f06a0d9c6ce6409d502f5e4548569a75648158"
+   },
+   {
+    "path": "assets/I2V_GSB.png",
+    "bytes": 199168,
+    "lfs_sha256": "f4849ec98590c053ff7225676fb5ce7d7d4cf2c27ee7ad258e8a3c2983df5460"
+   },
+   {
+    "path": "assets/I2V_Rating.png",
+    "bytes": 288637,
+    "lfs_sha256": "954e95a8fac288156102ab6b5862f9eeda37d5bc75c8f52a6594164a6c49e9f4"
+   },
+   {
+    "path": "assets/T2V_GSB.png",
+    "bytes": 200374,
+    "lfs_sha256": "6a23db475b26b4235e3b21af3febf8f686093c416c61af8e15294dbf5727e66d"
+   },
+   {
+    "path": "assets/T2V_Rating.png",
+    "bytes": 290635,
+    "lfs_sha256": "a9f546c1ccf13bb131096b5e600d809ba4e89ffc93ffbd8a99cbe136bf29b4ff"
+   },
+   {
+    "path": "assets/hy_video_1_5_dit.png",
+    "bytes": 501465,
+    "lfs_sha256": "7ac4aea7216e230b14010c5c19ab9c9c7060f51335deb7c19f09be6b99489d60"
+   },
+   {
+    "path": "assets/hy_video_1_5_vsr.png",
+    "bytes": 533603,
+    "lfs_sha256": "5f7b3ff7e9232b2255316a84993f07cd74ca3df3f8bcd48de69db11e557bf21a"
+   },
+   {
+    "path": "assets/logo.png",
+    "bytes": 90391,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/speed.png",
+    "bytes": 92960,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/step_distillation_comparison.md",
+    "bytes": 1508,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/wechat.png",
+    "bytes": 4752,
+    "lfs_sha256": null
+   },
+   {
+    "path": "config.json",
+    "bytes": 990,
+    "lfs_sha256": null
+   },
+   {
+    "path": "scheduler/scheduler_config.json",
+    "bytes": 354,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/1080p_sr_distilled/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/1080p_sr_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 33325793672,
+    "lfs_sha256": "691dc1b81b49d942e2eb95e6d61b91321e17b868536eaa4e843db6e406390411"
+   },
+   {
+    "path": "transformer/480p_i2v/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/480p_i2v/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "f4d7d3e61404f5c742b57260f1b6a3bc41bb12fc880438252bf37913487dec56"
+   },
+   {
+    "path": "transformer/480p_i2v_distilled/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/480p_i2v_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "f51fe1c4302be44e25afcd1a9186385606482da8a77e2ee7793b0e8385b9cd57"
+   },
+   {
+    "path": "transformer/480p_i2v_step_distilled/config.json",
+    "bytes": 967,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/480p_i2v_step_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 33325523336,
+    "lfs_sha256": "29418e43ef5bfa1868703c26f9b45c622b473960c479dc5be43bba7bd0004f6d"
+   },
+   {
+    "path": "transformer/480p_t2v/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/480p_t2v/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "71f9affa1115fef2b14bd41fba30eab966fe80c9ed98e0fcba495dbc6d8fff86"
+   },
+   {
+    "path": "transformer/480p_t2v_distilled/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/480p_t2v_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "0f35dc10a4037a618b22fef4ee20f8a9d972b4cf2e684764ed8f442fc7a2583f"
+   },
+   {
+    "path": "transformer/720p_i2v/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/720p_i2v/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "0ffd6e2e1c2de585fd011ace1a64105804830aa331ddb25a2fb4a32497f159a4"
+   },
+   {
+    "path": "transformer/720p_i2v_distilled/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/720p_i2v_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "542a9a4367ebfe5c584d925308f63f11070d044e3615b07af95edd4e0500240a"
+   },
+   {
+    "path": "transformer/720p_i2v_distilled_sparse/config.json",
+    "bytes": 1421,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/720p_i2v_distilled_sparse/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "47345844cc15df1e64a38cc9715fa31471c2c1c68a2857404eda027d60f355a6"
+   },
+   {
+    "path": "transformer/720p_sr_distilled/config.json",
+    "bytes": 967,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/720p_sr_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 33325793672,
+    "lfs_sha256": "8fcab24a2404731a5e42d5f4adf7731a69771a3b2fc7786f90233f599947794a"
+   },
+   {
+    "path": "transformer/720p_t2v/config.json",
+    "bytes": 968,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/720p_t2v/diffusion_pytorch_model.safetensors",
+    "bytes": 33306632192,
+    "lfs_sha256": "acb0a23ccd0b6c662a22bcc9783544fd917418227a5bdf5e2cbecb22a142c3cc"
+   },
+   {
+    "path": "upsampler/1080p_sr_distilled/config.json",
+    "bytes": 213,
+    "lfs_sha256": null
+   },
+   {
+    "path": "upsampler/1080p_sr_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 201404760,
+    "lfs_sha256": "a3630a7e0ab21084aa69e5a649f59fba34a7110733c9ca3d4fee781323758198"
+   },
+   {
+    "path": "upsampler/720p_sr_distilled/config.json",
+    "bytes": 192,
+    "lfs_sha256": null
+   },
+   {
+    "path": "upsampler/720p_sr_distilled/diffusion_pytorch_model.safetensors",
+    "bytes": 85854616,
+    "lfs_sha256": "9f04d9306f4f2159bd6351f069c0d0e7e0b8c1dc047eb7fd3954f0d357f85203"
+   },
+   {
+    "path": "vae/config.json",
+    "bytes": 462,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vae/diffusion_pytorch_model.safetensors",
+    "bytes": 5042560980,
+    "lfs_sha256": "2609ed7033c052fdf164afcac71e8a7c82afccdbb001d673444a72f194fbb918"
+   }
+  ],
+  "total_bytes": 371771118874,
+  "license_files": {
+   "LICENSE": {
+    "sha256": "c38236952096107a4adbc164f44cd1768745b0a20090ea858e0954c96a6b8391",
+    "bytes": 16424
+   },
+   "NOTICE": {
+    "sha256": "534cc588b18839005089731fd3907af266386d18288b4349be4d75a7705bbfdf",
+    "bytes": 25734
+   }
+  }
+ },
+ {
+  "repo": "Skywork/SkyReels-V2-DF-14B-720P",
+  "sha": "21bae7ad4dd1335500988ce7ad56d6c532fc8a44",
+  "license_tag": "other",
+  "license_name": "skywork-license",
+  "gated": false,
+  "lastModified": "2025-04-25T02:35:40.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 2293,
+    "lfs_sha256": null
+   },
+   {
+    "path": "LICENSE",
+    "bytes": 3179,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 34858,
+    "lfs_sha256": null
+   },
+   {
+    "path": "Wan2.1_VAE.pth",
+    "bytes": 507609880,
+    "lfs_sha256": "38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981"
+   },
+   {
+    "path": "assets/logo2.png",
+    "bytes": 23490,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/main_pipeline.jpg",
+    "bytes": 183244,
+    "lfs_sha256": "e8fd982dd51a3edd0a1ce451b391526c1a51ea94ae68f5ed79380173dbcce7fb"
+   },
+   {
+    "path": "config.json",
+    "bytes": 281,
+    "lfs_sha256": null
+   },
+   {
+    "path": "diffusion_pytorch_model-00001-of-00006.safetensors",
+    "bytes": 9992481544,
+    "lfs_sha256": "8854859dccac2b6f52a7df4546ba527fc94dab8cf69a0a690cc5b7f1af3ebded"
+   },
+   {
+    "path": "diffusion_pytorch_model-00002-of-00006.safetensors",
+    "bytes": 9943937936,
+    "lfs_sha256": "5e6d65dffc8e737a59c5a97748f8b2813e89e10c7cdc731371c80c70c9af5f70"
+   },
+   {
+    "path": "diffusion_pytorch_model-00003-of-00006.safetensors",
+    "bytes": 9943979184,
+    "lfs_sha256": "7a8180edba11a344ac1e4d8f3b00c4b2ce3d5803239024483614e807f7340e24"
+   },
+   {
+    "path": "diffusion_pytorch_model-00004-of-00006.safetensors",
+    "bytes": 9839059744,
+    "lfs_sha256": "eed67acbbaa98237af3ed5f64efe3ebbc5c715786af3c01e1118809fa6b582af"
+   },
+   {
+    "path": "diffusion_pytorch_model-00005-of-00006.safetensors",
+    "bytes": 9839059744,
+    "lfs_sha256": "41471752ff72b3a74d948286e6f03134139358e686bfd91c3ef0cf2290b5b065"
+   },
+   {
+    "path": "diffusion_pytorch_model-00006-of-00006.safetensors",
+    "bytes": 7595559224,
+    "lfs_sha256": "24180a105b65a77c08550de4488bfbea6cbce19d906a63bd2d7607c3217b456f"
+   },
+   {
+    "path": "diffusion_pytorch_model.safetensors.index.json",
+    "bytes": 96805,
+    "lfs_sha256": null
+   },
+   {
+    "path": "google/umt5-xxl/special_tokens_map.json",
+    "bytes": 6623,
+    "lfs_sha256": null
+   },
+   {
+    "path": "google/umt5-xxl/spiece.model",
+    "bytes": 4548313,
+    "lfs_sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+   },
+   {
+    "path": "google/umt5-xxl/tokenizer.json",
+    "bytes": 16837417,
+    "lfs_sha256": "6e197b4d3dbd71da14b4eb255f4fa91c9c1f2068b20a2de2472967ca3d22602b"
+   },
+   {
+    "path": "google/umt5-xxl/tokenizer_config.json",
+    "bytes": 61728,
+    "lfs_sha256": null
+   },
+   {
+    "path": "models_t5_umt5-xxl-enc-bf16.pth",
+    "bytes": 11361920418,
+    "lfs_sha256": "7cace0da2b446bbbbc57d031ab6cf163a3d59b366da94e5afe36745b746fd81d"
+   }
+  ],
+  "total_bytes": 69045405905,
+  "license_files": {
+   "LICENSE": {
+    "sha256": "62fd7840fe6fa183a9dfce39a427233e8b90b849f96b724e949a09c1c30ca643",
+    "bytes": 3179
+   }
+  }
+ },
+ {
+  "repo": "Skywork/SkyReels-V3-R2V-14B",
+  "sha": "8df04fa97e062099633b366d19a6b0b2dabd5a69",
+  "license_tag": "other",
+  "license_name": "skywork-license",
+  "gated": false,
+  "lastModified": "2026-01-28T03:51:05.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1580,
+    "lfs_sha256": null
+   },
+   {
+    "path": "LICENSE",
+    "bytes": 3166,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 21676,
+    "lfs_sha256": null
+   },
+   {
+    "path": "assets/logo2.png",
+    "bytes": 23490,
+    "lfs_sha256": null
+   },
+   {
+    "path": "model_index.json",
+    "bytes": 400,
+    "lfs_sha256": null
+   },
+   {
+    "path": "scheduler/scheduler_config.json",
+    "bytes": 751,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/config.json",
+    "bytes": 849,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/model-00001-of-00005.safetensors",
+    "bytes": 4972389712,
+    "lfs_sha256": "c0ef3a140898e228a3520c9adec60743d2e8e5b3d229651bb37f1a3921919f99"
+   },
+   {
+    "path": "text_encoder/model-00002-of-00005.safetensors",
+    "bytes": 4899225672,
+    "lfs_sha256": "481c7b2b39771c44df6dd8d13ee12ed072d731b4a650bd092885d4d52db229ad"
+   },
+   {
+    "path": "text_encoder/model-00003-of-00005.safetensors",
+    "bytes": 4966309504,
+    "lfs_sha256": "f93148bcc04052a169e1e49bfcf6125df6cf9bf243cb9c627da75266cf8e35c3"
+   },
+   {
+    "path": "text_encoder/model-00004-of-00005.safetensors",
+    "bytes": 4999880704,
+    "lfs_sha256": "a451792c739c05bca4606190cc2dd16731411bac03b4cf6aacc5767321f857c9"
+   },
+   {
+    "path": "text_encoder/model-00005-of-00005.safetensors",
+    "bytes": 2885866152,
+    "lfs_sha256": "7e76e18d224531b8197a46231cb53daf7f2f6ca707130252becf933026ac4eea"
+   },
+   {
+    "path": "text_encoder/model.safetensors.index.json",
+    "bytes": 22476,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/special_tokens_map.json",
+    "bytes": 7079,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/spiece.model",
+    "bytes": 4548313,
+    "lfs_sha256": "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+   },
+   {
+    "path": "tokenizer/tokenizer.json",
+    "bytes": 16837459,
+    "lfs_sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef"
+   },
+   {
+    "path": "tokenizer/tokenizer_config.json",
+    "bytes": 61728,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/config.json",
+    "bytes": 548,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model.safetensors",
+    "bytes": 28577097168,
+    "lfs_sha256": "ec4e437f9c9b5da504ba1535dbfa6b8d888d295c439e089016b6904d5b8ef922"
+   },
+   {
+    "path": "vae/config.json",
+    "bytes": 724,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vae/diffusion_pytorch_model.safetensors",
+    "bytes": 507591892,
+    "lfs_sha256": "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"
+   }
+  ],
+  "total_bytes": 51829891043,
+  "license_files": {
+   "LICENSE": {
+    "sha256": "89479612798f44f483721f83eba366aec5ab4d10137811de79df37766a6fc26d",
+    "bytes": 3166
+   }
+  }
+ },
+ {
+  "repo": "Qwen/Qwen3.5-9B",
+  "sha": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+  "license_tag": "apache-2.0",
+  "license_name": null,
+  "gated": false,
+  "lastModified": "2026-03-02T00:51:43.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1570,
+    "lfs_sha256": null
+   },
+   {
+    "path": "LICENSE",
+    "bytes": 11544,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 77643,
+    "lfs_sha256": null
+   },
+   {
+    "path": "chat_template.jinja",
+    "bytes": 7756,
+    "lfs_sha256": null
+   },
+   {
+    "path": "config.json",
+    "bytes": 3126,
+    "lfs_sha256": null
+   },
+   {
+    "path": "merges.txt",
+    "bytes": 3353259,
+    "lfs_sha256": null
+   },
+   {
+    "path": "model.safetensors-00001-of-00004.safetensors",
+    "bytes": 5276436216,
+    "lfs_sha256": "db6f444b43d318c92f360a13a25561a6a65b10c0631b8ed305a426dbaa6c380e"
+   },
+   {
+    "path": "model.safetensors-00002-of-00004.safetensors",
+    "bytes": 5335161512,
+    "lfs_sha256": "31c7d7e2dd5d207840b31cc59083c8f4c4718959149e0358c0364052bb9a0330"
+   },
+   {
+    "path": "model.safetensors-00003-of-00004.safetensors",
+    "bytes": 5368717440,
+    "lfs_sha256": "7ec36ba3a4176a44c3c0876ad80c56a2f70c84bf008d82e9501df642f17dadec"
+   },
+   {
+    "path": "model.safetensors-00004-of-00004.safetensors",
+    "bytes": 3325995712,
+    "lfs_sha256": "b62b0c4cd7e44edee103ee8f4fe225f246d5e768e07bfd5f25b63a8aa1fdd0c6"
+   },
+   {
+    "path": "model.safetensors.index.json",
+    "bytes": 79657,
+    "lfs_sha256": null
+   },
+   {
+    "path": "preprocessor_config.json",
+    "bytes": 390,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer.json",
+    "bytes": 12807982,
+    "lfs_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+   },
+   {
+    "path": "tokenizer_config.json",
+    "bytes": 16710,
+    "lfs_sha256": null
+   },
+   {
+    "path": "video_preprocessor_config.json",
+    "bytes": 385,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vocab.json",
+    "bytes": 6722759,
+    "lfs_sha256": null
+   }
+  ],
+  "total_bytes": 19329393661,
+  "license_files": {
+   "LICENSE": {
+    "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a",
+    "bytes": 11544
+   }
+  }
+ },
+ {
+  "repo": "Qwen/Qwen-Image-2512",
+  "sha": "25468b98e3276ca6700de15c6628e51b7de54a26",
+  "license_tag": "apache-2.0",
+  "license_name": null,
+  "gated": false,
+  "lastModified": "2025-12-31T09:47:56.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1519,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 19306,
+    "lfs_sha256": null
+   },
+   {
+    "path": "model_index.json",
+    "bytes": 443,
+    "lfs_sha256": null
+   },
+   {
+    "path": "scheduler/scheduler_config.json",
+    "bytes": 485,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/config.json",
+    "bytes": 3146,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/generation_config.json",
+    "bytes": 244,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/model-00001-of-00004.safetensors",
+    "bytes": 4968243304,
+    "lfs_sha256": "d725335e4ea2399be706469e4b8807716a8fa64bd03468252e9f7acf2415fee4"
+   },
+   {
+    "path": "text_encoder/model-00002-of-00004.safetensors",
+    "bytes": 4991495816,
+    "lfs_sha256": "b1830db6908dcc76df3a71492acbcf2b8cac130114cf1f3c2d9edae8de8c6de3"
+   },
+   {
+    "path": "text_encoder/model-00003-of-00004.safetensors",
+    "bytes": 4932751040,
+    "lfs_sha256": "09c1807c6d00d7cab94f7db39d4c02ebb8537225ccde383861ac48db97945aa6"
+   },
+   {
+    "path": "text_encoder/model-00004-of-00004.safetensors",
+    "bytes": 1691924384,
+    "lfs_sha256": "5dd068336d14d45ffb43cef374d286cc6ba9d8741b028f90a7d040d847961f4a"
+   },
+   {
+    "path": "text_encoder/model.safetensors.index.json",
+    "bytes": 57655,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/added_tokens.json",
+    "bytes": 605,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/chat_template.jinja",
+    "bytes": 2427,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/merges.txt",
+    "bytes": 1671853,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/special_tokens_map.json",
+    "bytes": 613,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/tokenizer_config.json",
+    "bytes": 4686,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/vocab.json",
+    "bytes": 3383407,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/config.json",
+    "bytes": 339,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00001-of-00009.safetensors",
+    "bytes": 4989364312,
+    "lfs_sha256": "1abb592dfb6701994f11dbbe1228d99fef1246e2cdd119a73e030da7c2b4d795"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00002-of-00009.safetensors",
+    "bytes": 4984214160,
+    "lfs_sha256": "f725018bd0b6b54a1529b38f20d38840b69aceefe843b443949e0e035799e88b"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00003-of-00009.safetensors",
+    "bytes": 4946470000,
+    "lfs_sha256": "3de6b71c7d756b4ead46c475f02bc27ff9efe64c43ce2b6790afb9fea81d821b"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00004-of-00009.safetensors",
+    "bytes": 4984213736,
+    "lfs_sha256": "c6877663a33e453e3e7fb73d1c6d006612a3e7b29d6a9f84d697383015e2f4b8"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00005-of-00009.safetensors",
+    "bytes": 4946471896,
+    "lfs_sha256": "31ce58f75ddfaa3851a95397ae5b22e8e435ded5f021dd7d903e138e12586d2e"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00006-of-00009.safetensors",
+    "bytes": 4946451560,
+    "lfs_sha256": "e8c1521290054c832e50086e65e50222e8e9b85cefb595667bc82ee091854772"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00007-of-00009.safetensors",
+    "bytes": 4908690520,
+    "lfs_sha256": "33847ad316bdc789f4b0c522cd0c388a025c6254e6e5b3f9626a6afe175655d3"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00008-of-00009.safetensors",
+    "bytes": 4984232856,
+    "lfs_sha256": "770716dc6e0c7007c2e8fba297f075cae23b45985a4cda3ec4dae5f7b559c03c"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00009-of-00009.safetensors",
+    "bytes": 1170918840,
+    "lfs_sha256": "3f8213dfaaf5aacba65f42c33bc77bb5926506755b1503fa6fa323750088fc0c"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+    "bytes": 198887,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vae/config.json",
+    "bytes": 730,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vae/diffusion_pytorch_model.safetensors",
+    "bytes": 253806966,
+    "lfs_sha256": "0c8bc8b758c649abef9ea407b95408389a3b2f610d0d10fcb054fe171d0a8344"
+   }
+  ],
+  "total_bytes": 57704595735,
+  "license_files": {}
+ },
+ {
+  "repo": "Qwen/Qwen-Image-Edit-2511",
+  "sha": "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9",
+  "license_tag": "apache-2.0",
+  "license_name": null,
+  "gated": false,
+  "lastModified": "2025-12-23T13:13:52.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1580,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 7179,
+    "lfs_sha256": null
+   },
+   {
+    "path": "model_index.json",
+    "bytes": 516,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/added_tokens.json",
+    "bytes": 605,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/chat_template.jinja",
+    "bytes": 1017,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/merges.txt",
+    "bytes": 1671853,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/preprocessor_config.json",
+    "bytes": 826,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/special_tokens_map.json",
+    "bytes": 613,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/tokenizer.json",
+    "bytes": 11421896,
+    "lfs_sha256": "9c5ae00e602b8860cbd784ba82a8aa14e8feecec692e7076590d014d7b7fdafa"
+   },
+   {
+    "path": "processor/tokenizer_config.json",
+    "bytes": 4727,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/video_preprocessor_config.json",
+    "bytes": 910,
+    "lfs_sha256": null
+   },
+   {
+    "path": "processor/vocab.json",
+    "bytes": 2776833,
+    "lfs_sha256": null
+   },
+   {
+    "path": "scheduler/scheduler_config.json",
+    "bytes": 485,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/config.json",
+    "bytes": 3146,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/generation_config.json",
+    "bytes": 244,
+    "lfs_sha256": null
+   },
+   {
+    "path": "text_encoder/model-00001-of-00004.safetensors",
+    "bytes": 4968243304,
+    "lfs_sha256": "d725335e4ea2399be706469e4b8807716a8fa64bd03468252e9f7acf2415fee4"
+   },
+   {
+    "path": "text_encoder/model-00002-of-00004.safetensors",
+    "bytes": 4991495816,
+    "lfs_sha256": "b1830db6908dcc76df3a71492acbcf2b8cac130114cf1f3c2d9edae8de8c6de3"
+   },
+   {
+    "path": "text_encoder/model-00003-of-00004.safetensors",
+    "bytes": 4932751040,
+    "lfs_sha256": "09c1807c6d00d7cab94f7db39d4c02ebb8537225ccde383861ac48db97945aa6"
+   },
+   {
+    "path": "text_encoder/model-00004-of-00004.safetensors",
+    "bytes": 1691924384,
+    "lfs_sha256": "5dd068336d14d45ffb43cef374d286cc6ba9d8741b028f90a7d040d847961f4a"
+   },
+   {
+    "path": "text_encoder/model.safetensors.index.json",
+    "bytes": 57655,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/added_tokens.json",
+    "bytes": 605,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/chat_template.jinja",
+    "bytes": 2427,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/merges.txt",
+    "bytes": 1671853,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/special_tokens_map.json",
+    "bytes": 613,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/tokenizer_config.json",
+    "bytes": 4686,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer/vocab.json",
+    "bytes": 3383407,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/config.json",
+    "bytes": 362,
+    "lfs_sha256": null
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00001-of-00005.safetensors",
+    "bytes": 9973578592,
+    "lfs_sha256": "2a0c30c9ba44a5f11c21ca139e37951430bbde814ff4e0b5b1a68b80530e7a1a"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00002-of-00005.safetensors",
+    "bytes": 9987326072,
+    "lfs_sha256": "54ec249b07b4376e19cf16b764054f03ca03ae2cfbd9939453e2085f4e9bd259"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00003-of-00005.safetensors",
+    "bytes": 9987307440,
+    "lfs_sha256": "c55157843525653161e8f6af5acc670ba3aceff04284f7cf657199d24d065e16"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00004-of-00005.safetensors",
+    "bytes": 9930685712,
+    "lfs_sha256": "ffcfb5a4895702635890a67bad183591e0ae515d794bdcb26e217b27a7f6d12d"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model-00005-of-00005.safetensors",
+    "bytes": 982130472,
+    "lfs_sha256": "2b2556b736629e10a5a0dfa14606f2057f4f81c2ba53f94103682c7ac42d4940"
+   },
+   {
+    "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+    "bytes": 198887,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vae/config.json",
+    "bytes": 730,
+    "lfs_sha256": null
+   },
+   {
+    "path": "vae/diffusion_pytorch_model.safetensors",
+    "bytes": 253806966,
+    "lfs_sha256": "0c8bc8b758c649abef9ea407b95408389a3b2f610d0d10fcb054fe171d0a8344"
+   }
+  ],
+  "total_bytes": 57720463453,
+  "license_files": {}
+ },
+ {
+  "repo": "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B",
+  "sha": "1df8507178afcc1bef68cd8c393f61a886323761",
+  "license_tag": "mit",
+  "license_name": null,
+  "gated": false,
+  "lastModified": "2025-02-24T03:31:45.000Z",
+  "files": [
+   {
+    "path": ".gitattributes",
+    "bytes": 1519,
+    "lfs_sha256": null
+   },
+   {
+    "path": "LICENSE",
+    "bytes": 1064,
+    "lfs_sha256": null
+   },
+   {
+    "path": "README.md",
+    "bytes": 15994,
+    "lfs_sha256": null
+   },
+   {
+    "path": "config.json",
+    "bytes": 664,
+    "lfs_sha256": null
+   },
+   {
+    "path": "figures/benchmark.jpg",
+    "bytes": 777314,
+    "lfs_sha256": null
+   },
+   {
+    "path": "generation_config.json",
+    "bytes": 181,
+    "lfs_sha256": null
+   },
+   {
+    "path": "model-00001-of-000004.safetensors",
+    "bytes": 8714116464,
+    "lfs_sha256": "9a080ebff55b277c0e106f19e4496a88b9f5db4059ea0a6b8ea7d9bb3ad4d0ca"
+   },
+   {
+    "path": "model-00002-of-000004.safetensors",
+    "bytes": 8667059663,
+    "lfs_sha256": "b8bc983706e8db5b270c319be58762f53c6222e0c6cd785c6fd8fd33c2e783e8"
+   },
+   {
+    "path": "model-00003-of-000004.safetensors",
+    "bytes": 8667059711,
+    "lfs_sha256": "557341a00d5c2a75c24e03961d0e716571517d39c70a040633180d9edcbfe285"
+   },
+   {
+    "path": "model-00004-of-000004.safetensors",
+    "bytes": 3491898034,
+    "lfs_sha256": "6ba8a9c8251b8f6c6beef7325102665f22b17c1f52ef76eaaa938bfeab1bd18c"
+   },
+   {
+    "path": "model.safetensors.index.json",
+    "bytes": 48050,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer.json",
+    "bytes": 7031660,
+    "lfs_sha256": null
+   },
+   {
+    "path": "tokenizer_config.json",
+    "bytes": 3071,
+    "lfs_sha256": null
+   }
+  ],
+  "total_bytes": 29548013389,
+  "license_files": {
+   "LICENSE": {
+    "sha256": "1c8f573e830ca9b3ebfeb7ace1823146e22b66f99ee223840e7637c9e745e1c7",
+    "bytes": 1064
+   }
+  }
+ }
+]
