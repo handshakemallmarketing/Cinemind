@@ -14,7 +14,7 @@ Status: **written, not verified in a deployed environment.** No deployment, spen
 
 ## Health and readiness
 
-`GET /v1/health` answers 200 only when the database answers, 503 otherwise (`server.ts`). Railway's health check should use it. It says nothing about the worker. The worker now pulses every 2 s (`worker_heartbeats`, migration 0049). `GET /v1/inference/workers` (owner/director) lists workers, marks one stale after 15 s of quiet, and sets `needs_attention` when work is queued and nothing is alive. A request leased to a stale worker is recovered by `recoverLost` without waiting out its lease; the attempt counter still fences a worker that was only partitioned. Proven with a real process killed by process group (`worker-process.test.ts`). `GET /v1/health` also reports `media_network_isolation` and whether isolation is required.
+Health has three public, sign-in-free answers that carry no company or worker data: `/v1/health/live` (process is up; never asks the database), `/v1/health/ready` (database, storage and, where required, media isolation; 503 otherwise; `/v1/health` is the same answer) and `/v1/health/capacity` (queued work with no live worker is `stalled`, 503). Point Railway's health check at `/v1/health/ready`; alert on `/v1/health/capacity`. Do not use capacity as a restart trigger. The worker now pulses every 2 s (`worker_heartbeats`, migration 0049). `GET /v1/inference/workers` (owner/director) lists workers, marks one stale after 15 s of quiet, and sets `needs_attention` when work is queued and nothing is alive. A request leased to a stale worker is recovered by `recoverLost` without waiting out its lease; the attempt counter still fences a worker that was only partitioned. Proven with a real process killed by process group (`worker-process.test.ts`). `GET /v1/health` also reports `media_network_isolation` and whether isolation is required.
 
 ## Recovery behaviour (proven locally)
 
@@ -41,3 +41,12 @@ Status: **written, not verified in a deployed environment.** No deployment, spen
 3. Enable Railway Postgres backups and restore one into a scratch service.
 4. Run the live R2 tests against a throwaway bucket.
 5. Try `CM_REQUIRE_EGRESS_ISOLATION=1` there.
+
+
+## CM-007 additions (2026-12-28)
+
+- **Storage:** the API and the worker open storage through one function (`storage-open.ts`). Hosted (`CM_HOSTED=1` or any Railway environment variable) without the four R2 settings, both refuse to start. A shared folder between Railway services is not supported. Tested in `shared-storage.test.ts`.
+- **Worker identity:** each start registers `<WORKER_ID>#<random>`; a newer start supersedes the older, whose heartbeat is refused, and it exits with code 3. Tested in `worker-identity.test.ts` and, with real processes, `worker-recovery.test.ts`.
+- **Lost is not stopped:** a lost worker's synthetic work is requeued with recorded evidence; any other work is `quarantined` (GPU held, money counted) until `confirmTermination` records provider or operator evidence (migration 0050). There is no real provider yet, so the non-synthetic path is tested by relabelling a row in a test database.
+- **Worker recovery:** database or storage trouble makes the worker log `recovering` and retry with bounded backoff (0.5 s doubling to 30 s with jitter); SIGTERM stops it (exit 0); the supervisor (Railway) restarts it on crash. Real Postgres kill and restart proven locally.
+- **Not proven on Railway:** any of the above in the hosted environment. See `CM-DEPLOYMENT-AUTHORIZATION-REQUEST.md`.

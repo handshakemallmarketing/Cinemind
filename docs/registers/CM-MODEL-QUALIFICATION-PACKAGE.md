@@ -1,8 +1,10 @@
 # CM-MODEL-QUALIFICATION-PACKAGE
 
-Status: **partial evidence. No checkpoint is qualified, none is enabled, and nothing was downloaded.** Written 2026-12-28 for CM-005-R1. All nine real checkpoints stay `discovered`.
+Status (current, 2026-12-28, CM-007): **No checkpoint is qualified, none is enabled, and nothing was downloaded.** All nine real checkpoints stay `discovered`. Read-only Hugging Face access was authorized and used; revisions, license texts read, publisher file manifests and published hardware statements are in `CM-PRIORITY-MODEL-DOSSIER.md` and `evidence/hf-metadata-2026-12-28.json`. Still open: human license decisions, measured hardware, ComfyUI/dependency pins.
 
-## What could and could not be done from this environment
+The sections below keep the dated CM-005-R1 record. Where they say Hugging Face was unreachable or that revisions and manifests were not obtained, that was true on the date written and is **superseded** by the dossier.
+
+## Historical (CM-005-R1, superseded): what could and could not be done from that environment
 
 | Needed | Result |
 |---|---|
@@ -51,7 +53,7 @@ Evidence scope: the license page was read through an external read-only connecto
 - The Hunyuan rule on improvement of unrelated AI models means its outputs must not enter CINEMIND cross-model training or distillation datasets. Preserve provenance through editing and export.
 - Eligibility of exactly one checkpoint per critical role cannot be shown yet. The leading candidates by license alone are Wan 2.2 (Apache-2.0 on the code; weights unverified) and Qwen-Image (same).
 
-## To finish this package (needs the person's decision)
+## Historical (CM-005-R1): to finish this package. Steps 1–2 were since done, see the dossier; step 3 is `docs/benchmarks/CM-BENCHMARK-SPECIFICATION.md`
 
 1. Obtain approval for scoped read-only access to official Hugging Face model-repository metadata, license files and file manifests. No weights, remote code execution or inference. The external license-page evidence above does not establish that the engineering runtime has network access.
 2. Then, for each checkpoint, record the exact commit SHA, the license file at that SHA with its hash, the file list with sizes, and the declared hardware figure, as `registry` rows. Leave `commercial_use` as `unverified` until a person signs the finding.
