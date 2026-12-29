@@ -22,7 +22,7 @@ Dispositions: **V** verified (test, commit, location cited, ran green locally an
 | 8 | Stale worker delivering after recovery | **V** | `concurrency` "another machine took over: every late call by the first is refused…" and the stale-worker matrix | real DB |
 | 9 | DB outage during cost reservation or reconciliation | **V** | `concurrency` "cost reservation: a request whose acceptance is cut leaves no row and no cost…"; "money reconciliation: cut while the billing report is written…"; "a money reconciliation whose answer was lost is counted once" | actual cut + lost answer |
 
-Invariants (each checked inside those tests): no duplicate settlement **V**; no unauthorized artifact delivery **V**; no duplicate job ownership **V**; no duplicate cost reservation **V**; no stale lease renewal **V**; no lost terminal state **V**; no silent job disappearance **V**; no uncontrolled retry loop **V** (backoff tests `backoff` and `worker-recovery`; the worker's retry is bounded).
+Invariants (each checked inside those tests): no duplicate settlement **V**; no unauthorized artifact delivery **V**; no duplicate job ownership **V**; no duplicate cost reservation **V**; no stale lease renewal **V**; no lost terminal state **V**; no silent job disappearance **V**; no uncontrolled retry loop **IVP** (`worker-recovery` exercises the worker's retry after a database kill; a dedicated bound-on-retries test was not located, so this one is **IVP**).
 
 **≥30 consecutive resilience iterations: IVP.** A first loop was invalid (the PG18 server was down; "no tests" ran) and is discarded. A second loop completed **15 clean iterations** of 34 tests each on PG18 before the session restarted. The full 30 must be run on the frozen candidate; **it has not been**.
 
@@ -65,7 +65,7 @@ Documentation required by R6-B (transaction boundaries, lock ordering, isolation
 | Adversarial synthetic film | **V locally** | `cm-test-005` (35 tests, PG16 and PG18): 12 shots, two characters, revisions, authorization, render, rights revocation, DNA and Film Memory change, approval races. Synthetic only |
 | PG16 and PG18 compatibility | **V with stated limits** | `CM-010-POSTGRES-COMPATIBILITY.md`; full suite on PG16 (1132 pass, 6 skip); on PG18.7 community server build with official PGDG 18.7 client tools: 4 backup suites 28/28, concurrency 30/30, cm-test-005 35/35. **Not** a Railway PG18; community build |
 | Backup and restore | **V locally** | backup suites; populated rehearsal on PG18 (dump, restore into empty scratch database, 21 reconciliation queries identical). **Not shown:** API or worker against the restored copy; real pre-0060 decisions. Hosted: H7, H8 |
-| Rights enforcement (CM-DEC-RIGHTS-001) | **V locally**; signed URL window **HVR**; disputed state **DEF** | `media-rights` (10), `rights-*` suites, `cm-test-005` rights tests. A link issued before revocation stays valid up to 300 s |
+| Rights enforcement (CM-DEC-RIGHTS-001) | **V locally**; signed URL window **HVR**; disputed state **DEF** | `media-rights`, `rights-*` suites, `cm-test-005` rights tests. A link issued before revocation stays valid up to 300 s |
 | DNA invalidation | **V (conservative)** | `cm-test-005` C2; C1 records the OBSERVED behavior that unlinked DNA changes do not stale the film. Automatic association **DEF** (CM-DEC-DNA-001) |
 | Film Memory invalidation | **V (whole-snapshot)** | `cm-test-005` C3, migration 0060. Granular tracking **DEF** (CM-DEC-FM-001) |
 | Approval and authorization uniqueness | **V** | `cm-test-005` A5, A5b to A5h and the 0061 matrix; both PG versions |
@@ -88,7 +88,7 @@ Original CM-009 list: last run before this stretch, **not re-run on the current 
 | Real Auth0 sign-in | **HVR** (H9) |
 | Commercial release of rights | **NI / DEF** (not built) |
 | Secret scanning, branch protection on `main` | recorded governance gap, unchanged (no repository settings touched) |
-| Skipped tests | 6, all `r2-live` (no R2 credentials); on PG18 4 additional skips are PG16-only checks listed in the compatibility document |
+| Skipped tests | 6 locally, all `r2-live` (no R2 credentials). The earlier PG18 run reported 10 skipped; **I have not itemized the 4 additional skips and do not know their cause**: open item, must be reconciled before the final candidate |
 | Spend | none |
 
 ## 8. Why "ENGINEERING COMPLETE" is not declared
