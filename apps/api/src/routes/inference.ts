@@ -50,8 +50,9 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
     }
     try {
       const r = await routeAndSubmit(ctx.pool, { tenantId: s.tenantId, principalId: s.principalId, projectId: id, kind: b.kind as Kind, role: b.role as never, quality: b.quality as never,
-        mode: typeof b.mode === "string" ? b.mode : "simulation", territory: b.territory, use: b.use as never, idempotencyKey: key, payload, inputs });
-      if (b.shot_id) await withTenant(ctx.pool, s.tenantId, async (c) => {
+        mode: typeof b.mode === "string" ? b.mode : "simulation", territory: b.territory, use: b.use as never, idempotencyKey: key, payload, inputs, shotId: b.shot_id as string | undefined });
+      // The binding is part of the ORIGINAL acceptance. A replay never writes one (the router already refused a replay that names a different shot).
+      if (b.shot_id && !r.accepted.replayed) await withTenant(ctx.pool, s.tenantId, async (c) => {
         const cur = (await c.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [b.shot_id])).rows[0];
         if (cur) await c.query("INSERT INTO inference_shot_bindings(tenant_id, request_id, project_id, shot_id, shot_version_id, bound_by) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", [s.tenantId, r.accepted.id, id, b.shot_id, cur.id, s.principalId]);
       });

@@ -249,14 +249,15 @@ export async function deregisterHttp(pool: Pool, v: Verified, identity: unknown)
 
 // Housekeeping: uploads that were authorized and never finished are closed and their temporary objects removed. Nothing accepted is touched.
 // "Closed" and "object removed" are two facts, and the second is recorded only when it is true: an upload is retried on every sweep until its removal has
-// succeeded (the receipt 'upload_abandoned' is that record). A storage outage therefore delays cleanup; it cannot make it forgotten.
+// succeeded (the receipt 'upload_abandoned' is that record) AND the signed PUT address has expired: a removal before then can be undone by a PUT that was already
+// in flight, so the object is removed again until a removal has been recorded after the address stopped working (review round 5). A storage outage therefore delays cleanup; it cannot make it forgotten.
 export async function sweepUploads(pool: Pool, storage: Storage, tenantId: string, o: { all?: boolean; batch?: number } = {}): Promise<number> {
   await withTenant(pool, tenantId, (c) => c.query(
     "UPDATE worker_uploads SET state='abandoned' WHERE state='issued' AND ($1::boolean OR expires_at <= clock_timestamp() OR request_id IN (SELECT id FROM inference_requests WHERE status <> 'running'))", [o.all === true]));
   // Each sweep takes a bounded batch. Objects that have never failed come first, then the ones whose last failure is oldest, so a few objects that keep failing
   // move to the back and cannot keep newer ones from ever being tried (review round 2).
   const todo = await withTenant(pool, tenantId, async (c) => (await c.query(
-    `SELECT u.id, u.request_id FROM worker_uploads u WHERE u.state IN ('abandoned','rejected') AND NOT EXISTS (SELECT 1 FROM inference_receipts r WHERE r.request_id = u.request_id AND r.event = 'upload_abandoned' AND r.detail->>'upload' = u.id::text)
+    `SELECT u.id, u.request_id FROM worker_uploads u WHERE u.state IN ('abandoned','rejected') AND NOT EXISTS (SELECT 1 FROM inference_receipts r WHERE r.request_id = u.request_id AND r.event = 'upload_abandoned' AND r.detail->>'upload' = u.id::text AND r.created_at >= u.expires_at)
       ORDER BY (SELECT max(f.id) FROM inference_receipts f WHERE f.request_id = u.request_id AND f.event = 'upload_cleanup_failed' AND f.detail->>'upload' = u.id::text) NULLS FIRST, u.issued_at, u.id LIMIT $1`, [Math.max(1, Math.floor(o.batch ?? 200))])).rows);
   let done = 0;
   for (const r of todo) {

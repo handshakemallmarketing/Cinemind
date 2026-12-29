@@ -151,6 +151,7 @@ describe("CM-009A review round 1: results and uploads", () => {
     } finally { release(); await slowSrv.close(); }
   });
 
+  const expireAddresses = async (ids: string[]) => { await new Promise((r) => setTimeout(r, 80)); await owner.query("ALTER TABLE worker_uploads DISABLE TRIGGER worker_uploads_guard"); await owner.query("UPDATE worker_uploads SET expires_at = clock_timestamp() - interval '10 milliseconds' WHERE id = ANY($1::uuid[])", [ids]); await owner.query("ALTER TABLE worker_uploads ENABLE TRIGGER worker_uploads_guard"); };   // review round 5: cleanup is final only after the signed address has expired
   it("[finding 3] an object whose removal failed is removed by a later sweep, and the sweep does not claim it finished until it has", async () => {
     const w = await newWorker("r1-sweep"); await w.register(); const id = await queue(); const job = (await claim(w)).job;
     const up = (await w.post("uploads", { identity: w.identity, request_id: id, attempt: job.attempt, mime: "video/mp4", bytes: 100 })).json(); await store.putBytes(up.key, Buffer.alloc(100, 1));
@@ -162,7 +163,9 @@ describe("CM-009A review round 1: results and uploads", () => {
     await sweepUploads(app, flaky, A);
     expect(await store.head(up.key)).toBeNull();                                                                                   // the next sweep retried and finished
     expect((await owner.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='upload_abandoned'", [id])).rows[0].n).toBe(1);
-    await sweepUploads(app, flaky, A); expect((await owner.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='upload_abandoned'", [id])).rows[0].n).toBe(1);   // and it is not repeated
+    await expireAddresses([up.upload_id]);
+    await sweepUploads(app, flaky, A);                                                                                             // one last removal, after the signed address stopped working
+    await sweepUploads(app, flaky, A); expect((await owner.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='upload_abandoned'", [id])).rows[0].n).toBe(2);   // and then it is not repeated
   });
 });
 

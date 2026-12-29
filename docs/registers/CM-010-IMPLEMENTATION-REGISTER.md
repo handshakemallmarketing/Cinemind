@@ -43,3 +43,7 @@ Railway staging and certification environments were not inspected in this pass; 
 - Mutation manifest: **79 controls** (the mandate says 69; the manifest grew by 10 in round 4). Complete run: 77 GUARDED; two controls whose target text changed were re-pointed and re-run alone, GUARDED. The per-control record the mandate asks for (expected and actual failing test, restoration check) is only partly produced by the script today: it records the failing test names and restores sources in a `finally`, but does not yet record exit status or a restoration hash.
 - CI: both runs success on the exact head.
 - Skipped: 6 live R2 tests (need hosted R2), 1 Playwright test (existing skip, reason not re-examined).
+
+## Update after Codex round 5 on `109b0bb`
+
+Codex returned five more findings (2 P1, 3 P2), all fixed with reproducing tests (see `CM-009A-REVIEW-FINDINGS.md`, round 5). Mutation manifest: 84 controls, all GUARDED in one complete run. Full suite 1064 passed, 6 skipped; Playwright 118 passed, 1 skipped (run before the last two test edits; the edits touched unit tests only). The sustained pattern (five rounds, each finding new defects) is itself evidence that the status stays RED and that the CM-R61 invariant matrix is needed before more patching. Open from the reviewers: a claim-blocked-in-resource-lock concurrency test (CM-R55).

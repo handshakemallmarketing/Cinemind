@@ -1,5 +1,5 @@
 import { createServer, connect, isIP, type Server, type Socket } from "node:net";
-import { lookup } from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 
 // CM-009A (CM-R46): the worker host's only way out. The worker host firewall lets the worker program reach ONE local address (this proxy). The proxy reads the
 // hostname the program asks for from the first TLS message (the "server name"), checks it against an exact list, looks the name up ITSELF, refuses any answer
@@ -79,10 +79,21 @@ export type ProxyOptions = {
 export type ProxyStats = { accepted: number; refused: Record<string, number>; open: number };
 export type Proxy = { server: Server; stats: ProxyStats; close: () => Promise<void> };
 
+// The approved destinations are mapped to the local proxy in the worker's hosts file, and the proxy runs on the same host. getaddrinfo (dns.lookup) reads that file, so the
+// proxy would resolve every approved name to loopback and refuse all of it. These calls ask the configured name servers directly and never read the hosts file.
+// If no name server answers, nothing resolves and the connection is refused (closed, not open).
+export async function resolveWithoutHostsFile(host: string): Promise<string[]> {
+  const r = new Resolver({ timeout: 3000, tries: 2 });
+  const [a, b] = await Promise.allSettled([r.resolve4(host), r.resolve6(host)]);
+  const out = [...(a.status === "fulfilled" ? a.value : []), ...(b.status === "fulfilled" ? b.value : [])];
+  if (!out.length) throw new Error("no address from the name servers");
+  return out;
+}
+
 export function createEgressProxy(o: ProxyOptions): Proxy {
   const L = { ...DEFAULT_LIMITS, ...o.limits }, dport = o.port ?? 443, log = o.log ?? (() => undefined);
   const allow = new Map(Object.entries(o.allow).map(([h, p]) => [h.toLowerCase(), new Set(p)]));
-  const resolve = o.resolve ?? (async (h: string) => (await lookup(h, { all: true })).map((a) => a.address));
+  const resolve = o.resolve ?? resolveWithoutHostsFile;
   const addressOk = o.addressOk ?? publicAddress, dial = o.connectTo ?? ((h, p) => connect({ host: h, port: p }));
   const stats: ProxyStats = { accepted: 0, refused: {}, open: 0 }; const recent: number[] = []; const live = new Set<Socket>();
   const refuse = (c: Socket, why: string, extra: Record<string, unknown> = {}) => { stats.refused[why] = (stats.refused[why] ?? 0) + 1; log({ event: "egress_refused", why, ...extra }); c.destroy(); };

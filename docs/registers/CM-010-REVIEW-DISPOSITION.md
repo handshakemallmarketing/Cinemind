@@ -8,7 +8,8 @@ Developer-reported remediation is not reviewer acceptance. Every reviewer dispos
 | 2 | `4e7aa29` | Codex | 1 P1, 4 P2 | `c029d9a` | PENDING |
 | 3 | `c029d9a` | Codex | 3 P1, 3 P2 | `35fc30a`, `b5ef729` (CI-found fix) | PENDING |
 | 4 | `b5ef729` | Codex | 1 P1, 4 P2 | `109b0bb` | PENDING |
-| 5 | `109b0bb` | Codex review and Codex security review | requested 2026-12-29, not returned | n/a | PENDING |
+| 5 | `109b0bb` | Codex code review | 2 P1, 3 P2 | next head after `e4b232d` (see CM-009A findings, round 5) | PENDING |
+| 5 (security) | `109b0bb` | Codex security review | none returned: reviewer error | n/a | PENDING |
 
 - The Codex security review has never returned a result for any head (one answer was an error from the reviewer's side).
 - Copilot: not assignable by the methods tried. Genuine external blocker.

@@ -150,7 +150,22 @@ describe("CM-OSS acceptance tests T01 to T22, at integration level", () => {
     await srv.inject({ method: "POST", url: `/v1/shots/${shot}/versions`, headers: as(A, BOSS), payload: { base_version: 1, duration_frames: 24, instructions: "changed" } as never });
     expect(await board()).toBe(false);                                   // the earlier approval no longer covers the current shot
     expect((await approve(v1)).statusCode).toBe(409);                    // and the old version cannot be approved again
-  });  it("CM-OSS-T13 unapproved provider fallback is refused: when the model a kind of work needs is suspended or absent, the request is refused and never sent to a model of another family", async () => {
+  });  // CM-009A review round 5 (Codex on 109b0bb): the shot a render is for is part of the original acceptance; a replay cannot attach or change it.
+  it("a retry that names a shot the request was not submitted with is refused and binds nothing; a retry with the same shot is a replay", async () => {
+    await clear();
+    const sc = (await srv.inject({ method: "POST", url: `/v1/projects/${P1}/scenes`, headers: as(A, BOSS), payload: { position: 91 } as never })).json().id;
+    const shot = (await srv.inject({ method: "POST", url: `/v1/scenes/${sc}/shots`, headers: as(A, BOSS), payload: { duration_frames: 24 } as never })).json().shot_id;
+    const key = `r5-shot-${Math.random().toString(36).slice(2)}`;
+    const first = await post(P1, as(A, BOSS), {}, key); expect(first.statusCode).toBe(202);
+    const swapped = await post(P1, as(A, BOSS), { shot_id: shot }, key);
+    expect(swapped.statusCode).toBe(409); expect(swapped.json().code).toBe("IDEMPOTENCY_CONFLICT");                      // before the fix: 200, and the old result became this shot's render
+    expect((await owner.query("SELECT count(*)::int n FROM inference_shot_bindings WHERE request_id=$1", [first.json().id])).rows[0].n).toBe(0);
+    const key2 = `r5-shot2-${Math.random().toString(36).slice(2)}`;
+    const a = await post(P1, as(A, BOSS), { shot_id: shot }, key2); expect(a.statusCode).toBe(202);
+    expect((await post(P1, as(A, BOSS), { shot_id: shot }, key2)).statusCode).toBe(200);
+    expect((await post(P1, as(A, BOSS), {}, key2)).statusCode).toBe(409);                                                    // dropping the shot is a change too
+  });
+    it("CM-OSS-T13 unapproved provider fallback is refused: when the model a kind of work needs is suspended or absent, the request is refused and never sent to a model of another family", async () => {
     await clear(); const before = (await owner.query("SELECT count(*)::int AS n FROM inference_requests")).rows[0].n;
     const img = await post(P1, as(A, BOSS), { kind: "image" }); // images need a qwen_image checkpoint; only wan and skyreels video models are registered
     expect(img.statusCode).toBe(409); expect(img.json().code).toBe("NO_MODEL_AVAILABLE");

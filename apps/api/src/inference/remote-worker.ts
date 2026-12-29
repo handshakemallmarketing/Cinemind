@@ -17,6 +17,8 @@ export type Execute = (job: Job, poll: () => Promise<Result | null>) => Promise<
 
 export class RemoteWorker {
   identity = "";
+  // Set when the control plane refuses this worker's heartbeat. From then on nothing more is claimed, renewed, uploaded or settled, including by a job already in progress.
+  private distrusted = false;
   private seq: number;
   constructor(private o: { post: Post; put: PutObject; vramGb: number; kinds: string[]; scenario?: "ok" | "fail" | "slow"; sleep?: (ms: number) => Promise<void>; workDir?: string; seqStart?: number; execute?: Execute }) { this.seq = o.seqStart ?? 0; }
   // One call at a time. Call numbers must reach the server in the order they were taken, or an honest call would be refused as a replay.
@@ -25,7 +27,7 @@ export class RemoteWorker {
   // The worker's pulse. "error" is a network problem, not a verdict.
   async pulse(): Promise<"alive" | "superseded" | "untrusted" | "error"> {
     const r = await this.call("heartbeat");
-    if (r.status === 401 || r.status === 403) return "untrusted";
+    if (r.status === 401 || r.status === 403) { this.distrusted = true; return "untrusted"; }
     if (r.status !== 200) return "error";
     return r.body.alive === true ? "alive" : "superseded";
   }
@@ -40,6 +42,7 @@ export class RemoteWorker {
   }
 
   async runOnce(): Promise<Result> {
+    if (this.distrusted) return { end: "stopped_untrusted" };
     const got = await this.call("claim");
     if (got.status === 401 || got.status === 403) return { end: "stopped_untrusted" };
     if (got.status !== 200 || !got.body.job) return { end: "idle" };
@@ -47,6 +50,7 @@ export class RemoteWorker {
     const ref = { request_id: job.request_id, attempt: job.attempt };
     // Every progress report is a lease renewal and also the way a stop reaches this process. Any refusal ends the work at once.
     const check = async (pct?: number, deferAck = false): Promise<Result | null> => {
+      if (this.distrusted) return { end: "stopped_untrusted", requestId: job.request_id };
       const r = await this.call("renew", { ...ref, progress: pct });
       if (r.status === 0) return null;                                  // the network blinked: keep going; the server will say if the lease was lost
       if (r.status === 401 || r.status === 403) return { end: "stopped_untrusted", requestId: job.request_id };
@@ -79,18 +83,24 @@ export class RemoteWorker {
   }
 
   private async deliver(job: Job, ref: { request_id: string; attempt: number }, out: { path: string; mime: string }): Promise<Result> {
+    const gone = (): Result | null => (this.distrusted ? { end: "stopped_untrusted", requestId: job.request_id } : null);
     const bytes = await readFile(out.path); const sha = createHash("sha256").update(bytes).digest("hex");
+    let g = gone(); if (g) return g;
     const renew = await this.call("renew", ref);
     if (renew.status === 401 || renew.status === 403) return { end: "stopped_untrusted", requestId: job.request_id };
     if (renew.status === 409) return { end: renew.body.code === "CANCELLED" ? "cancelled" : "lost_attempt", requestId: job.request_id };
     if (renew.status === 200 && renew.body.cancel_requested) { await this.call("cancel-ack", ref); return { end: "cancelled", requestId: job.request_id }; }
+    g = gone(); if (g) return g;
     const up = await this.call("uploads", { ...ref, mime: out.mime, bytes: bytes.length });
     if (up.status === 401 || up.status === 403) return { end: "stopped_untrusted", requestId: job.request_id };
     if (up.status !== 200) return { end: "lost_attempt", requestId: job.request_id, detail: up.body.code };
+    g = gone(); if (g) return g;
     await this.o.put(up.body.url, bytes, out.mime);
+    g = gone(); if (g) return g;
     const reg = await this.call("artifacts", { ...ref, upload_id: up.body.upload_id, sha256: sha, bytes: bytes.length });
     if (reg.status === 401 || reg.status === 403) return { end: "stopped_untrusted", requestId: job.request_id };
     if (reg.status !== 200) { await this.call("fail", { ...ref, code: "WORKER_ERROR", message: `artifact refused: ${reg.body.code ?? reg.status}` }); return { end: "failed", requestId: job.request_id, detail: reg.body.code }; }
+    g = gone(); if (g) return g;
     const fin = await this.call("settle", { ...ref, upload_id: up.body.upload_id });
     if (fin.status === 401 || fin.status === 403) return { end: "stopped_untrusted", requestId: job.request_id };
     return fin.status === 200 ? { end: "delivered", requestId: job.request_id } : { end: "lost_attempt", requestId: job.request_id, detail: fin.body.code };

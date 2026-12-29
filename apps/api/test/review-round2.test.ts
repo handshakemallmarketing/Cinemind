@@ -93,6 +93,7 @@ describe("CM-009A review round 2: stops, retries and cleanup", () => {
     await owner.query("UPDATE worker_heartbeats SET last_seen_at = clock_timestamp() - interval '30 seconds' WHERE worker_id=$1", [w.identity]);
     expect(await recoverLost(app, A)).toBe(1); expect(await status(id)).toBe("queued");
   });
+  const expireAddresses = async (ids: string[]) => { await new Promise((r) => setTimeout(r, 80)); await owner.query("ALTER TABLE worker_uploads DISABLE TRIGGER worker_uploads_guard"); await owner.query("UPDATE worker_uploads SET expires_at = clock_timestamp() - interval '10 milliseconds' WHERE id = ANY($1::uuid[])", [ids]); await owner.query("ALTER TABLE worker_uploads ENABLE TRIGGER worker_uploads_guard"); };   // review round 5: cleanup is final only after the signed address has expired
   it("[round 2, finding 1] objects whose removal keeps failing cannot keep newer ones from being cleaned up, a long outage is not a flood of receipts, and everything is removed once storage recovers", async () => {
     const ups: Array<{ id: string; key: string; req: string }> = [];
     for (const n of ["a", "b", "c"]) {                                                                                       // three uploads, issued in this order
@@ -100,6 +101,7 @@ describe("CM-009A review round 2: stops, retries and cleanup", () => {
       const up = (await w.post("uploads", { identity: w.identity, request_id: id, attempt: job.attempt, mime: "video/mp4", bytes: 100 })).json(); await store.putBytes(up.key, Buffer.alloc(100, 1));
       ups.push({ id: up.upload_id, key: up.key, req: id }); await cancel(app, A, id);
     }
+    await expireAddresses(ups.map((u) => u.id));                                                                              // these were issued long ago: the signed addresses have stopped working
     let broken = true; const poisoned = new Set([ups[0]!.key, ups[1]!.key]);
     const flaky: Storage = new Proxy(store, { get(t, p, r) { if (p === "remove") return async (k: string) => { if (broken && poisoned.has(k)) throw new Error("storage went away"); return t.remove(k); }; const v = Reflect.get(t, p, r); return typeof v === "function" ? v.bind(t) : v; } });
     expect(await sweepUploads(app, flaky, A, { batch: 2 })).toBe(0);                                                       // the first two are tried and fail
@@ -109,6 +111,8 @@ describe("CM-009A review round 2: stops, retries and cleanup", () => {
     broken = false;
     expect(await sweepUploads(app, flaky, A, { batch: 2 })).toBe(2);
     for (const u of ups) { expect(await store.head(u.key)).toBeNull(); expect((await owner.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='upload_abandoned'", [u.req])).rows[0].n).toBe(1); }
+    await expireAddresses(ups.map((u) => u.id));
+    for (let i = 0; i < 5 && (await sweepUploads(app, flaky, A, { batch: 2 })) > 0; i++);                                   // the last removals, after the signed addresses stopped working
     expect(await sweepUploads(app, flaky, A, { batch: 2 })).toBe(0);                                                       // nothing is repeated
   });
 });

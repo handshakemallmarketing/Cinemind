@@ -127,3 +127,12 @@ Log:
 - Mutation controls: 79 in the manifest; 77 passed in one complete run and the two whose text the round changed were re-pointed and re-run alone (GUARDED). Two new controls first showed GAP and were corrected.
 - Local at this head: typecheck clean; full suite 1059 passed, 6 skipped (live R2, not run); Playwright 118 passed, 1 skipped.
 - Reviewer dispositions PENDING; security review has not returned. IPv6 and hosted checks NOT TESTED. Copilot unavailable; `basetrustlayer` unverified. Classification unchanged: RED.
+
+- 2026-12-29 14:10 UTC: Codex completed its code review of `109b0bb` with five findings (two P1, three P2). Remediation and tests in the head that follows; disposition PENDING. A security review request on that head returned an error from the reviewer's side.
+
+## 12. Review round 5 (Codex on `109b0bb`)
+
+- Five findings (R5-1 to R5-5); details in `CM-009A-REVIEW-FINDINGS.md`. No new migration.
+- Mutation manifest now 84 controls (five added). One complete run of all 84, with no source edits during it: 84 GUARDED, no GAP, no bad mutation. Exit status and a source-restoration hash are still not recorded per control.
+- Local: typecheck clean; full suite 1064 passed, 6 skipped (live R2). Two older sweep tests were changed because cleanup is now final only after the signed address expires.
+- Classification unchanged: RED.

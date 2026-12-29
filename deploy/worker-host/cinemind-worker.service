@@ -10,7 +10,9 @@ ConditionPathExists=/etc/cinemind/worker.env
 User=cinemind-worker
 Group=cinemind-worker
 EnvironmentFile=/etc/cinemind/worker.env
-ExecStartPre=/usr/local/sbin/cinemind-check-firewall
+# The plus sign runs this one command with full privilege, outside the worker's restricted user, empty capabilities and blocked netlink: the check has to run nft and write
+# under /run/cinemind, which the worker is deliberately unable to do. The worker program itself (ExecStart) stays fully restricted.
+ExecStartPre=+/usr/local/sbin/cinemind-check-firewall
 ExecStart=/opt/cinemind/bin/remote-worker
 Restart=on-failure
 RestartSec=10
