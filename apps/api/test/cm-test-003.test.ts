@@ -308,10 +308,10 @@ describe("CM-TEST-003: the Cartographer's Lantern, whole production and recovery
     await expect(owner.query("DELETE FROM media_imports")).rejects.toThrow(/PRODUCTION_DECISION_IMMUTABLE/);
   });
   it("16. CM-005-R1: the database refuses decisions that skip the chain, and a decision falls when what it depended on is withdrawn, with no timestamp involved", async () => {
-    const rf = await refreshFilm();
-    // Step 15 withdrew the rights on one source clip; that clearance is renewed here, which is what a person would have to do.
+    // Step 15 withdrew the rights on one source clip. A film is no longer made, reused or shown while a clip's rights are withdrawn, so the clearance is renewed FIRST, which is what a person would have to do.
     const renewed = (await owner.query("SELECT sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0].sources[0].asset_version_id;
     await ok(call("POST", "/v1/rights", BOSS, { subject: { kind: "asset_version", id: renewed }, source: "licence", purposes: ["internal_review"] }));
+    const rf = await refreshFilm();
     const insert = (who: string, kind: string, subject: string, hash: string, role: string) => withTenant(app, A, (c) => c.query(
       "INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role) VALUES ($1,$2,$3,$4,$5,$6,$7)", [A, P, kind, subject, hash, who, role]));
     // Authorization exists (refreshFilm made it). A forged hash, a non-director and a skipped authorization are all refused by the database itself.
