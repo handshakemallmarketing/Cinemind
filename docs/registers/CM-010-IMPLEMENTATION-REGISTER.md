@@ -138,3 +138,30 @@ Limit: a retry that asks for a different expiry while a live authorization exist
 **Migration 0061 matrix (all pass).** Concurrent requests across two application instances: one 201 and three 200s, one live authorization. Replay never alters the existing authorization: a different requested expiry is ignored and the response now carries `expires_at`, so a client can see its requested expiry was not applied (API contract: **a second request for an edit that already has a live authorization returns the existing one with HTTP 200 and `replayed: true`; to change the expiry, revoke it and authorize again**). Revoked and expired authorizations are not live, new ones are accepted, old records stay. A shot change blocks authorization until the shots are approved again. Direct insert and lost acknowledgment were covered in the previous commit.
 
 Full local suite 1132 passed, 6 skipped.
+
+## Mutation controls for this milestone (run 2026-12-29 on the tree at 186f99a plus the new controls in `scripts/cm009-mutation-check.py`)
+
+Each control is switched off in the source (or migration) and the guarding test file must fail. **14 of 14 GUARDED, 0 GAP, 0 bad baseline.** Not a certification; it shows these controls are noticed by at least one test, no more.
+
+| Control (script name) | Failing test that guards it |
+|---|---|
+| asset link checks rights | media-rights: revoked and expired links refused |
+| artifact link checks rights | media-rights: result's and imported file's link |
+| derived media follows its source | media-rights: two-source and derived cases |
+| unrecorded media is not blocked | media-rights: private development continues |
+| film routes check rights | CM-TEST-005 adversarial film |
+| one live film approval (database) | CM-TEST-005 |
+| one live render authorization (database, 0061) | CM-TEST-005 |
+| render authorization replay in the route | CM-TEST-005 |
+| Film Memory in the manifest (0060) | CM-TEST-005 |
+| lost approval race answers 409 | CM-TEST-005 |
+| credential rechecked after the fleet lock | CM-010-B waiting claim |
+| database outage does not end the process | CM-010-A cut connection |
+| stale-worker lease fence | CM-010 stale worker delivery |
+| upload kept until acceptance recorded | CM-010-A mid-write cut |
+
+Honest limits: the mutation of the 0061/0060 migrations changes the migration text, so the test database is rebuilt from the mutated migration (which is what is wanted). The full pre-existing CM-009 mutation list was **not** re-run in this pass; it must be run once on the final frozen candidate.
+
+## Design documents (not built, not prerequisites)
+
+`CM-DEC-DNA-001-DESIGN.md` and `CM-DEC-FM-001-DESIGN.md` are written as implementation-ready designs with acceptance tests, migration impact and owner questions. Both proposed for CM-013. Evidence for the current behavior: tests C1, C2, C3 in `cm-test-005.test.ts`.
