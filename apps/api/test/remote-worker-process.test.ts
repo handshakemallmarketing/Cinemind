@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import pg from "pg";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, writeFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { freshDb } from "../../../packages/db/test/helpers";
@@ -28,8 +28,9 @@ const jobProcesses = () => String(spawnSync("pgrep", ["-f", "job-child.ts"], { e
 const sub = (o: Partial<Submission> = {}): Submission => ({ tenantId: A, principalId: USER, projectId: PA, kind: "text_to_video", role: "preview", checkpointId: video.id, manifestSha256: video.manifest, mode: "simulation", territory: "GH", use: "internal_testing", idempotencyKey: `rwp-${++n}-${randomBytes(4).toString("hex")}`, payload: { seconds: 1 }, ...o });
 const row = async (id: string) => (await owner.query("SELECT * FROM inference_requests WHERE id=$1", [id])).rows[0];
 const until = async (f: () => Promise<boolean> | boolean, ms = 30000, what = "condition") => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`timed out waiting for ${what}`); };
-// Linux: the process has a handler for signal 15 (SIGTERM) when bit 14 of SigCgt is set.
-const catchesTerm = (pid: number) => { try { const m = /SigCgt:\s*([0-9a-f]+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8")); return !!m && (BigInt("0x" + m[1]!) & 0x4000n) !== 0n; } catch { return false; } };
+// A stubborn job process creates this file once its SIGTERM handler is in place; the tests wait for it so they never stop it before it is stubborn.
+const readyFile = (name: string) => join(root, `ready-${name}`);
+const stubborn = (name: string) => sub({ payload: { seconds: 1, ready_file: readyFile(name) } });
 const exited = (p: ChildProcess) => new Promise<{ code: number | null; signal: string | null }>((r) => { if (p.exitCode !== null || p.signalCode) return r({ code: p.exitCode, signal: p.signalCode }); p.once("exit", (code, signal) => r({ code, signal })); });
 const scopes: Scope[] = ["register", "heartbeat", "claim", "settle", "attest"];
 async function token(name: string, ttl = 600) { const t = await issueWorkerToken(app, keys, { tenantId: A, workerBaseId: name, scopes, ttlSeconds: ttl, issuedBy: "rwp" }); const f = join(root, `${name}.token`); writeFileSync(f, t.token, { mode: 0o600 }); return { ...t, file: f }; }
@@ -130,9 +131,9 @@ describe("CM-R44: the executable does real work and shuts down properly", () => 
 
 describe("CM-R49: stopping running work, as seven separate facts", () => {
   it("a cancelled request: the worker's job process, which ignores SIGTERM, is killed after the grace period; the worker reports it; the API records a REPORT, not proof", async () => {
-    const id = (await submit(app, sub())).id as string; const w = await start("proc-cancel", { scenario: "stubborn" });
+    const id = (await submit(app, stubborn("proc-cancel"))).id as string; const w = await start("proc-cancel", { scenario: "stubborn" });
     await until(() => jobProcesses().length === 1, 40000, "the job process");
-    await until(() => jobProcesses().some(catchesTerm), 30000, "the job process to have set up its SIGTERM handler (before that a polite stop would simply end it)");
+    await until(() => existsSync(readyFile("proc-cancel")), 40000, "the job process to be stubborn");
     await cancel(app, A, id);
     await until(() => jobProcesses().length === 0, 20000, "the job process to be gone");
     await until(async () => (await row(id)).termination_report !== null, 20000, "the termination report");
@@ -145,8 +146,9 @@ describe("CM-R49: stopping running work, as seven separate facts", () => {
   }, 90000);
 
   it("a company stop: tokens are revoked so the worker cannot report; the worker still stops its own job process and ends with code 4; the API says termination is NOT reported, and escalation quarantines it", async () => {
-    const id = (await submit(app, sub())).id as string; const w = await start("proc-stop", { scenario: "stubborn" });
+    const id = (await submit(app, stubborn("proc-stop"))).id as string; const w = await start("proc-stop", { scenario: "stubborn" });
     await until(() => jobProcesses().length === 1, 40000, "the job process");
+    await until(() => existsSync(readyFile("proc-stop")), 40000, "the job process to be stubborn");
     await suspendInference(app, A, USER, "process drill");
     expect((await exited(w)).code).toBe(4);                                                         // told by the 401, as designed
     expect(jobProcesses()).toEqual([]);                                                              // and it brought its job process down on the way out
@@ -158,8 +160,9 @@ describe("CM-R49: stopping running work, as seven separate facts", () => {
   }, 90000);
 
   it("a frozen (non-responsive) worker process never acknowledges: escalation cancels, quarantines and keeps the money counted; when it thaws it is refused and stops its own job process", async () => {
-    const id = (await submit(app, sub())).id as string; const w = await start("proc-frozen", { scenario: "stubborn" });
+    const id = (await submit(app, stubborn("proc-frozen"))).id as string; const w = await start("proc-frozen", { scenario: "stubborn" });
     await until(() => jobProcesses().length === 1, 40000, "the job process");
+    await until(() => existsSync(readyFile("proc-frozen")), 40000, "the job process to be stubborn");
     process.kill(w.pid!, "SIGSTOP");                                                                // frozen: no heartbeat, no renewal, no acknowledgement
     await suspendInference(app, A, USER, "frozen drill");
     await owner.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp() - interval '10 minutes' WHERE id=$1", [id]);
@@ -171,8 +174,9 @@ describe("CM-R49: stopping running work, as seven separate facts", () => {
   }, 90000);
 
   it("SIGTERM to a worker whose job never ends: after the shutdown time the job process is stopped, no process is left behind, and the work goes back in the queue", async () => {
-    const id = (await submit(app, sub())).id as string; const w = await start("proc-shutdown", { scenario: "stubborn" });
+    const id = (await submit(app, stubborn("proc-shutdown"))).id as string; const w = await start("proc-shutdown", { scenario: "stubborn" });
     await until(() => jobProcesses().length === 1, 40000, "the job process");
+    await until(() => existsSync(readyFile("proc-shutdown")), 40000, "the job process to be stubborn");
     process.kill(w.pid!, "SIGTERM"); expect((await exited(w)).code).toBe(0);
     expect(jobProcesses()).toEqual([]);
     const after = await row(id); expect(after.status).toBe("queued"); expect(after.attempts).toBe(1);   // its process was stopped first, then it said goodbye: the work went back in the queue, not to failed and not to succeeded

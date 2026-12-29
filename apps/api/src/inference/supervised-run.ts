@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 // bounded time, then SIGKILL the group, wait again, and look. What comes back is what THIS host observed about ITS child. It is a report, not proof the API can
 // check, and it says nothing about anything the child may have started elsewhere or what a provider is charging.
 export type Termination = "exited_after_request" | "killed_after_grace" | "could_not_stop";
+// parentPid is added by runInChild: the child must know WHICH process is its worker, because by the time a slow start-up reads its own parent it may already have been orphaned.
 export type JobSpec = { requestId: string; requestHash: string; kind: string; payload: Record<string, unknown>; scenario: string };
 export type Outcome<S> = { done: { path: string; mime: string } } | { failed: { code: string; message: string } } | { stopped: S; termination: Termination };
 export const childEnv = (): Record<string, string> => { const e: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin" }; for (const k of ["HOME", "TMPDIR", "CM_TEST_SCENARIOS"]) if (process.env[k]) e[k] = process.env[k]!; return e; };
@@ -16,7 +17,7 @@ export async function runInChild<S>(job: JobSpec, o: { poll: () => Promise<S | n
   const pid = child.pid!;
   let exited = false; let code: number | null = null;
   const exitP = new Promise<void>((res) => child.once("exit", (c) => { exited = true; code = c; res(); }));
-  child.stdin.end(JSON.stringify(job)); child.stderr.resume();
+  child.stdin.end(JSON.stringify({ ...job, parentPid: process.pid })); child.stderr.resume();
   let buf = "", result: { path: string; mime: string } | null = null, failed: { code: string; message: string } | null = null;
   child.stdout.on("data", (d) => { buf += String(d); let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); o.onLine?.(line);
     if (line.startsWith("RESULT ")) { try { result = JSON.parse(line.slice(7)); } catch { /* ignored */ } } else if (line.startsWith("FAIL ")) { try { failed = JSON.parse(line.slice(5)); } catch { /* ignored */ } } } });

@@ -37,7 +37,7 @@ Defect ids CM-R44 to CM-R52 were proposed by the owner; the highest id before CM
 
 ## 3. Exact-head CI and every skipped test
 
-CI run on `f8d1fc9`: **success** (the later candidate SHA in §6 is also success). Vitest: 98 files passed, 2 skipped (files); **1003 tests passed, 21 skipped**. Playwright: 118 passed, 1 skipped. The PostgreSQL restart-and-recover tests ran in CI (`CINEMIND_REQUIRE_PG_RECOVERY=1`).
+CI run on `f8d1fc9`: **success** (both the push run and the pull-request run). Vitest: 98 files passed, 2 skipped (files); **1003 tests passed, 21 skipped**. Playwright: 118 passed, 1 skipped. The PostgreSQL restart-and-recover tests ran in CI (`CINEMIND_REQUIRE_PG_RECOVERY=1`).
 
 The 21 skipped tests, with reasons:
 - 6 — `r2-live.test.ts`: needs a real bucket and key (they passed hosted in CM-007; none exist now).
@@ -63,4 +63,4 @@ So **the kernel-level evidence in this register comes from this machine only and
 
 ## 6. Closing line
 
-**Candidate code SHA `15766701ac704783272a3294b10f9665d3b6a008`: CI success** (an earlier CM-009A head, `2c3b9fc`, failed CI on a timing race in one process test, since fixed in this SHA). Counts in §3 were taken at `f8d1fc9`; this SHA added only a test-timing fix. The head of the branch may be later by documentation-only commits; the review applies to the code SHA above.
+CANDIDATE_PLACEHOLDER
