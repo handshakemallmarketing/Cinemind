@@ -109,6 +109,8 @@ M = [
  ('c10-database-outage-does-not-end-the-process', 'packages/db/src/pool.ts', 'client.on("error"', 'client.on("__unused"', 'apps/api/test/db-outage-resilience.test.ts'),
  ('c10-stale-worker-lease-fence', 'apps/api/src/inference/gateway.ts', 'if (current?.status !== "running" || !current.still_owned) throw new LeaseLost();', '', 'apps/api/test/concurrency.test.ts'),
  ('c10-upload-kept-until-acceptance-recorded', 'apps/api/src/inference/worker-jobs.ts', '  // The temporary upload is NOT removed yet.', '  await storage.remove(tmp).catch(() => undefined);\n  // The temporary upload is NOT removed yet.', 'apps/api/test/concurrency.test.ts'),
+ ('c10-route-grid-project-role-check', 'apps/api/src/routes/projects.ts', '''      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
+      return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv''', '''      return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv''', 'apps/api/test/route-auth-grid.test.ts'),
 ]
 want =set(sys.argv[1:]); rows = []; BASE = {}
 for name, f, old, new, test in M:
