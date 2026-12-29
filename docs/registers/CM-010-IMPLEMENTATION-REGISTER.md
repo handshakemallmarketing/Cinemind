@@ -109,3 +109,20 @@ Design facts this relies on, observed: (1) adding a link from a character to a s
 ## CI result of record for 50054f8, and the defect behind it, 2026-12-29
 
 `50054f8` (CM-DEC-RIGHTS-001): push run 52584481457 **success**; pull-request run 52584496109 **failure** on the same commit. The failed run is preserved and was not rerun. Failing test: CM-TEST-005 A5e (approval racing a change to a shot) answered **500** where the approval (or the shot edit) lost the race. Not reproduced in 40 local rounds, so the exact interleaving in CI is **inferred, not observed**. The mechanism found and reproduced deterministically (A5g, RED then GREEN): the database trigger correctly refuses a production decision whose evidence changed between the route's checks and its insert (`DECISION_CHAIN_BROKEN` and its siblings), but the server's error handler had no mapping for it, so a lost race looked like a server fault (500) instead of a 409. Fix in `apps/api/src/server.ts`: those three refusals map to 409 `STATE_CONFLICT` with a plain next step. Nothing was ever recorded in that case (the insert was rolled back), and A5g asserts that. A5e's own assertion is unchanged. Honest limit: if CI's 500 had a different cause, A5e may still fail intermittently; its failure message now names which of the two requests returned the 500.
+
+## Lost-acknowledgment scenarios, second batch, 2026-12-29 (local; CI pending at the commit that holds it)
+
+Method: a connection that really commits and then throws on the commit's reply, applied only to the transaction that ran the statement under test (`losesCommitAfter`), so the token check and lookups around it are untouched. Each test first asserts that the caller was NOT told (error or 5xx), then that the database has the change, then retries.
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Heartbeat | Pulse recorded; retry is just another pulse; one worker row | concurrency.test.ts |
+| Lease renewal | Same attempt, still running, lease extended again by the retry, one `started` receipt | concurrency.test.ts |
+| Artifact registration (real HTTP route) | Retry answers `replayed: true` with the same sha256; one `artifact_accepted` receipt; the job then settles once | concurrency.test.ts |
+| Money reconciliation | One billing report, settled figure 7 before and after the same report again; a different figure is refused `BILLING_CONFLICT`; nothing double-counted | concurrency.test.ts (an earlier draft asserted against a table that does not exist behind a fallback, which proved nothing; replaced with the real tables) |
+| Final film approval | One live approval; retry returns it | cm-test-005 A5f (earlier commit) |
+| Request submit / reservation | One row, one cost | concurrency.test.ts (earlier commit) |
+| Claim, settle | Covered earlier | concurrency.test.ts |
+| **Render authorization** | **DEFECT.** The retry recorded a second live authorization (2 where 1 was expected) because only the film approval route looked for an existing one. Fixed: the route returns the live authorization (HTTP 200, `replayed: true`); migration `0061_one_live_render_authorization.sql` extends the 0059 trigger to render authorizations, and a direct insert of a second one is refused (`DECISION_DUPLICATE`, RED without the migration). | cm-test-005 A5h |
+
+Limit: a retry that asks for a different expiry while a live authorization exists gets the existing one back unchanged; revoke it first to change the expiry. Full local suite 1117 passed, 6 skipped. PostgreSQL 16/18 and mutation runs do not yet include 0059, 0060 and 0061.

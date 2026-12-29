@@ -243,3 +243,80 @@ describe("CM-010-B: a claim waiting on the fleet lock, against a cancellation an
     await resumeInference(app, A, USER);
   });
 });
+
+// A pool that really commits, then throws on the commit's reply, but only for a transaction that ran a statement matching `when`. The ordinary requests around it (the
+// token check, the lookups) go through untouched, so the lost answer lands on the write being tested.
+function losesCommitAfter(real: pg.Pool, when: RegExp, times = 1): pg.Pool {
+  let left = times;
+  return new Proxy(real, { get(t, k) {
+    if (k !== "connect") return (t as never)[k];
+    return async () => {
+      const c = await real.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>; let hit = false;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => {
+        const text = typeof a[0] === "string" ? a[0] : "";
+        if (text === "BEGIN") hit = false;
+        if (when.test(text)) hit = true;
+        const r = await q(...a);
+        if (text === "COMMIT" && hit && left > 0) { left--; throw new Error("connection lost after commit (simulated)"); }
+        return r;
+      };
+      return c;
+    };
+  } }) as pg.Pool;
+}
+
+describe("CM-010-R7: more lost answers (heartbeat, lease renewal, artifact registration, money reconciliation)", () => {
+  it("a heartbeat whose answer was lost is harmless: the pulse is recorded and the retry is simply another pulse", async () => {
+    const w = await newWorker("lost-hb"); await w.register();
+    const before = (await owner.query("SELECT last_seen_at FROM worker_heartbeats WHERE worker_id=$1", [w.identity])).rows[0].last_seen_at as Date;
+    const g = await import("../src/inference/gateway");
+    await expect(g.heartbeat(losesCommitAfter(app, /UPDATE worker_heartbeats/), A, w.identity, 4242)).rejects.toThrow(/lost after commit/);
+    const mid = (await owner.query("SELECT last_seen_at, pid FROM worker_heartbeats WHERE worker_id=$1", [w.identity])).rows[0];
+    expect(new Date(mid.last_seen_at).getTime()).toBeGreaterThan(new Date(before).getTime()); expect(mid.pid).toBe(4242);
+    expect(await g.heartbeat(app, A, w.identity, 4242)).toBe(true);
+    expect((await owner.query("SELECT count(*)::int n FROM worker_heartbeats WHERE worker_id=$1", [w.identity])).rows[0].n).toBe(1);
+  });
+
+  it("a lease renewal whose answer was lost leaves the request running under the same attempt, and the retry renews it again without a second claim", async () => {
+    const w = await newWorker("lost-renew"); await w.register(); const id = await queue(); await claim(w);
+    const taken = { id, attempt: Number((await row(id)).attempts) };
+    const g = await import("../src/inference/gateway");
+    await expect(g.renewLease(losesCommitAfter(app, /UPDATE inference_requests SET progress/), A, w.identity, taken, 60, 40)).rejects.toThrow(/lost after commit/);
+    const r1 = await row(id); expect(r1.status).toBe("running"); expect(Number(r1.attempts)).toBe(taken.attempt); expect(r1.progress).toBe(40);
+    await expect(g.renewLease(app, A, w.identity, taken, 60, 40)).resolves.toEqual({ cancelRequested: false });
+    const r2 = await row(id); expect(Number(r2.attempts)).toBe(taken.attempt); expect(new Date(r2.lease_expires_at).getTime()).toBeGreaterThanOrEqual(new Date(r1.lease_expires_at).getTime());
+    expect((await events(id)).filter((e) => e === "started")).toHaveLength(1);
+  });
+
+  it("an artifact registration whose answer was lost is accepted once: the worker's retry gets the same answer and nothing is recorded twice", async () => {
+    const lossy = await buildServer({ pool: losesCommitAfter(app, /UPDATE worker_uploads SET state='accepted'/), allowTestSessions: true, storage: store, workerApi: true, workerKeys: keys, housekeeping: false });
+    try {
+      const w = await newWorker("lost-artifact", A, { server: lossy }); await w.register(); const id = await queue();
+      const job = (await claim(w)).job; expect(job.request_id).toBe(id);
+      const d = await deliver(w, job);
+      const first = await d.register();
+      expect(first.statusCode, "the caller was not told").toBeGreaterThanOrEqual(500);
+      expect((await owner.query("SELECT state FROM worker_uploads WHERE id=$1", [d.up.upload_id])).rows[0].state).toBe("accepted");          // but the database has it
+      const retry = await d.register();
+      expect(retry.statusCode, JSON.stringify(retry.json())).toBe(200); expect(retry.json().replayed).toBe(true); expect(retry.json().sha256).toBe(d.sha);
+      expect((await events(id)).filter((e) => e === "artifact_accepted")).toHaveLength(1);
+      // and the job can still be settled once, with that artifact
+      const done = await d.settle();
+      expect(done.statusCode, JSON.stringify(done.json())).toBe(200);
+      expect((await row(id)).status).toBe("succeeded");
+    } finally { await lossy.close(); }
+  });
+
+  it("a money reconciliation whose answer was lost is counted once: the same report again changes nothing, a different figure is refused", async () => {
+    const { id } = await quarantined("lost-reconcile");
+    expect((await row(id)).exposure_open).toBe(true);
+    await expect(reconcileExposure(losesCommitAfter(app, /reconcile_exposure/), A, id, { source: "operator-test", amountMicros: 7 })).rejects.toThrow(/lost after commit/);
+    expect((await row(id)).exposure_open).toBe(false);                                                    // it is on record
+    const money = async () => ({ reports: (await owner.query("SELECT count(*)::int n FROM inference_billing_reports WHERE request_id=$1", [id])).rows[0].n as number, settled: String((await row(id)).settled_micros) });
+    expect(await money()).toEqual({ reports: 1, settled: "7" });                                           // counted once, at the figure reported
+    await expect(reconcileExposure(app, A, id, { source: "operator-test", amountMicros: 7 })).resolves.toBeDefined();
+    expect(await money()).toEqual({ reports: 1, settled: "7" });                                           // the same report again changes no money and adds no report
+    await expect(reconcileExposure(app, A, id, { source: "operator-test", amountMicros: 9 })).rejects.toMatchObject({ code: "BILLING_CONFLICT" });
+    expect(await money()).toEqual({ reports: 1, settled: "7" });
+  });
+});

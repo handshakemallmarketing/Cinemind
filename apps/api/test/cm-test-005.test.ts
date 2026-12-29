@@ -276,6 +276,29 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
       expect(await liveCount(rf.render)).toBe(0);
     } finally { await srv4.close(); }
   });
+  it("A5h. the commit's answer is lost while a render is being authorized: the retry finds the one authorization and records no second one", async () => {
+    await approveAllShots(); await refreshFilm();
+    const rev = (await owner.query("SELECT revision_no, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0];
+    const live = async () => (await owner.query("SELECT count(*)::int n FROM production_decisions d WHERE d.project_id=$1 AND d.kind='render_authorization' AND d.subject_hash=$2 AND d.id NOT IN (SELECT decision_id FROM production_decision_revocations)", [P, rev.edl_hash])).rows[0].n as number;
+    // Start from a state with no live authorization for this exact edit, so the lost answer is on a real first authorization.
+    for (const d of (await owner.query("SELECT d.id FROM production_decisions d WHERE d.project_id=$1 AND d.kind='render_authorization' AND d.subject_hash=$2 AND d.id NOT IN (SELECT decision_id FROM production_decision_revocations)", [P, rev.edl_hash])).rows) await ok(call("POST", `/v1/production/decisions/${d.id}/revoke`, DIR, { reason: "set up lost-answer test" }), 200);
+    expect(await live()).toBe(0);
+    let drop = 1;
+    const lossy = new Proxy(app, { get(t, k) { if (k !== "connect") return (t as never)[k]; return async () => { const c = await app.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => { const r = await q(...a); if (a[0] === "COMMIT" && drop > 0) { drop--; throw new Error("connection lost after commit (simulated)"); } return r; }; return c; }; } });
+    const srv5 = await buildServer({ pool: lossy, allowTestSessions: true, storage: store });
+    try {
+      const lost = await srv5.inject({ method: "POST", url: `/v1/projects/${P}/production/render-authorizations`, headers: as(A, DIR), payload: { revision_no: rev.revision_no, edl_hash: rev.edl_hash } as never });
+      expect(lost.statusCode).toBeGreaterThanOrEqual(500);
+      expect(await live()).toBe(1);
+      const retry = await call("POST", `/v1/projects/${P}/production/render-authorizations`, DIR, { revision_no: rev.revision_no, edl_hash: rev.edl_hash });
+      expect(retry.statusCode, JSON.stringify(retry.json())).toBe(200); expect(retry.json().replayed).toBe(true);
+      expect(await live(), "the retry must not add a second live authorization").toBe(1);
+      // and the database refuses a second one even when the route is bypassed
+      const sub = (await owner.query("SELECT id FROM timeline_revisions WHERE project_id=$1 AND revision_no=$2", [P, rev.revision_no])).rows[0].id;
+      await expect(owner.query("INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role) VALUES ($1,$2,'render_authorization',$3,$4,$5,'director')", [A, P, sub, rev.edl_hash, DIR])).rejects.toThrow(/DECISION_DUPLICATE/);
+    } finally { await srv5.close(); }
+  });
   it("A5f. the commit's answer is lost during an approval: the retry finds the same approval and there is one", async () => {
     await approveAllShots(); const rf = await refreshFilm();
     let drop = 1;

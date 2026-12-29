@@ -40,10 +40,13 @@ export function registerProduction(app: FastifyInstance, ctx: Ctx, storage?: Sto
       if (rev.edl_hash !== b.edl_hash) throw new Problem(409, "HASH_MISMATCH", "That edit has changed", "Review the current edit and authorize again.");
       await unapproved(c, id);
       const now = await decisionTime(c);
+      // Asking again for an edit that is already authorized (the first answer may have been lost) returns that authorization; a second live one would only make revoking ambiguous.
+      const live = await validDecision(c, id, "render_authorization", rev.id, rev.edl_hash, now);
+      if (live) return { id: live.id as string, replayed: true };
       const r = await c.query("INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role, expires_at) VALUES ($1,$2,'render_authorization',$3,$4,$5,$6,$7) RETURNING id", [s.tenantId, id, rev.id, rev.edl_hash, s.principalId, role, expiry(b.expires_at, now)]);
       return { id: r.rows[0].id as string };
     });
-    return reply.code(201).send(out);
+    return reply.code((out as { replayed?: boolean }).replayed ? 200 : 201).send(out);
   });
 
   app.post("/v1/projects/:id/production/film-approvals", async (req, reply) => {
