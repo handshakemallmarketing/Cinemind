@@ -63,4 +63,19 @@ So **the kernel-level evidence in this register comes from this machine only and
 
 ## 6. Closing line
 
-CANDIDATE_PLACEHOLDER
+**Candidate code SHA `92503cae5bf4a277bbf9edadab90d97fd72e4608`: CI success on both the push run and the pull-request run.** Earlier CM-009A heads failed CI: `2c3b9fc` and `1576670` (push run) on a race in the stubborn-process test. That race was a real defect, not only a test problem: a job process that started slowly after its worker died recorded its already-changed parent as the expected one and never noticed the loss, so it could outlive its worker. It now receives the worker's pid from the worker. The race was reproduced by running the process tests under CPU load (failed 3 of 3), and after the fix they passed 4 of 4 under the same load and once unloaded. Counts in §3 were taken at `f8d1fc9`. Later commits are documentation, a test-timing fix and the pid fix.
+
+## 7. Independent review log (updated as reviews happen; nothing here is an approval)
+
+Authorization from the owner for this round: Copilot approved; Codex approved; `basetrustlayer` conditional (human review, only if qualified and independent); external security firm NOT approved. Automated reviews are additional evidence, never formal human certification. No finding below has been dispositioned by the person who wrote the code.
+
+| Reviewer | Kind | Status | Reviewed SHA | Findings | Remediation evidence | Approval |
+|---|---|---|---|---|---|---|
+| GitHub Copilot | automated | NOT YET ASSIGNED. The API call to request it returned no reviewer (it appears unsupported for the bot on this repository); not retried. Manual request: open draft PR #8, Reviewers in the right sidebar, select Copilot | n/a | none | n/a | none |
+| OpenAI Codex | automated | see the log line below | see below | none received yet | n/a | none |
+| `basetrustlayer` | human | **ELIGIBILITY UNDETERMINED.** Not shown: security expertise (no evidence is available to this work and none is implied by account ownership, repository access or automated reviews). Independence: the account authored no commits in this repository's history as seen here, which is consistent with, but does not establish, independence. The owner must confirm qualification and independence in writing | n/a | n/a | n/a | none |
+| External security firm | human | NOT APPROVED; separate authorization needed | n/a | n/a | n/a | none |
+
+PR #8 facts at the time of the request: draft, base `claude/m2b-design` (its tip equals the merge base `45f3205`, so the branch is a clean extension of it), mergeable state clean, no reviews, no review comments.
+
+Log:
