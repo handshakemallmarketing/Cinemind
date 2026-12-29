@@ -343,4 +343,82 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     const assetId = (await owner.query("SELECT asset_id FROM asset_versions WHERE id=$1", [av])).rows[0].asset_id as string;
     const a = await call("GET", `/v1/assets/${assetId}/url`, DIR); expect(a.statusCode).toBe(409); expect(a.json().code).toBe("RIGHTS_NOT_CLEARED");
   });
+
+  // ---- Character DNA and Film Memory changes after approval (CM-010 invalidation) ----
+  const filmValid = async (rf: { render: string; sha: string }) => (await owner.query("SELECT production_valid_decision($1,'film_approval',$2,$3,clock_timestamp()) AS id", [P, rf.render, rf.sha])).rows[0].id as string | null;
+  const newDna = async (name: string, hair: string) => {
+    const cur = (await ok(call("GET", `/v1/characters/${chars[name]}`, BOSS), 200)).latest as { version_no: number; manifest: Record<string, unknown>; references: string[] };
+    const m = { ...cur.manifest, physical: { hair }, identity: { ...(cur.manifest.identity as object), permanent_attributes: { hair } } };
+    return ok(call("POST", `/v1/characters/${chars[name]}/dna-versions`, BOSS, { base_version: cur.version_no, manifest: m, reference_asset_version_ids: cur.references }));
+  };
+  const dnaNode = async (name: string) => (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [chars[name]])).rows[0].id as string;
+  const shotNode = async (i: number) => (await owner.query("SELECT id FROM artifact_versions WHERE logical_id=$1 ORDER BY version_no DESC LIMIT 1", [shots[i]])).rows[0].id as string;
+  const approvedFilm = async () => {
+    const lastSources = (await owner.query("SELECT sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0].sources as { asset_version_id: string }[];
+    for (const x of lastSources) if (!(await owner.query("SELECT 1 FROM rights_records r WHERE r.asset_version_id=$1 AND NOT EXISTS (SELECT 1 FROM rights_events e WHERE e.rights_id=r.id)", [x.asset_version_id])).rowCount)
+      await ok(call("POST", "/v1/rights", BOSS, { subject: { kind: "asset_version", id: x.asset_version_id }, source: "licence", purposes: ["internal_review"] }));
+    await approveAllShots(); const rf = await refreshFilm();
+    const fa = await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }); expect(fa.statusCode, JSON.stringify(fa.json())).toBeLessThan(300);
+    expect(await filmValid(rf)).toBeTruthy(); return { rf, approval: fa.json().id as string };
+  };
+  it("C1. OBSERVED: a Character DNA change that no shot is linked to does not touch the film approval", async () => {
+    const { rf } = await approvedFilm();
+    await newDna("Tomas", "grey");
+    // Nothing in the studio links a character to its shots on its own: the link is made by a person (or a later feature). Without it the change reaches nothing.
+    expect(await filmValid(rf)).toBeTruthy();
+    const linked = (await owner.query("SELECT count(*)::int n FROM dependencies WHERE from_version_id IN (SELECT id FROM artifact_versions WHERE logical_id=$1)", [chars.Tomas])).rows[0].n;
+    console.log(`CM-010 observed: Tomas's DNA has ${linked} dependency links to shots; film approval still valid after his DNA changed`);
+  });
+  it("C2. a Character DNA change after final approval stales exactly the linked shots, the film approval stops authorizing, history is kept, and re-approval restores it", async () => {
+    // Linking a character to a shot is itself a review-context change (it ends that shot's approval), so the links are made first and the film approved after.
+    const dnaBefore = await dnaNode("Ines");
+    for (const i of [0, 1]) await ok(call("POST", "/v1/dependencies", BOSS, { from: dnaBefore, to: await shotNode(i), edge_type: "uses", reason: "Ines appears in this shot" }), 201);
+    const { rf, approval } = await approvedFilm();
+    const shotApprovals = async (i: number) => (await owner.query("SELECT a.id, (SELECT count(*)::int FROM approval_events e WHERE e.approval_id=a.id) AS events FROM approvals a WHERE a.subject_version_id=$1 AND a.decision='APPROVED' ORDER BY a.created_at DESC", [await shotNode(i)])).rows as { id: string; events: number }[];
+    const before = [await shotApprovals(0), await shotApprovals(1), await shotApprovals(2)];
+    expect(before.map((a) => a[0] ? a[0].events : "none"), "latest approval of shots 0..2 before the DNA change").toEqual([0, 0, 0]);
+    await newDna("Ines", "silver");
+    // affected shots are exactly the linked ones
+    expect((await shotApprovals(0))[0]!.events).toBeGreaterThan(0); expect((await shotApprovals(1))[0]!.events).toBeGreaterThan(0);
+    expect((await shotApprovals(2))[0]!.events).toBe(0);
+    for (let i = 3; i < 12; i++) expect((await shotApprovals(i))[0]!.events, `shot ${i}`).toBe(0);                 // unaffected shots keep their approvals
+    // the stale approval can no longer authorize the film, and the studio says the final review is open again
+    expect(await filmValid(rf)).toBeNull();
+    const again = await call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: approval });
+    expect(again.statusCode, "an export of a film whose approval went stale").toBeGreaterThanOrEqual(400);
+    // history stays: old DNA version, old approvals and the film approval record are all still there, and the old approval row says why it is stale
+    expect((await owner.query("SELECT count(*)::int n FROM artifact_versions WHERE logical_id=$1", [chars.Ines])).rows[0].n).toBeGreaterThanOrEqual(2);
+    expect((await owner.query("SELECT count(*)::int n FROM production_decisions WHERE id=$1", [approval])).rows[0].n).toBe(1);
+    // unaffected media is reusable: the render of the other clips is untouched and the same film is still on disk
+    expect((await owner.query("SELECT status FROM renders WHERE id=$1", [rf.render])).rows[0].status).toBe("succeeded");
+    // re-approval is enforced and possible: approving the two shots again, then the film again, restores authorization with a new record
+    for (const i of [0, 1]) { const v = (await owner.query("SELECT id, hash FROM artifact_versions WHERE id=$1", [await shotNode(i)])).rows[0]; await ok(call("POST", "/v1/approvals", DIR, { subject_version_id: v.id, hash: v.hash, decision: "APPROVED", scope: "creative_review" })); }
+    // The render authorization also recorded those shot approvals, so it went stale with them and must be given again.
+    const asked = await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha });
+    expect(asked.statusCode, "film approval before re-authorizing").toBe(409); expect(asked.json().code).toBe("NOT_AUTHORIZED");
+    expect((await authorizeLatest()).statusCode).toBeLessThan(300);
+    const fa2 = await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha });
+    expect(fa2.statusCode, JSON.stringify(fa2.json())).toBe(201); expect(fa2.json().id).not.toBe(approval);
+    expect(await filmValid(rf)).toBe(fa2.json().id);
+  });
+  it("C3. a Film Memory change after final film approval: the film approval and the render authorization stop authorizing, history is kept, and a person can decide again", async () => {
+    const { rf, approval } = await approvedFilm();
+    const fact = (await owner.query("SELECT f.id, f.subject_kind, f.subject_ref, f.attribute, f.value FROM continuity_facts f WHERE f.project_id=$1 AND (SELECT d.decision FROM continuity_fact_decisions d WHERE d.fact_id=f.id ORDER BY d.seq DESC LIMIT 1)='APPROVED' AND NOT EXISTS (SELECT 1 FROM continuity_facts g WHERE g.supersedes_fact_id=f.id) ORDER BY f.created_at LIMIT 1", [P])).rows[0] as { id: string; subject_kind: string; subject_ref: string; attribute: string; value: string };
+    expect(fact, "the film has an approved Film Memory fact").toBeTruthy();
+    const nf = await ok(call("POST", `/v1/projects/${P}/continuity/facts`, BOSS, { subject_kind: fact.subject_kind, subject_ref: fact.subject_ref, attribute: fact.attribute, value: `${fact.value} (repainted)`, story_time: 1, origin: "human_authored", supersedes_fact_id: fact.id, note: "late change" }));
+    // A proposed replacement changes nothing yet: only a decision by a person does.
+    expect(await filmValid(rf), "a merely proposed fact").toBeTruthy();
+    await ok(call("POST", `/v1/continuity/facts/${nf.id}/decisions`, BOSS, { decision: "APPROVED", reason: "the lantern was repainted" }));
+    expect(await filmValid(rf), "after the replacement fact was approved").toBeNull();
+    const authorizationLive = (await owner.query("SELECT production_valid_decision($1,'render_authorization',t.id,t.edl_hash,clock_timestamp()) AS id FROM timeline_revisions t WHERE t.project_id=$1 ORDER BY t.revision_no DESC LIMIT 1", [P])).rows[0].id;
+    expect(authorizationLive).toBeNull();
+    expect((await call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: approval })).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await owner.query("SELECT count(*)::int n FROM production_decisions WHERE id=$1", [approval])).rows[0].n).toBe(1);          // history kept
+    expect((await owner.query("SELECT count(*)::int n FROM continuity_facts WHERE id=$1", [fact.id])).rows[0].n).toBe(1);                // the old fact is kept too
+    // The person decides again: authorize, approve, and the film stands approved against the new facts.
+    expect((await authorizeLatest()).statusCode).toBeLessThan(300);
+    const again = await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha });
+    expect(again.statusCode, JSON.stringify(again.json())).toBe(201); expect(again.json().id).not.toBe(approval);
+    expect(await filmValid(rf)).toBe(again.json().id);
+  });
 });
