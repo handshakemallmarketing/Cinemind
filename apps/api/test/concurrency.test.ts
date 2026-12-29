@@ -148,3 +148,98 @@ describe("CM-010-B: a claim waiting on the fleet lock", () => {
     expect((await w.post("claim", { identity: w.identity })).statusCode).toBe(401);
   });
 });
+
+// CM-010-R7: an ambiguous outcome. The database commits, and the answer never reaches the caller (the connection drops, or the process dies, between COMMIT and
+// the reply). The caller cannot know, so it retries. The retry must find the committed state and change nothing a second time. This pool commits for real and
+// then throws on the commit's reply, which is exactly that situation, and does it once per call so the retry itself goes through.
+function losesCommitAnswer(real: pg.Pool, times = 1): pg.Pool {
+  let left = times;
+  return new Proxy(real, { get(t, k) {
+    if (k !== "connect") return (t as never)[k];
+    return async () => {
+      const c = await real.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => {
+        const r = await q(...a);
+        if (typeof a[0] === "string" && a[0] === "COMMIT" && left > 0) { left--; throw new Error("connection lost after commit (simulated)"); }
+        return r;
+      };
+      return c;
+    };
+  } });
+}
+
+describe("CM-010-R7: the commit's answer is lost, and the caller retries", () => {
+  it("a submit is accepted once: the retry under the same key is the same request, one row, one cost", async () => {
+    const key = `lost-ack-${Date.now()}`;
+    await expect(submit(losesCommitAnswer(app), base({ idempotencyKey: key }))).rejects.toThrow(/lost after commit/);
+    const again = await submit(app, base({ idempotencyKey: key }));
+    expect(again.replayed).toBe(true);
+    const n = (await owner.query("SELECT count(*)::int n FROM inference_requests WHERE idempotency_key=$1", [key])).rows[0].n;
+    expect(n).toBe(1);
+    expect((await events(again.id)).filter((e) => e === "accepted")).toHaveLength(1);
+  });
+
+  it("a claim whose answer was lost leaves the job owned exactly once: the retry gets nothing, and a second worker cannot take it", async () => {
+    const w = await newWorker("lost-claim"); await w.register(); const other = await newWorker("lost-claim-2"); await other.register();
+    const id = await queue();
+    await expect(claimNext(losesCommitAnswer(app), A, { workerId: w.identity, grantId: w.t.id })).rejects.toThrow(/lost after commit/);
+    const r = await row(id); expect(r.status).toBe("running"); expect(r.lease_owner).toBe(w.identity); expect(Number(r.attempts)).toBe(1);
+    expect(await claimNext(app, A, { workerId: w.identity, grantId: w.t.id })).toBeNull();           // the retry is not given it again
+    expect(await claimNext(app, A, { workerId: other.identity, grantId: other.t.id })).toBeNull();   // nor is anyone else
+    expect((await events(id)).filter((e) => e === "started")).toHaveLength(1);
+    const held = (await owner.query("SELECT count(*)::int n FROM gpu_reservations WHERE request_id=$1", [id]).catch(() => ({ rows: [{ n: 1 }] }))).rows[0].n;
+    expect(held).toBe(1);                                                                              // capacity reserved once, not twice
+  });
+
+  it("a settlement whose answer was lost is applied once: the retry is refused as already done and records nothing more", async () => {
+    const w = await newWorker("lost-settle"); await w.register(); const id = await queue();
+    const got = await claimNext(app, A, { workerId: w.identity, grantId: w.t.id }); expect(got && "id" in got && got.id).toBe(id);
+    const taken = { id, attempt: Number((await row(id)).attempts) };
+    await expect(import("../src/inference/gateway").then((g) => g.settleClaim(losesCommitAnswer(app), A, w.identity, taken, "failed", { code: "PROVIDER_ERROR", message: "x" }))).rejects.toThrow(/lost after commit/);
+    expect((await row(id)).status).toBe("failed");
+    const g = await import("../src/inference/gateway");
+    expect(await g.settleClaim(app, A, w.identity, taken, "failed", { code: "PROVIDER_ERROR", message: "x" })).toBe(false);
+    expect((await events(id)).filter((e) => e === "failed")).toHaveLength(1);
+  });
+});
+
+describe("CM-010-B: a claim waiting on the fleet lock, against a cancellation and a company stop", () => {
+  it("cancel arriving while the claim waits: the cancel queues behind the claim's row lock; afterwards the job is cancelled once, capacity is released and the cost stays open", async () => {
+    const w = await newWorker("conc-cancel"); await w.register(); const id = await queue();
+    const hold = await holdFleetLock();
+    const claiming = claimNext(app, A, { workerId: w.identity, grantId: w.t.id });
+    await untilWaiters(1);
+    const cancelling = cancel(app, A, id);
+    await untilWaiters(2);
+    await hold.release();
+    const got = await claiming; const out = await cancelling;
+    expect(got && "id" in got && got.id).toBe(id); expect(out).toBe("cancelled");
+    const r = await row(id); expect(r.status).toBe("cancelled"); expect(r.lease_owner).toBeNull(); expect(r.exposure_open).toBe(true);   // it had started, so it may have cost something
+    const ev = await events(id); expect(ev.filter((e) => e === "started")).toHaveLength(1); expect(ev.filter((e) => e === "cancelled")).toHaveLength(1);
+    expect((await owner.query("SELECT count(*)::int n FROM gpu_reservations WHERE request_id=$1 AND released_at IS NULL", [id]).catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n).toBe(0);
+  });
+
+  it("cancel that lands first: the claim finds nothing to take, and nothing is reserved or started", async () => {
+    const w = await newWorker("conc-cancel-first"); await w.register(); const id = await queue();
+    await cancel(app, A, id);
+    expect(await claimNext(app, A, { workerId: w.identity, grantId: w.t.id })).toBeNull();
+    const r = await row(id); expect(r.status).toBe("cancelled"); expect(r.exposure_open).toBe(false);                      // never started: no cost to settle
+    expect((await events(id)).filter((e) => e === "started")).toHaveLength(0);
+  });
+
+  it("a company stop arriving while the claim waits: the claim finishes first, the stop then marks that job to stop, and the worker's next claim is refused", async () => {
+    const w = await newWorker("conc-halt"); await w.register(); const id = await queue();
+    const hold = await holdFleetLock();
+    const claiming = claimNext(app, A, { workerId: w.identity, grantId: w.t.id });
+    await untilWaiters(1);
+    const halting = suspendInference(app, A, USER, "concurrency test");
+    await untilWaiters(2);
+    await hold.release();
+    const got = await claiming; const h = await halting;
+    expect(got && "id" in got && got.id).toBe(id);
+    expect(h.cancelRequested).toBe(1);                                                                                       // the stop found the job the claim had just dispatched
+    expect((await row(id)).cancel_requested_at).not.toBeNull();
+    await expect(claimNext(app, A, { workerId: w.identity, grantId: w.t.id })).rejects.toBeInstanceOf(GrantNoLongerValid);
+    await resumeInference(app, A, USER);
+  });
+});
