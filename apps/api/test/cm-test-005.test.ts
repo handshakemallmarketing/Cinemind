@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { freshDb } from "../../../packages/db/test/helpers";
+import { freshDb, APP_URL } from "../../../packages/db/test/helpers";
 import { reviewers, syntheticCheckpoint } from "../../../packages/db/test/registry-fixture";
 import { buildServer } from "../src/server";
 import { FsStorage } from "../src/storage";
@@ -207,6 +207,43 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     const stage = ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json().stages as { id: string; done: boolean }[]).find((x) => x.id === "final_review")!;
     expect(stage.done).toBe(false);                                                                            // the film is no longer approved by anyone
   });
+  // CM-010 film approval integrity: the invariant "a film has at most one live approval" must hold without help from the route.
+  const insertApproval = (render: string, sha256: string) => withTenant(app, A, (c) => c.query("INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role) VALUES ($1,$2,'film_approval',$3,$4,$5,'director')", [A, P, render, sha256, DIR]));
+  const liveCount = async (render: string) => (await owner.query("SELECT count(*)::int n FROM production_decisions d WHERE d.project_id=$1 AND d.kind='film_approval' AND d.subject_id=$2 AND d.id NOT IN (SELECT decision_id FROM production_decision_revocations) AND (d.expires_at IS NULL OR d.expires_at > now())", [P, render])).rows[0].n as number;
+  it("A5b. the database refuses a second live approval of the same film even when the route is bypassed; history is kept and re-approval after revocation still works", async () => {
+    await approveAllShots(); const rf = await refreshFilm();
+    const first = await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }), 201).catch(async () => (await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha })).json());
+    await expect(insertApproval(rf.render, rf.sha)).rejects.toThrow(/DECISION_DUPLICATE/);                 // a direct insert, no route involved
+    expect(await liveCount(rf.render)).toBe(1);
+    await ok(call("POST", `/v1/production/decisions/${first.id}/revoke`, DIR, { reason: "withdrawn" }), 200);
+    const again = await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }));    // legitimate re-approval is allowed
+    expect(again.id).not.toBe(first.id); expect(await liveCount(rf.render)).toBe(1);
+    expect((await owner.query("SELECT count(*)::int n FROM production_decisions WHERE id=$1", [first.id])).rows[0].n).toBe(1);               // the revoked approval is still on record
+  });
+  it("A5c. two separate application instances approving the same film at the same moment make one approval", async () => {
+    const pool2 = new pg.Pool({ connectionString: APP_URL }); pool2.on("error", () => undefined);
+    const srv2 = await buildServer({ pool: pool2, allowTestSessions: true, storage: store });
+    try {
+      await approveAllShots(); const rf = await refreshFilm();
+      const body = { render_id: rf.render, sha256: rf.sha };
+      const via = (server: typeof srv) => server.inject({ method: "POST", url: `/v1/projects/${P}/production/film-approvals`, headers: as(A, DIR), payload: body as never });
+      const [a, b] = await Promise.all([via(srv), via(srv2)]);
+      expect([a.statusCode, b.statusCode].sort(), JSON.stringify([a.json(), b.json()])).toEqual([200, 201]);
+      expect(a.json().id).toBe(b.json().id); expect(await liveCount(rf.render)).toBe(1);
+    } finally { await srv2.close(); await pool2.end(); }
+  });
+  it("A5d. an approval racing its own revocation ends in a state that one order of the two explains, never two live approvals", async () => {
+    await approveAllShots(); const rf = await refreshFilm();
+    const approve = () => call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha });
+    let live = (await approve()).json().id as string;
+    for (let i = 0; i < 5; i++) {
+      const [rv, ap] = await Promise.all([call("POST", `/v1/production/decisions/${live}/revoke`, DIR, { reason: `race ${i}` }), approve()]);
+      expect(rv.statusCode).toBeLessThan(500); expect(ap.statusCode).toBeLessThan(500);
+      const n = await liveCount(rf.render); expect(n).toBeLessThanOrEqual(1);
+      if (ap.statusCode === 201) expect(n).toBe(1);                                                        // the approval came after the revocation: it is the one live approval
+      live = n === 1 ? ((await owner.query("SELECT d.id FROM production_decisions d WHERE d.project_id=$1 AND d.kind='film_approval' AND d.subject_id=$2 AND d.id NOT IN (SELECT decision_id FROM production_decision_revocations) ORDER BY created_at DESC LIMIT 1", [P, rf.render])).rows[0].id as string) : (await approve()).json().id as string;
+    }
+  });
   it("A6. budget exhaustion: a request that would pass the ceiling is refused, and records nothing", async () => {
     const before = (await owner.query("SELECT count(*)::int n FROM inference_requests WHERE tenant_id=$1", [A])).rows[0].n;
     await owner.query("UPDATE spend_ceilings SET ceiling_micros = 1 WHERE tenant_id=$1", [A]);
@@ -219,10 +256,7 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     expect((await call("GET", `/v1/projects/${P}/inference/${requests[0]}`, OUT, undefined, B)).statusCode).toBe(404);
     expect((await call("POST", `/v1/projects/${P}/inference/${requests[0]}/import`, OUT, {}, B)).statusCode).toBe(404);
   });
-});
-
-// PR #4 review (owner, render.ts reuse branch): a film that already exists must stop being reusable or viewable once the rights for one of its clips are revoked.
-describe("CM-010: rights revoked after a film exists", { timeout: 120_000 }, () => {
+  // PR #4 review (owner, render.ts reuse branch): a film that already exists must stop being reusable or viewable once the rights for one of its clips are revoked.
   it("the cached film is not reused, linked or streamed once a source clip's rights are revoked", async () => {
     // A clip with real rights on record (a simulation import with none is exempt, as for exports).
     const rev = (await owner.query("SELECT revision_no, sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0];
@@ -240,5 +274,51 @@ describe("CM-010: rights revoked after a film exists", { timeout: 120_000 }, () 
       await call("POST", `/v1/projects/${P}/timeline/revisions/${renderRev.revision_no}/renders`, BOSS, {}),
     ]) { expect(r.statusCode).toBe(409); expect(r.json().code).toBe("RIGHTS_NOT_CLEARED"); }
     void rev;
+  });
+
+  // The owner asked for the whole sequence in one deterministic test, and for what stays possible to be written down, not assumed.
+  it("revocation after a delivery link was issued: what stops, and what technically remains possible", async () => {
+    const grant = async (asset: string) => ok(call("POST", "/v1/rights", BOSS, { subject: { kind: "asset_version", id: asset }, source: "licence", purposes: ["internal_review"] }));
+    const lastRev = async () => (await owner.query("SELECT sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0].sources as { asset_version_id: string }[];
+    const grants: string[] = [];
+    for (const x of await lastRev()) grants.push((await grant(x.asset_version_id)).id);    // rights must be in force before the film is rebuilt (an earlier test revoked them)
+    await approveAllShots(); const rf = await refreshFilm();
+    const sources = (await owner.query("SELECT t.sources FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE r.id=$1", [rf.render])).rows[0].sources as { asset_version_id: string }[];
+    for (const x of sources) if (!(await owner.query("SELECT 1 FROM rights_records WHERE asset_version_id=$1 AND id = ANY($2::uuid[])", [x.asset_version_id, grants])).rowCount) grants.push((await grant(x.asset_version_id)).id);
+    const fa = await ok(call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }));
+    const ex = await ok(call("POST", `/v1/projects/${P}/production/exports`, DIR, { film_approval_id: fa.id }));
+    // 1-2. rights are valid and links are issued
+    const urlOf = async (path: string) => { const r = await call("GET", path, DIR); expect(r.statusCode, path).toBe(200); return r.json() as { url: string; expires_in: number }; };
+    const renderLink = await urlOf(`/v1/projects/${P}/renders/${rf.render}/url`);
+    const exportLink = await urlOf(`/v1/projects/${P}/production/exports/${ex.id}/download`);
+    expect(renderLink.expires_in).toBeLessThanOrEqual(300);
+    // 3. revoke
+    for (const g of grants) expect((await call("POST", `/v1/rights/${g}/revoke`, BOSS, { reason: "licence withdrawn" })).statusCode).toBeLessThan(300);
+    // 4. the link issued before the revocation: the object it points to is untouched, so a real signed address would still resolve until it expires.
+    const key = (await owner.query("SELECT output_key FROM renders WHERE id=$1", [rf.render])).rows[0].output_key as string;
+    await expect(store.withLocalFile(key, async () => true)).resolves.toBe(true);
+    expect(renderLink.url).toContain("ttl=300"); expect(exportLink.url).toContain("ttl=300");
+    // 5-7. everything that goes through the API is refused from now on
+    const refused: Record<string, number> = {};
+    refused["new render link"] = (await call("GET", `/v1/projects/${P}/renders/${rf.render}/url`, DIR)).statusCode;
+    refused["streamed film"] = (await call("GET", `/v1/projects/${P}/renders/${rf.render}/film`, DIR)).statusCode;
+    refused["cached render reuse"] = (await call("POST", `/v1/projects/${P}/timeline/revisions/${rf.revision_no}/renders`, BOSS, {})).statusCode;
+    refused["export download"] = (await call("GET", `/v1/projects/${P}/production/exports/${ex.id}/download`, DIR)).statusCode;
+    refused["new film approval"] = (await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha })).statusCode;
+    console.log("CM-010 revocation matrix (HTTP status after the rights were revoked):", JSON.stringify(refused));
+    for (const [what, code] of Object.entries(refused)) expect(code, what).toBe(409);
+  });
+
+  it("OBSERVED, awaiting a policy decision: the plain asset link and the inference artifact link do not look at rights at all", async () => {
+    // These two routes hand out a link to a stored file without the rights check the film routes now make. Whether a person who uploaded or generated a file may still
+    // fetch it after its rights are withdrawn (for example to remove it) is a policy question, so this records what happens today and changes nothing.
+    const rev = (await owner.query("SELECT t.sources FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE r.project_id=$1 AND r.status='succeeded' ORDER BY r.created_at DESC LIMIT 1", [P])).rows[0].sources as { asset_version_id: string }[];
+    const av = rev[0]!.asset_version_id;
+    const revoked = (await owner.query("SELECT 1 FROM rights_records WHERE asset_version_id=$1", [av])).rowCount;
+    const assetId = (await owner.query("SELECT asset_id FROM asset_versions WHERE id=$1", [av])).rows[0].asset_id as string;
+    const a = await call("GET", `/v1/assets/${assetId}/url`, DIR);
+    const b = await call("GET", `/v1/projects/${P}/inference/${requests[0]}/artifact`, DIR);
+    console.log(`CM-010 observed (clip has recorded rights: ${revoked ? "yes, revoked above" : "none"}): asset link ${a.statusCode}, inference artifact link ${b.statusCode}`);
+    expect(a.statusCode).toBeLessThan(500); expect(b.statusCode).toBeLessThan(500);
   });
 });
