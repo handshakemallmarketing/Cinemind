@@ -320,3 +320,168 @@ describe("CM-010-R7: more lost answers (heartbeat, lease renewal, artifact regis
     expect(await money()).toEqual({ reports: 1, settled: "7" });
   });
 });
+
+// CM-010 stale-worker matrix. A worker that was replaced (its lease ran out and the job went to someone else, or it restarted under the same name) must not be able to do ANYTHING with the
+// job afterwards: not renew, not ask for an upload, not register an artifact it had already been authorized to upload, not settle as a success or a failure. The new holder finishes the job
+// once, and the GPU and the money follow the new holder only.
+describe("CM-010 stale worker delivery after the job was reassigned", () => {
+  const expireLease = (id: string) => owner.query("UPDATE inference_requests SET lease_expires_at = now() - interval '1 minute' WHERE id=$1", [id]);
+  const stale = async (w: W, job: { request_id: string; attempt: number }, d: Awaited<ReturnType<typeof deliver>>) => ({
+    renew: await w.post("renew", { identity: w.identity, request_id: job.request_id, attempt: job.attempt, progress: 50 }),
+    newUpload: await w.post("uploads", { identity: w.identity, request_id: job.request_id, attempt: job.attempt, mime: d.mime, bytes: d.bytes.length }),
+    register: await d.register(),
+    settle: await d.settle(),
+    fail: await w.post("fail", { identity: w.identity, request_id: job.request_id, attempt: job.attempt, code: "PROVIDER_ERROR", message: "late" }),
+  });
+  // holds_gpu() only answers inside a company's own session, so the check reads the reservations directly.
+  const held = async (id: string) => (await owner.query("SELECT count(*)::int n FROM gpu_reservations WHERE request_id=$1 AND state='held'", [id])).rows[0].n === 1;
+
+  it("another machine took over: every late call by the first is refused, the second finishes once, and the GPU and the money follow the second", async () => {
+    const w1 = await newWorker("stale-1"); await w1.register(); const w2 = await newWorker("stale-2"); await w2.register();
+    const id = await queue(); const job1 = (await claim(w1)).job; expect(job1.attempt).toBe(1);
+    const d1 = await deliver(w1, job1);                                                  // it even has bytes uploaded and an upload id issued
+    await expireLease(id); expect(await recoverLost(app, A)).toBe(1);
+    expect((await row(id)).status).toBe("queued"); expect(await held(id)).toBe(false);
+    const job2 = (await claim(w2)).job; expect(job2.attempt).toBe(2); expect(await held(id), "the new holder has the GPU").toBe(true);
+    const late = await stale(w1, job1, d1);
+    for (const [what, r] of Object.entries(late)) { expect(r.statusCode, `${what}: ${JSON.stringify(r.json())}`).toBeGreaterThanOrEqual(400); expect(r.statusCode, what).toBeLessThan(500); }
+    const mid = await row(id); expect(mid.status).toBe("running"); expect(mid.lease_owner).toBe(w2.identity); expect(Number(mid.attempts)).toBe(2); expect(await held(id), "still held after the late calls").toBe(true);
+    expect((await owner.query("SELECT count(*)::int n FROM worker_uploads WHERE request_id=$1 AND state='accepted'", [id])).rows[0].n).toBe(0);      // nothing the stale worker did was accepted
+    const d2 = await deliver(w2, job2); expect((await d2.register()).statusCode).toBe(200); expect((await d2.settle()).statusCode).toBe(200);
+    const end = await row(id); expect(end.status).toBe("succeeded"); expect(Number(end.attempts)).toBe(2);
+    const ev = await events(id);
+    expect(ev.filter((e) => e === "succeeded")).toHaveLength(1); expect(ev.filter((e) => e === "artifact_accepted")).toHaveLength(1);
+    expect(await held(id), "released after the new holder finished").toBe(false);
+    // the stale worker, after all of that, is still refused
+    expect((await stale(w1, job1, d1)).settle.statusCode).toBeGreaterThanOrEqual(400);
+    expect((await row(id)).status).toBe("succeeded");
+  });
+
+  it("a worker that restarted under the same name while it held a job: the old incarnation is refused everywhere, the new one finishes the job", async () => {
+    const w = await newWorker("stale-restart"); await w.register(); const old = w.identity;
+    const id = await queue(); const job1 = (await claim(w)).job; const d1 = await deliver(w, job1);
+    await w.register(); const fresh = w.identity; expect(fresh).not.toBe(old);                                          // the restart
+    const oldW = { ...w, identity: old };
+    const late = await stale(oldW as W, job1, d1);
+    for (const [what, r] of Object.entries(late)) expect(r.statusCode, `${what}: ${JSON.stringify(r.json())}`).toBeGreaterThanOrEqual(400);
+    expect((await w.post("heartbeat", { identity: old })).json()).toEqual({ alive: false });
+    await expireLease(id); expect(await recoverLost(app, A)).toBe(1);
+    w.identity = fresh; const job2 = (await claim(w)).job; expect(job2.attempt).toBe(2);
+    const d2 = await deliver(w, job2); expect((await d2.register()).statusCode).toBe(200); expect((await d2.settle()).statusCode).toBe(200);
+    expect((await row(id)).status).toBe("succeeded"); expect((await events(id)).filter((e) => e === "succeeded")).toHaveLength(1);
+    expect((await stale(oldW as W, job1, d1)).register.statusCode).toBeGreaterThanOrEqual(400);                           // and still refused after the job is done
+  });
+
+  it("several recoverers at the same moment requeue a lost job once: one requeue, one piece of evidence, one attempt on the next claim", async () => {
+    const w1 = await newWorker("stale-race-1"); await w1.register(); const id = await queue(); await claim(w1);
+    await expireLease(id);
+    const counts = await Promise.all([recoverLost(app, A), recoverLost(app, A), recoverLost(app, A), recoverLost(app, A)]);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(1);
+    expect((await events(id)).filter((e) => e === "requeued")).toHaveLength(1);
+    expect((await owner.query("SELECT count(*)::int n FROM termination_evidence WHERE request_id=$1", [id])).rows[0].n).toBe(1);
+    expect((await row(id)).status).toBe("queued"); expect(await held(id)).toBe(false);
+    const w2 = await newWorker("stale-race-2"); await w2.register();
+    const [a, b] = await Promise.all([claim(w2), (async () => { const w3 = await newWorker("stale-race-3"); await w3.register(); return claim(w3); })()]);
+    expect([a.job, b.job].filter(Boolean)).toHaveLength(1);                                                   // two machines asked, one got it
+    expect(Number((await row(id)).attempts)).toBe(2);
+  });
+});
+
+// A database interruption in the MIDDLE of a write, before it commits: the connection is cut by the server just as the statement under test is about to run. Nothing may be left half
+// done (no partial rows, no reservation without its request, no receipt without its change), and the retry must then succeed exactly once. This is the opposite case from the lost
+// answers above, where the change is committed and the caller does not know.
+function cutsConnectionAt(real: pg.Pool, when: RegExp, times = 1): pg.Pool {
+  let left = times;
+  return new Proxy(real, { get(t, k) {
+    if (k !== "connect") return (t as never)[k];
+    return async () => {
+      const c = await real.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<{ rows: { pid: number }[] }>;
+      const pid = (await q("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+      c.on("error", () => undefined);
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => {
+        const text = typeof a[0] === "string" ? a[0] : "";
+        if (when.test(text) && left > 0) { left--; await owner.query("SELECT pg_terminate_backend($1)", [pid]); await new Promise((r) => setTimeout(r, 50)); }
+        return q(...a);
+      };
+      return c;
+    };
+  } }) as pg.Pool;
+}
+
+describe("CM-010-A: the database is cut in the middle of a write; nothing is left half done and the retry works once", () => {
+  const rejectedInterrupted = (p: Promise<unknown>) => expect(p).rejects.toThrow(/terminat|Connection|closed|ECONNRESET|57P01/i);
+  it("cost reservation: a request whose acceptance is cut leaves no row and no cost; the retry under the same key accepts it once", async () => {
+    const key = `cut-submit-${Date.now()}`;
+    await rejectedInterrupted(submit(cutsConnectionAt(app, /INSERT INTO inference_requests/), base({ idempotencyKey: key })));
+    expect((await owner.query("SELECT count(*)::int n FROM inference_requests WHERE idempotency_key=$1", [key])).rows[0].n).toBe(0);
+    const ok = await submit(app, base({ idempotencyKey: key })); expect(ok.replayed).toBe(false);
+    expect((await owner.query("SELECT count(*)::int n FROM inference_requests WHERE idempotency_key=$1", [key])).rows[0].n).toBe(1);
+    expect((await events(ok.id)).filter((e) => e === "accepted")).toHaveLength(1);
+  });
+  it("GPU reservation and claim: cut while the GPU is being reserved, the job stays queued with no reservation; the retry claims it once", async () => {
+    const w = await newWorker("cut-claim"); await w.register(); const id = await queue();
+    await rejectedInterrupted(claimNext(cutsConnectionAt(app, /reserve_gpu/), A, { workerId: w.identity, grantId: w.t.id }));
+    const r = await row(id); expect(r.status).toBe("queued"); expect(r.lease_owner).toBeNull(); expect(Number(r.attempts)).toBe(0);
+    expect((await owner.query("SELECT count(*)::int n FROM gpu_reservations WHERE request_id=$1 AND state='held'", [id])).rows[0].n).toBe(0);
+    const got = await claimNext(app, A, { workerId: w.identity, grantId: w.t.id }); expect(got && "id" in got && got.id).toBe(id);
+    expect((await row(id)).attempts).toBe(1); expect((await events(id)).filter((e) => e === "started")).toHaveLength(1);
+  });
+  it("heartbeat and lease renewal: cut, nothing changes; the next pulse works", async () => {
+    const w = await newWorker("cut-hb"); await w.register(); const id = await queue(); await claim(w);
+    const taken = { id, attempt: Number((await row(id)).attempts) }; const g = await import("../src/inference/gateway");
+    const lease = (await row(id)).lease_expires_at as Date; const seen = (await owner.query("SELECT last_seen_at FROM worker_heartbeats WHERE worker_id=$1", [w.identity])).rows[0].last_seen_at as Date;
+    await rejectedInterrupted(g.heartbeat(cutsConnectionAt(app, /UPDATE worker_heartbeats/), A, w.identity));
+    expect((await owner.query("SELECT last_seen_at FROM worker_heartbeats WHERE worker_id=$1", [w.identity])).rows[0].last_seen_at).toEqual(seen);
+    await rejectedInterrupted(g.renewLease(cutsConnectionAt(app, /UPDATE inference_requests SET progress/), A, w.identity, taken, 60, 30));
+    const after = await row(id); expect(after.lease_expires_at).toEqual(lease); expect(after.progress).toBe(0);
+    expect(await g.heartbeat(app, A, w.identity)).toBe(true);
+    await expect(g.renewLease(app, A, w.identity, taken, 60, 30)).resolves.toEqual({ cancelRequested: false });
+  });
+  it("artifact registration: cut at the moment of acceptance, the upload is still open and nothing is accepted; the retry registers it once", async () => {
+    const cut = await buildServer({ pool: cutsConnectionAt(app, /UPDATE worker_uploads SET state='accepted'/), allowTestSessions: true, storage: store, workerApi: true, workerKeys: keys, housekeeping: false });
+    try {
+      const w = await newWorker("cut-artifact", A, { server: cut }); await w.register(); const id = await queue(); const job = (await claim(w)).job;
+      const d = await deliver(w, job);
+      const first = await d.register(); expect(first.statusCode).toBeGreaterThanOrEqual(500);
+      expect((await owner.query("SELECT state FROM worker_uploads WHERE id=$1", [d.up.upload_id])).rows[0].state).toBe("issued");
+      expect((await events(id)).filter((e) => e === "artifact_accepted")).toHaveLength(0);
+      const retry = await d.register(); expect(retry.statusCode, JSON.stringify(retry.json())).toBe(200);
+      expect((await events(id)).filter((e) => e === "artifact_accepted")).toHaveLength(1);
+      expect((await d.settle()).statusCode).toBe(200); expect((await row(id)).status).toBe("succeeded");
+    } finally { await cut.close(); }
+  });
+  it("settlement: cut while a failure is being recorded, the request is still running under its holder; the retry settles it once", async () => {
+    const w = await newWorker("cut-settle"); await w.register(); const id = await queue(); await claim(w);
+    const taken = { id, attempt: Number((await row(id)).attempts) }; const g = await import("../src/inference/gateway");
+    await rejectedInterrupted(g.settleClaim(cutsConnectionAt(app, /UPDATE inference_requests SET status/), A, w.identity, taken, "failed", { code: "PROVIDER_ERROR", message: "x" }));
+    expect((await row(id)).status).toBe("running"); expect((await events(id)).filter((e) => e === "failed")).toHaveLength(0);
+    expect(await g.settleClaim(app, A, w.identity, taken, "failed", { code: "PROVIDER_ERROR", message: "x" })).toBeTruthy();
+    expect((await row(id)).status).toBe("failed"); expect((await events(id)).filter((e) => e === "failed")).toHaveLength(1);
+  });
+});
+
+describe("CM-010 failed storage upload and controlled recovery", () => {
+  // The object store is unavailable at the moment the artifact is promoted (a transient fault, not a bad file). The upload must stay open, nothing may be recorded as accepted or
+  // rejected, and once the store is back the same worker retry succeeds. A permanently missing upload (the worker never sent the bytes) is refused and closed.
+  it("the store is down while the artifact is promoted: 5xx, upload still open, nothing recorded; after recovery the retry is accepted", async () => {
+    let down = 1;
+    const flaky: Storage = Object.create(store, { verifyAndPromote: { value: async (...a: Parameters<Storage["verifyAndPromote"]>) => { if (down > 0) { down--; throw new Error("object store unavailable (simulated)"); } return store.verifyAndPromote(...a); } } });
+    const sv = await buildServer({ pool: app, allowTestSessions: true, storage: flaky, workerApi: true, workerKeys: keys, housekeeping: false });
+    try {
+      const w = await newWorker("store-down", A, { server: sv }); await w.register(); const id = await queue(); const job = (await claim(w)).job; const d = await deliver(w, job);
+      const first = await d.register(); expect(first.statusCode).toBeGreaterThanOrEqual(500);
+      expect((await owner.query("SELECT state FROM worker_uploads WHERE id=$1", [d.up.upload_id])).rows[0].state).toBe("issued");
+      expect((await events(id)).filter((e) => e === "artifact_accepted" || e === "artifact_rejected")).toHaveLength(0);
+      const retry = await d.register(); expect(retry.statusCode, JSON.stringify(retry.json())).toBe(200);
+      expect((await d.settle()).statusCode).toBe(200); expect((await row(id)).status).toBe("succeeded");
+    } finally { await sv.close(); }
+  });
+  it("the worker never sent the bytes: the registration is refused and the upload is closed, so it cannot be registered later", async () => {
+    const w = await newWorker("store-empty"); await w.register(); const id = await queue(); const job = (await claim(w)).job;
+    const up = (await w.post("uploads", { identity: w.identity, request_id: job.request_id, attempt: job.attempt, mime: "video/mp4", bytes: 1000 })).json();
+    const r = await w.post("artifacts", { identity: w.identity, request_id: id, attempt: job.attempt, upload_id: up.upload_id, sha256: "a".repeat(64), bytes: 1000 });
+    expect(r.statusCode).toBeGreaterThanOrEqual(400); expect(r.statusCode).toBeLessThan(500);
+    expect((await owner.query("SELECT state FROM worker_uploads WHERE id=$1", [up.upload_id])).rows[0].state).toBe("rejected");
+    expect((await row(id)).status).toBe("running");                                                          // the job is still the worker's to fail or redo
+  });
+});

@@ -42,9 +42,9 @@ export function registerProduction(app: FastifyInstance, ctx: Ctx, storage?: Sto
       const now = await decisionTime(c);
       // Asking again for an edit that is already authorized (the first answer may have been lost) returns that authorization; a second live one would only make revoking ambiguous.
       const live = await validDecision(c, id, "render_authorization", rev.id, rev.edl_hash, now);
-      if (live) return { id: live.id as string, replayed: true };
-      const r = await c.query("INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role, expires_at) VALUES ($1,$2,'render_authorization',$3,$4,$5,$6,$7) RETURNING id", [s.tenantId, id, rev.id, rev.edl_hash, s.principalId, role, expiry(b.expires_at, now)]);
-      return { id: r.rows[0].id as string };
+      if (live) return { id: live.id as string, replayed: true, expires_at: (live.expires_at as Date | null)?.toISOString() ?? null };
+      const r = await c.query("INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role, expires_at) VALUES ($1,$2,'render_authorization',$3,$4,$5,$6,$7) RETURNING id, expires_at", [s.tenantId, id, rev.id, rev.edl_hash, s.principalId, role, expiry(b.expires_at, now)]);
+      return { id: r.rows[0].id as string, expires_at: (r.rows[0].expires_at as Date | null)?.toISOString() ?? null };
     });
     return reply.code((out as { replayed?: boolean }).replayed ? 200 : 201).send(out);
   });
@@ -205,7 +205,7 @@ export async function validDecision(c: PoolClient, project: string, kind: string
   // A decision made before any current shot version existed is stale: revising a shot, then approving the new version, must not bring an
   // earlier authorization or film approval back to life. The film has to be authorized and approved again after the change.
   return (await c.query(
-    `SELECT d.id FROM production_decisions d WHERE d.project_id=$1 AND d.kind=$2 AND d.subject_id=$3 AND d.subject_hash=$4
+    `SELECT d.id, d.expires_at FROM production_decisions d WHERE d.project_id=$1 AND d.kind=$2 AND d.subject_id=$3 AND d.subject_hash=$4
        AND (d.expires_at IS NULL OR d.expires_at > $5)
        AND d.created_at >= COALESCE((SELECT max(av.created_at) FROM shots sh JOIN scenes sc ON sc.id=sh.scene_id JOIN artifact_versions av ON av.logical_id=sh.id WHERE sc.project_id=d.project_id), '-infinity'::timestamptz)
        AND d.created_at >= COALESCE((SELECT max(a.created_at) FROM approvals a JOIN artifact_versions av ON av.id=a.subject_version_id JOIN shots sh ON sh.id=av.logical_id JOIN scenes sc ON sc.id=sh.scene_id WHERE sc.project_id=d.project_id AND a.decision <> 'APPROVED'), '-infinity'::timestamptz)

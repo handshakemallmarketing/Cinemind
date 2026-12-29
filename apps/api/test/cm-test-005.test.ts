@@ -463,4 +463,53 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     expect(again.statusCode, JSON.stringify(again.json())).toBe(201); expect(again.json().id).not.toBe(approval);
     expect(await filmValid(rf)).toBe(again.json().id);
   });
+
+  // ---- migration 0061 matrix: render authorization uniqueness ----
+  describe("render authorization: at most one live authorization per edit (0061)", () => {
+    const latest = async () => (await owner.query("SELECT id, revision_no, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0] as { id: string; revision_no: number; edl_hash: string };
+    const liveAuth = async () => { const r = await latest(); return (await owner.query("SELECT d.id FROM production_decisions d WHERE d.project_id=$1 AND d.kind='render_authorization' AND d.subject_hash=$2 AND (d.expires_at IS NULL OR d.expires_at > clock_timestamp()) AND d.id NOT IN (SELECT decision_id FROM production_decision_revocations)", [P, r.edl_hash])).rows.map((x) => x.id as string); };
+    const authorize = async (body: object = {}, server = srv) => { const r = await latest(); return server.inject({ method: "POST", url: `/v1/projects/${P}/production/render-authorizations`, headers: as(A, DIR), payload: { revision_no: r.revision_no, edl_hash: r.edl_hash, ...body } as never }); };
+    const clear = async () => { for (const id of await liveAuth()) await ok(call("POST", `/v1/production/decisions/${id}/revoke`, DIR, { reason: "0061 matrix reset" }), 200); expect(await liveAuth()).toHaveLength(0); };
+    it("concurrent requests, including from two application instances, make one authorization", async () => {
+      await approveAllShots(); await refreshFilm(); await clear();
+      const second = await buildServer({ pool: new pg.Pool({ connectionString: APP_URL }), allowTestSessions: true, storage: store });
+      try {
+        const rs = await Promise.all([authorize(), authorize(), authorize({}, second), authorize({}, second)]);
+        const codes = rs.map((r) => r.statusCode).sort(); expect(codes.filter((c) => c === 201)).toHaveLength(1); expect(codes.filter((c) => c === 200)).toHaveLength(3);
+        expect(new Set(rs.map((r) => r.json().id)).size).toBe(1); expect(await liveAuth()).toHaveLength(1);
+      } finally { await second.close(); }
+    });
+    it("a replay never alters the existing authorization: a different requested expiry is ignored, and the response says what the existing one is", async () => {
+      await clear();
+      const first = await authorize({ expires_at: new Date(Date.now() + 3600_000).toISOString() }); expect(first.statusCode).toBe(201);
+      const replay = await authorize({ expires_at: new Date(Date.now() + 7200_000).toISOString() });
+      expect(replay.statusCode).toBe(200); expect(replay.json().replayed).toBe(true); expect(replay.json().id).toBe(first.json().id);
+      expect(replay.json().expires_at).toBe(first.json().expires_at);                                       // the client can see its requested expiry was NOT applied
+      expect((await owner.query("SELECT expires_at FROM production_decisions WHERE id=$1", [first.json().id])).rows[0].expires_at.toISOString()).toBe(first.json().expires_at);
+    });
+    it("a revoked authorization can be replaced by a new one; the revoked record stays", async () => {
+      await clear(); const a = await authorize(); expect(a.statusCode).toBe(201);
+      await ok(call("POST", `/v1/production/decisions/${a.json().id}/revoke`, DIR, { reason: "changed my mind" }), 200);
+      const b = await authorize(); expect(b.statusCode).toBe(201); expect(b.json().id).not.toBe(a.json().id);
+      expect((await owner.query("SELECT count(*)::int n FROM production_decisions WHERE id=$1", [a.json().id])).rows[0].n).toBe(1);
+      expect(await liveAuth()).toEqual([b.json().id]);
+    });
+    it("an expired authorization is not live: a new one is accepted and the expired record stays", async () => {
+      await clear(); const a = await authorize({ expires_at: new Date(Date.now() + 1500).toISOString() }); expect(a.statusCode).toBe(201);
+      await new Promise((r) => setTimeout(r, 1800));
+      expect(await liveAuth()).toHaveLength(0);
+      const b = await authorize(); expect(b.statusCode, JSON.stringify(b.json())).toBe(201); expect(b.json().id).not.toBe(a.json().id);
+      expect((await owner.query("SELECT count(*)::int n FROM production_decisions WHERE id=$1", [a.json().id])).rows[0].n).toBe(1);
+    });
+    it("a shot change after authorization ends it; authorizing again after re-approval makes a new one", async () => {
+      await clear(); const a = await authorize(); expect(a.statusCode).toBe(201);
+      const base = (await owner.query("SELECT max(version_no)::int v FROM shot_versions WHERE shot_id=$1", [shots[4]])).rows[0].v as number;
+      await ok(call("POST", `/v1/shots/${shots[4]}/versions`, BOSS, { base_version: base, duration_frames: 24, instructions: "0061 dependency change" }));
+      const stale = await authorize(); expect(stale.statusCode, "unapproved shot blocks authorization").toBe(409);
+      await approveAllShots();
+      const rev = await latest();
+      const b = await call("POST", `/v1/projects/${P}/production/render-authorizations`, DIR, { revision_no: rev.revision_no, edl_hash: rev.edl_hash });
+      expect(b.statusCode, JSON.stringify(b.json())).toBeLessThan(300);
+    });
+  });
 });

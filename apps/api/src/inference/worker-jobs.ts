@@ -171,7 +171,7 @@ export async function registerArtifact(pool: Pool, storage: Storage, v: Verified
     if (h.cancel_asked) return refuse("CANCEL_REQUESTED", 409);
     return { ...u, replay: false };
   });
-  if (up.replay) return { accepted: true, key: up.accepted_key, sha256: sha, replayed: true };
+  if (up.replay) { await storage.remove(tmp).catch(() => undefined); return { accepted: true, key: up.accepted_key, sha256: sha, replayed: true }; }
   const blobKey = `tenant/${v.tenantId}/blobs/${sha}`;
   const reject = async (reason: string, status = 422) => {
     await storage.remove(tmp).catch(() => undefined);
@@ -185,7 +185,8 @@ export async function registerArtifact(pool: Pool, storage: Storage, v: Verified
     if (!verdict.ok) return reject("ARTIFACT_NOT_PLAYABLE");
     seconds = verdict.probe.durationSeconds ?? null;                                  // measured by the server, not claimed by the worker
   }
-  await storage.remove(tmp).catch(() => undefined);
+  // The temporary upload is NOT removed yet. If recording the acceptance fails (the database was cut), the worker's retry must still find the bytes it uploaded; removing them
+  // first made the retry fail the checksum and closed the upload for good over a transient fault. It is removed once the acceptance is on record (and by the replay path).
   await withTenant(pool, v.tenantId, async (c) => {
     // The checks at the top were true when they were made; checking the bytes took time. Ask again, in the transaction that records the acceptance, whether this
     // worker still holds this attempt and nobody has asked for a stop, so a result for work that has been cancelled or handed on is never recorded as accepted.
@@ -197,6 +198,7 @@ export async function registerArtifact(pool: Pool, storage: Storage, v: Verified
     if (!r.rowCount) return refuse("UPLOAD_CLOSED", 409);                                // closed by a stop or a sweep while we were checking
     await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'artifact_accepted',NULL,$3)", [v.tenantId, id, JSON.stringify({ upload: uploadId, worker: who, attempt, sha256: sha, bytes: Number(up.bytes), mime: up.mime })]);
   });
+  await storage.remove(tmp).catch(() => undefined);
   return { accepted: true, key: blobKey, sha256: sha, bytes: Number(up.bytes), mime: up.mime, seconds };
 }
 
