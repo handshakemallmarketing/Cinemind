@@ -82,8 +82,8 @@ export type Proxy = { server: Server; stats: ProxyStats; close: () => Promise<vo
 // The approved destinations are mapped to the local proxy in the worker's hosts file, and the proxy runs on the same host. getaddrinfo (dns.lookup) reads that file, so the
 // proxy would resolve every approved name to loopback and refuse all of it. These calls ask the configured name servers directly and never read the hosts file.
 // If no name server answers, nothing resolves and the connection is refused (closed, not open).
-export async function resolveWithoutHostsFile(host: string): Promise<string[]> {
-  const r = new Resolver({ timeout: 3000, tries: 2 });
+export async function resolveWithoutHostsFile(host: string, make: () => Pick<Resolver, "resolve4" | "resolve6"> = () => new Resolver({ timeout: 3000, tries: 2 })): Promise<string[]> {
+  const r = make();
   const [a, b] = await Promise.allSettled([r.resolve4(host), r.resolve6(host)]);
   const out = [...(a.status === "fulfilled" ? a.value : []), ...(b.status === "fulfilled" ? b.value : [])];
   if (!out.length) throw new Error("no address from the name servers");

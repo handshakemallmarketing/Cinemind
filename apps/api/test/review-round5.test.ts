@@ -146,11 +146,15 @@ describe("round 5 / the worker service does not run the privileged firewall chec
 });
 
 describe("round 5 / the proxy resolves destinations without the worker's hosts file", () => {
-  it("[P2] a name that the hosts file maps to this machine is not answered with this machine", async () => {
+  it("[P2] names are resolved by asking name servers (never the system lookup that reads the hosts file), and nothing resolving means refused", async () => {
     const { resolveWithoutHostsFile } = await import("../src/inference/egress-proxy");
-    const { lookup } = await import("node:dns/promises");
-    expect((await lookup("localhost", { all: true })).map((a) => a.address).some((x) => x === "127.0.0.1" || x === "::1")).toBe(true);   // the hosts file does map it here
-    const got = await resolveWithoutHostsFile("localhost").catch(() => [] as string[]);
-    expect(got.includes("127.0.0.1") || got.includes("::1")).toBe(false);                                                               // so it must not be used
+    const asked: string[] = [];
+    const fake = (a4: string[], a6: string[]) => () => ({ resolve4: async (h: string) => { asked.push(`4:${h}`); if (!a4.length) throw new Error("none"); return a4; }, resolve6: async (h: string) => { asked.push(`6:${h}`); if (!a6.length) throw new Error("none"); return a6; } }) as never;
+    expect(await resolveWithoutHostsFile("api.example", fake(["203.0.113.5"], ["2001:db8::5"]))).toEqual(["203.0.113.5", "2001:db8::5"]);
+    expect(asked).toEqual(["4:api.example", "6:api.example"]);
+    await expect(resolveWithoutHostsFile("api.example", fake([], []))).rejects.toThrow();                                       // fails closed
+    // The system lookup (getaddrinfo) reads the hosts file, so the proxy must not use it. Whether a real name server answers is a hosted check, not made here.
+    const src = readFileSync(new URL("../src/inference/egress-proxy.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/\blookup\b\s*[(,]|import \{[^}]*\blookup\b/);
   });
 });
