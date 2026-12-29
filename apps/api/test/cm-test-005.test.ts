@@ -245,17 +245,36 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     }
   });
   it("A5e. an approval racing a change to a shot never leaves the film approved: whichever lands first, the film is not approved afterwards", async () => {
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < Number(process.env.A5E_ROUNDS ?? 3); round++) {
       await approveAllShots(); const rf = await refreshFilm();
       const base = (await owner.query("SELECT max(version_no)::int v FROM shot_versions WHERE shot_id=$1", [shots[2]])).rows[0].v as number;
       const [ap, rev] = await Promise.all([
         call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }),
         call("POST", `/v1/shots/${shots[2]}/versions`, BOSS, { base_version: base, duration_frames: 24, instructions: `race ${round}` }),
       ]);
-      expect(ap.statusCode, JSON.stringify(ap.json())).toBeLessThan(500); expect(rev.statusCode, JSON.stringify(rev.json())).toBeLessThan(500);
+      expect(ap.statusCode, "approval: " + JSON.stringify(ap.json())).toBeLessThan(500); expect(rev.statusCode, "shot revision: " + JSON.stringify(rev.json())).toBeLessThan(500);
       const stage = ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json().stages as { id: string; done: boolean }[]).find((x) => x.id === "final_review")!;
       expect(stage.done, `round ${round}: approval ${ap.statusCode}, revision ${rev.statusCode}`).toBe(false);          // the new shot version has no approval, so the film cannot stand approved
     }
+  });
+  it("A5g. a shot changes after the approval route has checked everything and before the database records the approval: the answer is a clear 409, never a 500, and nothing is recorded", async () => {
+    // This is the interleaving the A5e race produced once in CI (a 500 where the approval lost): the database's own check refuses the approval, and that refusal used to surface as a server error.
+    await approveAllShots(); const rf = await refreshFilm();
+    const base = (await owner.query("SELECT max(version_no)::int v FROM shot_versions WHERE shot_id=$1", [shots[3]])).rows[0].v as number;
+    let changed = false;
+    const interleaved = new Proxy(app, { get(t, k) { if (k !== "connect") return (t as never)[k]; return async () => { const c = await app.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => {
+        if (!changed && typeof a[0] === "string" && a[0].startsWith("INSERT INTO production_decisions") && a[0].includes("'film_approval'")) {
+          changed = true; await ok(call("POST", `/v1/shots/${shots[3]}/versions`, BOSS, { base_version: base, duration_frames: 24, instructions: "changed in the middle of an approval" }));
+        }
+        return q(...a); }; return c; }; } });
+    const srv4 = await buildServer({ pool: interleaved, allowTestSessions: true, storage: store });
+    try {
+      const r = await srv4.inject({ method: "POST", url: `/v1/projects/${P}/production/film-approvals`, headers: as(A, DIR), payload: { render_id: rf.render, sha256: rf.sha } as never });
+      expect(changed, "the interleaving happened").toBe(true);
+      expect(r.statusCode, JSON.stringify(r.json())).toBe(409);
+      expect(await liveCount(rf.render)).toBe(0);
+    } finally { await srv4.close(); }
   });
   it("A5f. the commit's answer is lost during an approval: the retry finds the same approval and there is one", async () => {
     await approveAllShots(); const rf = await refreshFilm();

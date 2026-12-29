@@ -96,6 +96,9 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   app.setErrorHandler((err: any, req, reply) => {
     const p = err instanceof Problem ? err
       : err.code === "23505" ? new Problem(409, /revision|version_no/.test(err.constraint ?? "") ? "REVISION_CONFLICT" : "STATE_CONFLICT", "That change collided with another edit")
+      // The database refuses a production decision whose evidence changed between the route's checks and the insert (a shot edited, the timeline replaced, a second live approval).
+      // That is a lost race, not a fault, so the person is told to look again.
+      : err.code === "P0001" && /^DECISION_(CHAIN_BROKEN|SUBJECT_INVALID|DUPLICATE):/.test(String(err.message)) ? new Problem(409, "STATE_CONFLICT", "The film changed while it was being decided", "Check the shots and the edit, then decide again.")
       : err.code === "22P02" ? new Problem(404, "NOT_FOUND", "Not found")
       : err.code === "22021" ? new Problem(422, "INVALID", "Text contains a character that cannot be stored")
       : err.statusCode && err.statusCode < 500 ? new Problem(err.statusCode, "INVALID", err.message)
