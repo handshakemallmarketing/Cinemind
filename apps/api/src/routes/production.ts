@@ -70,10 +70,14 @@ export function registerProduction(app: FastifyInstance, ctx: Ctx, storage?: Sto
       const missing = await shotsMissingFromFilm(c, id, srcs);
       if (missing.length) throw new Problem(409, "STALE_SOURCES", "The film does not use the current render of every shot", "Render and import the current version of each listed shot, edit them into the timeline and render again.", { shots: missing });
       if (!(await sourcesCleared(c, srcs, now))) throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights for a source of this film are no longer cleared");
+      // The same film approved again while an approval of it is still in force is that approval, not a second one. Two live approvals of one film would mean a director
+      // who revokes "the" approval has not withdrawn it, because the other still stands. (The project lock above makes two simultaneous requests take turns.)
+      const live = await validDecision(c, id, "film_approval", r.id, r.output_sha256, now);
+      if (live) return { id: live.id as string, replayed: true };
       const d = await c.query("INSERT INTO production_decisions(tenant_id, project_id, kind, subject_id, subject_hash, decided_by, role, expires_at) VALUES ($1,$2,'film_approval',$3,$4,$5,$6,$7) RETURNING id", [s.tenantId, id, r.id, r.output_sha256, s.principalId, role, expiry(b.expires_at, now)]);
       return { id: d.rows[0].id as string };
     });
-    return reply.code(201).send(out);
+    return reply.code((out as { replayed?: boolean }).replayed ? 200 : 201).send(out);
   });
 
   // Server-side import of a finished simulated render as a project asset, with a receipt. Repeating it returns the same asset.
