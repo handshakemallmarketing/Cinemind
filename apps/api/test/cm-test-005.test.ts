@@ -220,3 +220,25 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     expect((await call("POST", `/v1/projects/${P}/inference/${requests[0]}/import`, OUT, {}, B)).statusCode).toBe(404);
   });
 });
+
+// PR #4 review (owner, render.ts reuse branch): a film that already exists must stop being reusable or viewable once the rights for one of its clips are revoked.
+describe("CM-010: rights revoked after a film exists", { timeout: 120_000 }, () => {
+  it("the cached film is not reused, linked or streamed once a source clip's rights are revoked", async () => {
+    // A clip with real rights on record (a simulation import with none is exempt, as for exports).
+    const rev = (await owner.query("SELECT revision_no, sources FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [P])).rows[0];
+    const render = (await owner.query("SELECT id FROM renders WHERE project_id=$1 AND status='succeeded' ORDER BY created_at DESC LIMIT 1", [P])).rows[0].id as string;
+    const renderRev = (await owner.query("SELECT t.revision_no, t.sources FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE r.id=$1", [render])).rows[0];
+    const src = renderRev.sources[0].asset_version_id as string;
+    const g = await ok(call("POST", "/v1/rights", BOSS, { subject: { kind: "asset_version", id: src }, source: "licence", purposes: ["internal_review"] }));
+    expect((await call("GET", `/v1/projects/${P}/renders/${render}/film`, BOSS)).statusCode).toBe(200);
+    expect((await call("GET", `/v1/projects/${P}/renders/${render}/url`, BOSS)).statusCode).toBe(200);
+    expect((await call("POST", `/v1/projects/${P}/timeline/revisions/${renderRev.revision_no}/renders`, BOSS, {})).statusCode).toBe(200);   // reuse works while cleared
+    expect((await call("POST", `/v1/rights/${g.id}/revoke`, BOSS, { reason: "licence withdrawn" })).statusCode).toBeLessThan(300);
+    for (const r of [
+      await call("GET", `/v1/projects/${P}/renders/${render}/film`, BOSS),
+      await call("GET", `/v1/projects/${P}/renders/${render}/url`, BOSS),
+      await call("POST", `/v1/projects/${P}/timeline/revisions/${renderRev.revision_no}/renders`, BOSS, {}),
+    ]) { expect(r.statusCode).toBe(409); expect(r.json().code).toBe("RIGHTS_NOT_CLEARED"); }
+    void rev;
+  });
+});
