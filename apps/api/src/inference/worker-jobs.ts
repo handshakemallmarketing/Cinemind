@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import type { Storage } from "../storage";
 import { verifyMedia } from "../media";
-import { claimNext, settleClaim, renewLease, cancelIn, recoverLost, registerWorker, LeaseLost, GatewayRefused, WorkerOutOfService, type Kind } from "./gateway";
+import { claimNext, settleClaim, renewLease, cancelIn, recoverLost, registerWorker, LeaseLost, GatewayRefused, WorkerOutOfService, GrantNoLongerValid, type Kind } from "./gateway";
 import type { Verified } from "./worker-auth";
 
 // CM-009: everything a worker may ask for over HTTP, decided here and nowhere else. The worker supplies only an identity it was given, a request
@@ -48,7 +48,9 @@ export async function claimHttp(pool: Pool, v: Verified, identity: unknown, o: {
   const caps = await withTenant(pool, v.tenantId, async (c) => { await identityOk(c, v, identity); return (await c.query("SELECT capabilities FROM worker_heartbeats WHERE worker_id=$1", [identity])).rows[0].capabilities as { vram_gb: number; kinds: Kind[] } | null; });
   if (!caps) return refuse("CAPABILITIES_REQUIRED", 409, "Declare what this worker can do before asking for work.");
   const lease = Math.min(300, Math.max(10, Number.isInteger(o.leaseSeconds) ? (o.leaseSeconds as number) : 60));   // the server bounds it; a worker cannot ask for a long hold
-  const got = await claimNext(pool, v.tenantId, { workerId: identity as string, leaseSeconds: lease, kinds: caps.kinds, maxVramGb: caps.vram_gb });
+  let got: Awaited<ReturnType<typeof claimNext>>;
+  try { got = await claimNext(pool, v.tenantId, { workerId: identity as string, leaseSeconds: lease, kinds: caps.kinds, maxVramGb: caps.vram_gb, grantId: v.grantId }); }
+  catch (e) { if (e instanceof GrantNoLongerValid) return refuse("WORKER_NOT_ACCEPTED", 403); throw e; }          // revoked or expired between the check and the dispatch
   if (!got) return { job: null };
   if ("refused" in got) return { job: null, note: got.id === "" ? "no capacity" : "a request was refused at dispatch" };
   return { job: { request_id: got.id, attempt: got.attempt, kind: got.kind, request_hash: got.hash, payload: got.payload, lease_seconds: lease } };
@@ -114,6 +116,8 @@ export async function authorizeUpload(pool: Pool, storage: Storage, v: Verified,
     if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409);
     if (h.halted || h.cancel_asked) return refuse(h.halted ? "INFERENCE_SUSPENDED" : "CANCEL_REQUESTED", 409);
     if (typeof mime !== "string" || !MIMES_BY_KIND[h.kind].includes(mime)) return refuse("TYPE_NOT_ALLOWED", 422, "That file type is not allowed for this kind of work.");
+    // Two authorizations that arrive together must not both pass the count: the request's lock is shared, so it does not queue them. This one does, per attempt, until commit.
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [`upload-quota:${id}:${attempt}`]);
     const open = (await c.query("SELECT count(*)::int n FROM worker_uploads WHERE request_id=$1 AND attempt=$2 AND state='issued' AND expires_at > clock_timestamp()", [id, attempt])).rows[0].n;
     if (open >= MAX_OPEN_UPLOADS) return refuse("TOO_MANY_UPLOADS", 429);
     const r = await c.query("INSERT INTO worker_uploads(tenant_id, request_id, attempt, worker_id, mime, bytes, expires_at) VALUES ($1,$2,$3,$4,$5,$6, clock_timestamp() + make_interval(secs => $7)) RETURNING id, expires_at", [v.tenantId, id, attempt, who, mime, bytes, UPLOAD_TTL_SECONDS]);

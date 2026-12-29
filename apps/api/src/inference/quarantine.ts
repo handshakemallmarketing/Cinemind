@@ -29,7 +29,7 @@ export type Quarantined = { worker: string; case: string; since: Date; unsettled
 export async function listQuarantined(pool: Pool, tenantId: string): Promise<Quarantined[]> {
   return withTenant(pool, tenantId, async (c) => (await c.query(
     `SELECT h.base_id AS worker, worker_quarantine_case(h.base_id) AS "case", min(h.quarantined_at) AS since,
-            (SELECT count(*)::int FROM inference_requests r WHERE (r.lease_owner = ANY(array_agg(h.worker_id)) OR r.cancel_worker_id = ANY(array_agg(h.worker_id)))
+            (SELECT count(*)::int FROM inference_requests r WHERE (r.lease_owner IN (SELECT e.worker_id FROM worker_heartbeats e WHERE e.base_id = h.base_id) OR r.cancel_worker_id IN (SELECT e.worker_id FROM worker_heartbeats e WHERE e.base_id = h.base_id))
                AND (r.status IN ('running','quarantined') OR r.exposure_open)) AS unsettled
        FROM worker_heartbeats h WHERE h.quarantined_at IS NOT NULL AND h.quarantine_released_at IS NULL AND h.base_id IS NOT NULL GROUP BY h.base_id ORDER BY since`)).rows
     .map((r) => ({ worker: r.worker as string, case: r.case as string, since: r.since as Date, unsettled: r.unsettled as number })));

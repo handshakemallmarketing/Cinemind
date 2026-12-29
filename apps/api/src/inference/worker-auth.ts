@@ -92,6 +92,9 @@ export async function verifyWorkerCall(pool: Pool, keys: Keys | null, header: st
   if (!Number.isSafeInteger(o.seq) || o.seq < 1) return refuse("REPLAYED");
   if (!claims.sc.includes(o.scope)) return refuse("SCOPE");
   return withTenant(pool, claims.tid, async (c) => {
+    // Queue behind anything changing this credential first (a revocation in flight, another call of the same worker), THEN look. Everything below, the expiry
+    // included, is judged after the wait and not before it.
+    await c.query("SELECT 1 FROM worker_token_grants WHERE id = $1 FOR NO KEY UPDATE", [claims.jti]);
     const g = (await c.query(
       "SELECT worker_base_id, scopes, revoked_at, egress_ok, egress_attested_at, (expires_at <= clock_timestamp()) AS expired, extract(epoch FROM (clock_timestamp() - egress_attested_at)) AS attest_age, EXISTS (SELECT 1 FROM inference_halts) AS halted FROM worker_token_grants WHERE id = $1", [claims.jti])).rows[0];
     if (!g || g.worker_base_id !== claims.wid) return refuse("NO_GRANT");
@@ -100,8 +103,15 @@ export async function verifyWorkerCall(pool: Pool, keys: Keys | null, header: st
     if (!(g.scopes as string[]).includes(o.scope)) return refuse("SCOPE");
     if (g.halted && o.scope !== "attest") return refuse("SUSPENDED");
     if (o.requireAttestation && (!g.egress_ok || g.attest_age === null || Number(g.attest_age) > (o.maxAttestationAgeSeconds ?? 300))) return refuse("NOT_ATTESTED");
-    const bumped = await c.query("UPDATE worker_token_grants SET last_seq = $2 WHERE id = $1 AND last_seq < $2", [claims.jti, o.seq]);
-    if (!bumped.rowCount) return refuse("REPLAYED");
+    // The call number is taken in the SAME statement that checks the grant is still good. A revocation (or an expiry) that lands while this call waits for the
+    // row is seen when the statement resumes, so a call that was fine when we first looked cannot slip through on a grant that has just been revoked. The
+    // isolation report counts on its own number: it may share the worker's credential without either one making the other look like a replay.
+    const col = o.scope === "attest" ? "last_attest_seq" : "last_seq";
+    const bumped = await c.query(`UPDATE worker_token_grants SET ${col} = $2 WHERE id = $1 AND ${col} < $2 AND revoked_at IS NULL AND expires_at > clock_timestamp() AND $3 = ANY(scopes)`, [claims.jti, o.seq, o.scope]);
+    if (!bumped.rowCount) {
+      const now = (await c.query("SELECT revoked_at IS NOT NULL AS revoked, (expires_at <= clock_timestamp()) AS expired FROM worker_token_grants WHERE id = $1", [claims.jti])).rows[0];
+      return refuse(now?.revoked ? "REVOKED" : now?.expired ? "EXPIRED" : "REPLAYED");
+    }
     return { grantId: claims.jti, tenantId: claims.tid, workerBaseId: claims.wid, scopes: g.scopes as Scope[], egressOk: g.egress_ok === true, egressAttestedAt: g.egress_attested_at as Date | null };
   });
 }
@@ -109,6 +119,9 @@ export async function verifyWorkerCall(pool: Pool, keys: Keys | null, header: st
 export async function revokeWorkerToken(pool: Pool, tenantId: string, grantId: string): Promise<boolean> {
   return withTenant(pool, tenantId, async (c) => ((await c.query("UPDATE worker_token_grants SET revoked_at = clock_timestamp() WHERE id = $1 AND revoked_at IS NULL", [grantId])).rowCount ?? 0) > 0);
 }
+// A report is about the worker's machine, not about the credential that carried it. It lands on every live credential of that worker (and of no other worker), so
+// a reporter with its own credential attests the worker it belongs to, and a failing report un-attests all of them.
 export async function recordAttestation(pool: Pool, v: Verified, ok: boolean): Promise<void> {
-  await withTenant(pool, v.tenantId, (c) => c.query("UPDATE worker_token_grants SET egress_ok = $2, egress_attested_at = clock_timestamp() WHERE id = $1", [v.grantId, ok]));
+  await withTenant(pool, v.tenantId, (c) => c.query(
+    "UPDATE worker_token_grants SET egress_ok = $3, egress_attested_at = clock_timestamp() WHERE tenant_id = $1 AND worker_base_id = $2 AND revoked_at IS NULL AND expires_at > clock_timestamp()", [v.tenantId, v.workerBaseId, ok]));
 }

@@ -123,8 +123,9 @@ describe("quarantine release: who may do it", () => {
 describe("quarantine release: stale cases, replays and money", () => {
   it("a release names the quarantine the owner looked at: a changed quarantine refuses the old case, and a completed release cannot be replayed", async () => {
     const q = await quarantined("qr-stale"); const c1 = (await list()).find((x) => x.worker === q.name)!.case;
-    await owner.query("UPDATE worker_heartbeats SET quarantined_at = clock_timestamp() WHERE base_id=$1 AND quarantined_at IS NOT NULL", [q.name]);             // quarantined again after the owner looked
-    const stale = await release(q.name, c1); expect(stale.statusCode).toBe(409); expect(stale.json().code).toBe("STALE_CASE"); expect(await quarantinedCount(q.name)).toBe(1);
+    // Quarantined again after the owner looked: another incarnation of the same worker was put out of service later. (A set quarantine itself can no longer be moved.)
+    await owner.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, base_id, quarantined_at) VALUES ($1, $2, $3, clock_timestamp())", [A, `${q.name}#again000`, q.name]);
+    const stale = await release(q.name, c1); expect(stale.statusCode).toBe(409); expect(stale.json().code).toBe("STALE_CASE"); expect(await quarantinedCount(q.name)).toBe(2);
     expect((await release(q.name, "not-a-case")).json().code).toBe("STALE_CASE");
     const c2 = (await list()).find((x) => x.worker === q.name)!.case; expect(c2).not.toBe(c1);
     const open = await release(q.name, c2); expect(open.statusCode).toBe(409); expect(open.json().code).toBe("EXPOSURE_OPEN");               // the current case, but the money is still open

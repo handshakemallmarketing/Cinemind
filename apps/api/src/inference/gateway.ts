@@ -203,10 +203,14 @@ export async function confirmTermination(pool: Pool, tenantId: string, requestId
 // the attempt number (the fence) and the lease. Nothing the worker says is consulted. Used by the in-process worker and by the HTTP door.
 export type Claimed = { id: string; attempt: number; hash: string; kind: Kind; payload: Record<string, unknown> };
 export type ClaimResult = null | { id: string; refused: string } | Claimed;
-export async function claimNext(pool: Pool, tenantId: string, o: { workerId: string; leaseSeconds?: number; kinds?: readonly Kind[]; maxVramGb?: number }): Promise<ClaimResult> {
+export class GrantNoLongerValid extends Error { constructor() { super("The credential that asked for this work is no longer valid."); } }
+// `grantId`: the credential the work is being handed to. It is locked and re-read in the SAME transaction as the dispatch, so a revocation either commits first (nothing is
+// dispatched) or waits until the dispatch has committed (and then the held work is the quarantine and recovery paths' to deal with). It is never "revoked a moment after we looked".
+export async function claimNext(pool: Pool, tenantId: string, o: { workerId: string; leaseSeconds?: number; kinds?: readonly Kind[]; maxVramGb?: number; grantId?: string }): Promise<ClaimResult> {
   const lease = Math.max(5, o.leaseSeconds ?? 60);
   // Dispatch: queued -> running. The database re-checks the model here, so a suspension after acceptance stops the work.
   return await withTenant(pool, tenantId, async (c) => {
+    if (o.grantId !== undefined && !(await c.query("SELECT 1 FROM worker_token_grants WHERE id=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE", [o.grantId])).rowCount) throw new GrantNoLongerValid();
     // A stopped company dispatches nothing: queued work waits, running work finishes. The database refuses the start as well (migration 0052).
     if ((await c.query("SELECT 1 FROM inference_halts")).rowCount) return null;
     const q = await c.query("SELECT i.id, i.kind, i.request_hash, i.payload, i.deadline_at < now() AS late, m.min_vram_gb FROM inference_requests i JOIN model_checkpoints m ON m.id = i.checkpoint_id WHERE i.status='queued' AND ($1::text[] IS NULL OR i.kind = ANY($1::text[])) AND ($2::int IS NULL OR coalesce(m.min_vram_gb, 0) <= $2::int) ORDER BY i.created_at LIMIT 20 FOR UPDATE OF i SKIP LOCKED", [o.kinds ? [...o.kinds] : null, o.maxVramGb ?? null]);
