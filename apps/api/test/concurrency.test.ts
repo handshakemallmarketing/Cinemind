@@ -25,6 +25,7 @@ import { withTenant } from "../../../packages/db/src/withTenant";
 const root = mkdtempSync(join(tmpdir(), "cm-conc-")); const store = new FsStorage(root);
 const putRaw = async (key: string, b: Buffer) => { const f = join(root, key); await mkdir(dirname(f), { recursive: true }); await writeFile(f, b); };
 const USER = "00000000-0000-0000-0000-0000000000a1";
+let REVIEWER: Awaited<ReturnType<typeof reviewers>>["reviewer"];
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string, PA: string, video: Fixture, n = 0;
 const keys = keysFrom(`h1:${randomBytes(32).toString("hex")}`)!;
 const base = (o: Partial<Submission> = {}): Submission => ({ tenantId: A, principalId: USER, projectId: PA, kind: "text_to_video", role: "preview", checkpointId: video.id, manifestSha256: video.manifest, mode: "simulation", territory: "GH", use: "internal_testing", idempotencyKey: `cr1-${++n}-${Date.now()}`, payload: { prompt: "a lantern", seconds: 1 }, ...o });
@@ -60,7 +61,7 @@ beforeAll(async () => {
   PA = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'p') RETURNING id", [A])).rows[0].id;
   await owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1, 1000000000), ($2, 1000000000)", [A, B]);
   await owner.query("SELECT provision_simulated_node('sim-48', 'Simulated 48GB', 48, 1)");
-  const { reviewer } = await reviewers(owner);
+  const { reviewer } = await reviewers(owner); REVIEWER = reviewer;
   video = await syntheticCheckpoint(owner, reviewer, "sh-video", { family: "wan", role: "preview", modes: ["text_to_video", "image_to_video", "text"], vram: 12 });
   srv = await buildServer({ pool: app, allowTestSessions: true, storage: store, workerApi: true, workerKeys: keys, housekeeping: false });
 }, 90000);
@@ -450,6 +451,16 @@ describe("CM-010-A: the database is cut in the middle of a write; nothing is lef
       expect((await d.settle()).statusCode).toBe(200); expect((await row(id)).status).toBe("succeeded");
     } finally { await cut.close(); }
   });
+  it("money reconciliation: cut while the billing report is written, the cost stays open and no report exists; the retry settles it once", async () => {
+    const { id } = await quarantined("cut-reconcile");
+    expect((await row(id)).exposure_open).toBe(true);
+    await rejectedInterrupted(reconcileExposure(cutsConnectionAt(app, /reconcile_exposure/), A, id, { source: "operator-test", amountMicros: 5 }));
+    expect((await row(id)).exposure_open, "still open").toBe(true);
+    expect((await owner.query("SELECT count(*)::int n FROM inference_billing_reports WHERE request_id=$1", [id])).rows[0].n).toBe(0);
+    await reconcileExposure(app, A, id, { source: "operator-test", amountMicros: 5 });
+    expect((await row(id)).exposure_open).toBe(false);
+    expect((await owner.query("SELECT count(*)::int n FROM inference_billing_reports WHERE request_id=$1", [id])).rows[0].n).toBe(1);
+  });
   it("settlement: cut while a failure is being recorded, the request is still running under its holder; the retry settles it once", async () => {
     const w = await newWorker("cut-settle"); await w.register(); const id = await queue(); await claim(w);
     const taken = { id, attempt: Number((await row(id)).attempts) }; const g = await import("../src/inference/gateway");
@@ -485,3 +496,105 @@ describe("CM-010 failed storage upload and controlled recovery", () => {
     expect((await row(id)).status).toBe("running");                                                          // the job is still the worker's to fail or redo
   });
 });
+
+// CM-010-B, remaining orderings (R6 section 4). Where the order is forced, a held lock is the barrier and pg_stat_activity says who is waiting. Where a test can only run the two orders one
+// after the other, it says so in its name: a sequence of two orders is weaker evidence than a forced interleaving and is labelled that way.
+describe("CM-010-B: a claim that waits on the fleet lock, against a change of the model and of the budget", () => {
+  const EVID = "Synthetic fixture for software tests only; no real license or benchmark exists.";
+  const suspend = (id: string) => owner.query("SELECT advance_model($1,$2,'suspended',$3)", [REVIEWER.secret, id, EVID]);
+  it("model suspended while a claim waits: the claim finishes first (it holds the model's row), the suspension lands after, and the next queued job on that model is refused at dispatch", async () => {
+    const ck = await syntheticCheckpoint(owner, REVIEWER, `sh-susp-${++n}`, { family: "wan", role: "preview", modes: ["text_to_video"], vram: 12 });
+    const one = (await submit(app, base({ checkpointId: ck.id, manifestSha256: ck.manifest }))).id, two = (await submit(app, base({ checkpointId: ck.id, manifestSha256: ck.manifest }))).id;
+    const w = await newWorker("susp-w"); await w.register();
+    const lock = await holdFleetLock();
+    const first = claim(w); await untilWaiters(1);
+    const suspension = suspend(ck.id); await untilWaiters(2);                      // the suspension is queued behind the claim's share lock on the model
+    await lock.release();
+    const got = await first; expect(got.job.request_id).toBe(one); await suspension;
+    expect((await owner.query("SELECT lifecycle FROM model_checkpoints WHERE id=$1", [ck.id])).rows[0].lifecycle).toBe("suspended");
+    expect((await row(one)).status).toBe("running");                                  // work already handed over is the recovery paths' to deal with, not silently lost
+    const next = await claimNext(app, A, { workerId: w.identity, grantId: w.t.id });
+    expect(next && "refused" in next && next.refused).toBe("MODEL_NOT_APPROVED");
+    const r2 = await row(two); expect(r2.status).toBe("failed"); expect(r2.error_code).toBe("MODEL_NOT_APPROVED"); expect(Number(r2.attempts)).toBe(0);
+    expect((await owner.query("SELECT count(*)::int n FROM gpu_reservations WHERE request_id=$1", [two])).rows[0].n).toBe(0);
+    expect((await events(two)).filter((e) => e === "started")).toHaveLength(0);
+  });
+
+  it("two submissions racing for the last of the budget: exactly one is accepted, the other is refused BUDGET_EXHAUSTED, and committed money never passes the ceiling", async () => {
+    const C = (await owner.query("INSERT INTO tenants(name) VALUES('C') RETURNING id")).rows[0].id as string;
+    const PC = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'c') RETURNING id", [C])).rows[0].id as string;
+    await owner.query("INSERT INTO spend_ceilings(tenant_id, ceiling_micros) VALUES ($1, 1000000000)", [C]);
+    const probe = await submit(app, base({ tenantId: C, projectId: PC })); await cancel(app, C, probe.id);
+    await owner.query("UPDATE spend_ceilings SET ceiling_micros=$2 WHERE tenant_id=$1", [C, probe.estimateMicros]);               // room for exactly one request
+    const results = await Promise.allSettled([1, 2, 3, 4].map((i) => submit(app, base({ tenantId: C, projectId: PC, idempotencyKey: `budget-race-${n}-${i}` }))));
+    const won = results.filter((r) => r.status === "fulfilled"), lost = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    expect(won).toHaveLength(1); for (const l of lost) expect((l.reason as { code?: string }).code, String(l.reason)).toBe("BUDGET_EXHAUSTED");
+    const committed = (await owner.query("SELECT coalesce(sum(estimate_micros),0)::bigint n FROM inference_requests WHERE tenant_id=$1 AND status IN ('queued','running','succeeded')", [C])).rows[0].n;
+    expect(Number(committed)).toBeLessThanOrEqual(probe.estimateMicros);
+    // and a claim that is waiting does not free or double-count that money: the new submission is still refused while the winner is dispatched
+    const winner = (won[0] as PromiseFulfilledResult<{ id: string }>).value.id;
+    const lock = await holdFleetLock(); const dispatch = claimNext(app, C, { workerId: "budget-w" }); await untilWaiters(1);
+    await expect(submit(app, base({ tenantId: C, projectId: PC, idempotencyKey: `budget-late-${n}` }))).rejects.toMatchObject({ code: "BUDGET_EXHAUSTED" });
+    await lock.release(); const taken = await dispatch; expect(taken && "id" in taken && taken.id).toBe(winner);
+    expect((await owner.query("SELECT status FROM inference_requests WHERE id=$1", [winner])).rows[0].status).toBe("running");
+    await owner.query("UPDATE inference_requests SET lease_expires_at = now() - interval '1 minute' WHERE id=$1", [winner]); await cancel(app, C, winner).catch(() => undefined);
+  });
+});
+
+describe("CM-010-B: a heartbeat against a quarantine, and a settlement against a lease that was reassigned", () => {
+  const expireLease = (id: string) => owner.query("UPDATE inference_requests SET lease_expires_at = now() - interval '1 minute' WHERE id=$1", [id]);
+  it("heartbeat and quarantine landing together, in whichever order: the worker ends up quarantined, a later heartbeat never lifts it, and its next claim is refused", async () => {
+    const g = await import("../src/inference/gateway");
+    const w = await newWorker("hb-q"); await w.register(); const id = await queue(); await claim(w);
+    await owner.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp() - interval '10 minutes' WHERE id=$1", [id]);
+    const rowLock = await owner.connect(); await rowLock.query("BEGIN"); await rowLock.query("SELECT 1 FROM worker_heartbeats WHERE worker_id=$1 FOR UPDATE", [w.identity]);
+    const pulse = g.heartbeat(app, A, w.identity), stop = escalateCancellations(app, A, 5); await untilWaiters(2);
+    await rowLock.query("COMMIT"); rowLock.release(); await Promise.all([pulse, stop]);
+    expect(await quarantinedCount("hb-q"), "quarantined in either order").toBe(1);
+    await g.heartbeat(app, A, w.identity).catch(() => undefined); await w.post("heartbeat", { identity: w.identity });
+    expect(await quarantinedCount("hb-q"), "a heartbeat after the quarantine does not lift it").toBe(1);
+    await expect(claimNext(app, A, { workerId: w.identity, grantId: w.t.id })).rejects.toBeInstanceOf(WorkerOutOfService);
+    expect((await row(id)).status).toBe("cancelled");
+  });
+
+  it("settlement holding the row while recovery runs: recovery skips it, the late settlement is refused, the next recovery requeues, and only the new holder's result counts", async () => {
+    const w1 = await newWorker("sr-1"); await w1.register(); const w2 = await newWorker("sr-2"); await w2.register();
+    const id = await queue(); const job1 = (await claim(w1)).job; const d1 = await deliver(w1, job1); await d1.register();
+    await expireLease(id);
+    const rowLock = await owner.connect(); await rowLock.query("BEGIN"); await rowLock.query("SELECT 1 FROM inference_requests WHERE id=$1 FOR UPDATE", [id]);
+    const late = d1.settle(); await untilWaiters(1);                                    // the late settlement waits for the row
+    expect(await recoverLost(app, A), "recovery skips a row somebody holds instead of waiting for it or overwriting their work").toBe(0);
+    await rowLock.query("COMMIT"); rowLock.release();
+    const lateAnswer = await late; expect(lateAnswer.statusCode, JSON.stringify(lateAnswer.json())).toBeGreaterThanOrEqual(400); expect(lateAnswer.statusCode).toBeLessThan(500);
+    expect((await row(id)).status, "the expired lease was not revived by the late settlement").toBe("running");
+    expect(await recoverLost(app, A)).toBe(1);
+    expect((await row(id)).status).toBe("queued");
+    const job2 = (await claim(w2)).job; expect(job2.attempt).toBe(2);
+    const d2 = await deliver(w2, job2); expect((await d2.register()).statusCode).toBe(200); expect((await d2.settle()).statusCode).toBe(200);
+    const end = await row(id); expect(end.status).toBe("succeeded"); expect(Number(end.attempts)).toBe(2);
+    expect((await events(id)).filter((e) => e === "succeeded")).toHaveLength(1);
+  });
+});
+
+describe("CM-010-B: artifact registration and settlement against a revocation of rights (the two orders, one after the other; not a forced interleaving)", () => {
+  const grant = async (asset: string) => { const r = await post("/v1/rights", A, OWNER, { subject: { kind: "asset_version", id: asset }, source: "licence", purposes: ["internal_review"] }); expect(r.statusCode, r.body).toBe(201); return r.json().id as string; };
+  const revoke = async (id: string) => expect((await post(`/v1/rights/${id}/revoke`, A, OWNER, { reason: "withdrawn" })).statusCode).toBeLessThan(300);
+  const withInput = async () => { const asset = await assetVersion(owner, A, randomBytes(8).toString("hex")); const g = await grant(asset); return { g, id: await queue({ inputs: [{ kind: "asset_version", id: asset }] }) }; };
+  it("rights revoked after the job started and before the artifact is registered: the artifact is recorded but the settlement fails the job; nothing becomes a successful result", async () => {
+    const w = await newWorker("rr-before"); await w.register(); const { g, id } = await withInput(); const job = (await claim(w)).job; expect(job.request_id).toBe(id);
+    const d = await deliver(w, job); await revoke(g);
+    const reg = await d.register(), fin = await d.settle();
+    // Observed behavior, kept as it is: registration only checks the upload, so the bytes are recorded as an accepted artifact; the settlement asks about rights again and turns the
+    // job into a FAILED one (answer 200 with the outcome). Nothing becomes a successful result, and the artifact link route refuses (see media-rights.test.ts).
+    expect(reg.statusCode, reg.body).toBe(200); expect(fin.statusCode, fin.body).toBe(200); expect(fin.json()).toMatchObject({ status: "failed", code: "RIGHTS_NOT_CLEARED" });
+    expect((await row(id)).status).toBe("failed"); expect((await row(id)).error_code).toBe("RIGHTS_NOT_CLEARED");
+    expect((await events(id)).filter((e) => e === "succeeded")).toHaveLength(0);
+  });
+  it("rights revoked after the artifact was accepted and before settlement: the settlement fails the job and nothing succeeds", async () => {
+    const w = await newWorker("rr-after"); await w.register(); const { g, id } = await withInput(); const job = (await claim(w)).job;
+    const d = await deliver(w, job); expect((await d.register()).statusCode).toBe(200); await revoke(g);
+    const fin = await d.settle(); expect(fin.statusCode, fin.body).toBe(200); expect(fin.json()).toMatchObject({ status: "failed", code: "RIGHTS_NOT_CLEARED" });
+    expect((await row(id)).status).toBe("failed"); expect((await events(id)).filter((e) => e === "succeeded")).toHaveLength(0);
+  });
+});
+

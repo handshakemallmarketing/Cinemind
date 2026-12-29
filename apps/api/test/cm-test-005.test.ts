@@ -178,6 +178,29 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     const again = await call("POST", `/v1/projects/${P}/timeline/revisions/${timelineRev}/renders`, BOSS, {});
     expect((await owner.query("SELECT count(*)::int AS n FROM renders WHERE project_id=$1 AND status='succeeded'", [P])).rows[0].n).toBe(1); void again;
   });
+  // R6 scenario 1, "database termination during an active render": the connection is cut at the moment the finished film's record is saved (the render itself runs with no
+  // transaction open, so the cut can only land before the film is built or when its outcome is written). A lost-answer test cannot show this: here the write never happens.
+  it("9b. the database is cut while a film's outcome is being saved: no record, no half film; the retry saves it once, and the stored film is the same bytes", async () => {
+    const cutAt = (when: RegExp): pg.Pool => { let left = 1; return new Proxy(app, { get(t, k) { if (k !== "connect") return (t as never)[k]; return async () => {
+      const c = await app.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<{ rows: { pid: number }[] }>; const pid = (await q("SELECT pg_backend_pid() AS pid")).rows[0]!.pid; c.on("error", () => undefined);
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => { const text = typeof a[0] === "string" ? a[0] : ""; if (when.test(text) && left > 0) { left--; await owner.query("SELECT pg_terminate_backend($1)", [pid]); await new Promise((r) => setTimeout(r, 50)); } return q(...a); };
+      return c; }; } }) as pg.Pool; };
+    const count = async () => (await owner.query("SELECT count(*)::int n FROM renders WHERE project_id=$1", [P])).rows[0].n as number;
+    const url = `/v1/projects/${P}/timeline/revisions/${timelineRev}/renders`;
+    const before = await count(); const original = (await owner.query("SELECT id, output_sha256 FROM renders WHERE project_id=$1 AND status='succeeded' ORDER BY created_at LIMIT 1", [P])).rows[0] as { id: string; output_sha256: string };
+    for (const when of [/FROM timeline_revisions WHERE project_id/, /INSERT INTO renders/]) {
+      const cut = await buildServer({ pool: cutAt(when), allowTestSessions: true, storage: store });
+      try {
+        const r = await cut.inject({ method: "POST", url, headers: as(A, BOSS), payload: { rebuild: true } });
+        expect(r.statusCode, `${when}: ${r.body}`).toBeGreaterThanOrEqual(500);
+        expect(await count(), `${when}: the cut leaves no render record`).toBe(before);
+      } finally { await cut.close(); }
+    }
+    const retry = await ok(call("POST", url, BOSS, { rebuild: true }), 201);
+    expect(retry.status).toBe("succeeded"); expect(await count()).toBe(before + 1);
+    expect((await owner.query("SELECT output_sha256, matches_original FROM renders WHERE id=$1", [retry.id])).rows[0]).toEqual({ output_sha256: original.output_sha256, matches_original: true });
+    expect((await owner.query("SELECT count(*)::int n FROM inference_requests WHERE project_id=$1 AND status='running'", [P])).rows[0].n).toBe(0);   // no job left running by a render
+  });
   // ---- adversarial conditions, each tried against the working film above ----
   it("A1. a duplicate render request under the same key is the same request: one row, one cost", async () => {
     const before = (await owner.query("SELECT count(*)::int n FROM inference_requests WHERE tenant_id=$1", [A])).rows[0].n;

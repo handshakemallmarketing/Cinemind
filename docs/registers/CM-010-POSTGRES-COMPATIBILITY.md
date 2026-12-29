@@ -27,3 +27,19 @@ Mechanism, demonstrated on a live decision: its stored manifest hash equals the 
 ## Not done
 
 PG18 backup tooling; running the API against the restored database; a staged upgrade from a pre-0060 populated database; official PGDG PG18 binaries; Railway's own PG18 (hosted, CM-011).
+
+## Update 2026-12-29 (later): PostgreSQL 18 backup tooling and disaster-recovery rehearsal
+
+The blocker above is closed. The environment's network allow-list was extended (with the owner's approval card) to `apt.postgresql.org` and `ftp.postgresql.org`; only `apt.postgresql.org` was used.
+
+| Item | Exact value |
+|---|---|
+| Server | PostgreSQL 18.7 (community npm build `@embedded-postgres/linux-x64` 18.7.0-beta.19; **not** the PGDG server package) |
+| Client tools | PGDG `postgresql-client-18` 18.7-1.pgdg24.04+5 and `libpq5` 18.7-1.pgdg24.04+2, SHA-256 checked against the repository index, unpacked with `dpkg -x` into a scratch folder (nothing installed system-wide) |
+| Source of truth for packages | the signed-by-index `Packages.gz` of the PGDG noble repository; the signature of the index itself was not verified separately |
+
+Results on that server with those tools: the four backup suites (`backup-restore`, `backup-vault`, `backup-safety`, `r2-backup-recovery`) **28 of 28 pass** (before, with the version 16 `pg_dump`: 18 failed).
+
+**Populated rehearsal.** The synthetic film suite (CM-TEST-005, 35 tests) ran on the PG18 server; `pg_dump -Fc` (18.7) of that database was listed, restored with `pg_restore --no-owner --exit-on-error` into a new empty scratch database on the same server (never a production or shared database), exit 0, and 21 reconciliation queries were run against source and restore: **identical**. Reconciled: 93 tables, 76 with row security forced, 48 triggers, 61 migrations and a hash over their recorded checksums, 45 decisions of which **1 judged live by `production_valid_decision` in both**, 389 approvals, 16 inference requests and their estimate total (2,400,000 micros), 100 receipts, 17 successful renders, 20 asset versions, 29 rights records, 2 facts, 2 tenants, and **0 accepted artifacts without a stored asset or render**.
+
+Limits, stated plainly: (1) the synthetic jobs were never billed, so settled money and billing reports are 0 in both: financial consistency is shown for estimates and reservations only; (2) running the API and a worker against the restored database (worker recovery after restoration) was **not** done; (3) a dump taken on PG16 and restored on PG18 was shown earlier, the reverse direction is unsupported; (4) the restore ran as the superuser with `--no-owner`, so privilege grants to `cinemind_app` were verified through the forced-row-security and trigger counts and the existing suite, not by running the application as that role against the restored copy.
