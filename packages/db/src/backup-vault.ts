@@ -101,9 +101,17 @@ export async function restoreToScratch(o: { backupId: string; vault: Vault; key:
     const c = new pg.Client({ connectionString: o.scratchUrl }); await c.connect();
     try { if ((await c.query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='public'")).rows[0].n > 0) throw new BackupRefused("TARGET_NOT_EMPTY", "The scratch database already has tables."); } finally { await c.end(); }
     const r = spawnSync(o.pgRestore ?? "pg_restore", ["--no-owner", "-d", o.scratchUrl, plain], { encoding: "utf8" });
-    // A newer pg_dump writes a setting an older server does not know; that one harmless line is tolerated, nothing else is.
-    const errors = r.stderr.split("\n").filter((l) => /error:/.test(l) && !/transaction_timeout/.test(l) && !/errors ignored on restore/.test(l));
-    if (r.status !== 0 && errors.length) throw new BackupRefused("RESTORE_FAILED", `The restore reported errors: ${errors.slice(0, 3).join(" | ")}`);
+    // A restore that did not run to its end is never a restore, whatever it printed: killed by a signal (an out-of-memory kill leaves no exit code and no message),
+    // unable to start, or stopped without an exit status.
+    if (r.error || r.signal || r.status === null) throw new BackupRefused("RESTORE_FAILED", `The restore did not finish (${r.error?.message ?? r.signal ?? "no exit status"}).`);
+    if (r.status !== 0) {
+      // A newer pg_dump writes a setting an older server does not know. That one harmless complaint is tolerated, and only when it explains every error
+      // pg_restore says it ignored: a nonzero exit that is not fully accounted for is a failed restore.
+      const lines = r.stderr.split("\n"), harmless = lines.filter((l) => /error:/.test(l) && /transaction_timeout/.test(l)).length;
+      const other = lines.filter((l) => /error:/.test(l) && !/transaction_timeout/.test(l) && !/errors ignored on restore/.test(l));
+      const ignored = Number(/errors ignored on restore: (\d+)/.exec(r.stderr)?.[1] ?? Number.NaN);
+      if (other.length || !(harmless > 0 && ignored === harmless)) throw new BackupRefused("RESTORE_FAILED", `The restore failed (exit ${r.status}): ${other.slice(0, 3).join(" | ") || "the errors it reported were not all accounted for"}`);
+    }
     return { restoredBytes: (await stat(plain)).size };
   } finally { await rm(plain, { force: true }); }
 }

@@ -41,9 +41,32 @@ export async function issueWorkerToken(pool: Pool, keys: Keys, a: { tenantId: st
   const row = await withTenant(pool, a.tenantId, async (c) => (await c.query(
     "INSERT INTO worker_token_grants(id, tenant_id, worker_base_id, scopes, issued_by, expires_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp() + make_interval(secs => $6)) RETURNING extract(epoch FROM issued_at)::bigint AS iat, extract(epoch FROM expires_at)::bigint AS exp, expires_at",
     [jti, a.tenantId, a.workerBaseId, [...a.scopes], a.issuedBy, ttl])).rows[0]);
-  const claims: Claims = { v: 1, kid: keys.active.kid, jti, tid: a.tenantId, wid: a.workerBaseId, sc: [...a.scopes], iat: Number(row.iat), exp: Number(row.exp), aud: "cinemind-worker" };
+  return { token: sign(keys, jti, a.tenantId, a.workerBaseId, a.scopes, Number(row.iat), Number(row.exp)), id: jti, expiresAt: row.expires_at as Date };
+}
+function sign(keys: Keys, jti: string, tid: string, wid: string, scopes: readonly Scope[], iat: number, exp: number): string {
+  const claims: Claims = { v: 1, kid: keys.active.kid, jti, tid, wid, sc: [...scopes], iat, exp, aud: "cinemind-worker" };
   const body = b64(JSON.stringify(claims));
-  return { token: `cmw_${body}.${b64(mac(keys.active.key, body))}`, id: jti, expiresAt: row.expires_at as Date };
+  return `cmw_${body}.${b64(mac(keys.active.key, body))}`;
+}
+
+// The ONE way back in for a worker an owner has released from quarantine. It makes a new credential (never the old one), only for a release that has not
+// had one yet, only for the owner named in the release's database check, and the database refuses a second one for the same release. The grant and the claim
+// are one transaction: if the claim is refused, no credential exists.
+export async function issueReplacementToken(pool: Pool, keys: Keys, a: { tenantId: string; releaseId: string; scopes: readonly Scope[]; ttlSeconds: number; issuedBy: string }): Promise<{ token: string; id: string; workerBaseId: string; expiresAt: Date }> {
+  const ttl = Math.floor(a.ttlSeconds);
+  if (!(ttl >= 1 && ttl <= MAX_TOKEN_SECONDS)) throw new Error(`A worker token lives between 1 second and ${MAX_TOKEN_SECONDS} seconds.`);
+  if (!a.scopes.length || a.scopes.some((s) => !SCOPES.includes(s))) throw new Error("A worker token needs at least one known scope.");
+  if (!UUID.test(a.releaseId) || !UUID.test(a.issuedBy)) throw new Error("NO_SUCH_RELEASE");
+  const jti = randomUUID();
+  return withTenant(pool, a.tenantId, async (c) => {
+    const rel = (await c.query("SELECT worker_base_id FROM worker_quarantine_releases WHERE id=$1", [a.releaseId])).rows[0];
+    if (!rel) throw new Error("NO_SUCH_RELEASE");
+    const row = (await c.query(
+      "INSERT INTO worker_token_grants(id, tenant_id, worker_base_id, scopes, issued_by, expires_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp() + make_interval(secs => $6)) RETURNING extract(epoch FROM issued_at)::bigint AS iat, extract(epoch FROM expires_at)::bigint AS exp, expires_at",
+      [jti, a.tenantId, rel.worker_base_id, [...a.scopes], `owner:${a.issuedBy}`, ttl])).rows[0];
+    await c.query("SELECT claim_worker_replacement($1,$2,$3)", [a.releaseId, jti, a.issuedBy]);
+    return { token: sign(keys, jti, a.tenantId, rel.worker_base_id as string, a.scopes, Number(row.iat), Number(row.exp)), id: jti, workerBaseId: rel.worker_base_id as string, expiresAt: row.expires_at as Date };
+  });
 }
 
 export type Verified = { grantId: string; tenantId: string; workerBaseId: string; scopes: readonly Scope[]; egressOk: boolean; egressAttestedAt: Date | null };

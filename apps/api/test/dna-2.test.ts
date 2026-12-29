@@ -65,6 +65,18 @@ describe("Character DNA 2.0", () => {
     expect(r.statusCode).toBe(422); expect(r.json().code).toBe("REFERENCE_LEAK");
     expect((await owner.query("SELECT count(*)::int AS n FROM identity_versions WHERE character_id=$1", [other.id])).rows[0].n).toBe(0);
   });
+  // CM-009A review round 2 (Codex, reviewing 4e7aa29): the picture an expression points at is held to the same cross-project rule as every other reference.
+  it("a picture used by a character in another project is refused when it is named only by an expression, and the same picture is fine inside its own project", async () => {
+    const shared = await assetVersion(owner, A), mine = await assetVersion(owner, A);
+    const first = await mkChar(); expect((await save(first.id, 0, manifestOf([shared], "x1"), [shared])).statusCode).toBe(201);
+    const other = await mkChar();
+    const leak = await save(other.id, 0, v2([mine], { expressions: [{ name: "wary", reference_asset_version_id: shared }] }), [mine]);
+    expect(leak.statusCode).toBe(422); expect(leak.json().code).toBe("REFERENCE_LEAK");
+    expect(JSON.stringify(leak.json().problems)).toContain("/expressions/0/reference_asset_version_id");
+    expect((await owner.query("SELECT count(*)::int AS n FROM identity_versions WHERE character_id=$1", [other.id])).rows[0].n).toBe(0);
+    const sameProject = await mkChar(first.project);
+    expect((await save(sameProject.id, 0, v2([mine], { expressions: [{ name: "wary", reference_asset_version_id: shared }] }), [mine])).statusCode).toBe(201);
+  });
   it("a character cannot be approved while its model conditioning is unapproved", async () => {
     const a = await assetVersion(owner, A), lora = await assetVersion(owner, A);
     const { id } = await mkChar(); expect((await save(id, 0, v2([a], { model_conditioning: [{ family: "wan", asset_version_id: lora, kind: "lora", approved: false }] }), [a])).statusCode).toBe(201);

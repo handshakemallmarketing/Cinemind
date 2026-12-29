@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_URL, freshDb, OWNER_URL } from "../../../packages/db/test/helpers";
@@ -83,6 +83,20 @@ describe("CM-R41: sealed backup to an object store and independent recovery", ()
     expect(await reason(restoreToScratch({ backupId: id, vault, key, scratchUrl: OWNER_URL, workDir: work }))).toBe("TARGET_NAME");
     expect(await reason(restoreToScratch({ backupId: id, vault, key, scratchUrl: SCRATCH, sourceUrl: SCRATCH, workDir: work }))).toBe("TARGET_IS_SOURCE");
     expect(await reason(restoreToScratch({ backupId: id, vault, key: newKey(), scratchUrl: SCRATCH, sourceUrl: OWNER_URL, workDir: work }))).toBe("MANIFEST");
+  });
+  // CM-009A review round 2 (Codex, reviewing 4e7aa29): a restore that did not finish must never be reported as a restore, whatever it printed.
+  it("a restore process that was killed, or that failed without saying why, is refused; only the one known harmless complaint is tolerated, and only if it accounts for every error", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "cm-r2b-bin-")); const script = (name: string, body: string) => { const f = join(bin, name); writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o700 }); return f; };
+    const run = (pgRestore: string) => reason(restoreToScratch({ backupId: id, vault, key, scratchUrl: SCRATCH, sourceUrl: OWNER_URL, workDir: work, pgRestore }));
+    const harmless = 'echo "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \\"transaction_timeout\\"" >&2';
+    expect(await run(script("killed.sh", "kill -9 $$"))).toBe("RESTORE_FAILED");                                                        // out of memory: no exit code, nothing on stderr
+    expect(await run(script("silent.sh", "exit 1"))).toBe("RESTORE_FAILED");                                                           // failed and said nothing
+    expect(await run(script("never-started.sh", "exit 127"))).toBe("RESTORE_FAILED");
+    expect(await run(join(bin, "no-such-binary"))).toBe("RESTORE_FAILED");                                                            // could not even start
+    expect(await run(script("unexplained.sh", `${harmless}\necho "pg_restore: warning: errors ignored on restore: 3" >&2\nexit 1`))).toBe("RESTORE_FAILED");   // three errors, only one explained
+    expect(await run(script("harmless-only.sh", `${harmless}\necho "pg_restore: warning: errors ignored on restore: 1" >&2\nexit 1`))).toBe("ACCEPTED");
+    expect(await run(script("clean.sh", "exit 0"))).toBe("ACCEPTED");
+    expect(readdirSync(work).filter((f) => f.endsWith(".pgdump"))).toEqual([]);                                                        // the plain dump never stays on disk
   });
   it("after recovery the tenants, approvals and withdrawals, the decided job and its artifact reference, the audit history and the emergency stop are all back, and companies are still apart", async () => {
     const t0 = Date.now();

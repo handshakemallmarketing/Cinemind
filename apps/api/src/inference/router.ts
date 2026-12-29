@@ -61,6 +61,14 @@ export async function fleetFreeVram(pool: Pool, tenantId: string): Promise<numbe
 }
 
 export async function routeAndSubmit(pool: Pool, s: Omit<Submission, "checkpointId" | "manifestSha256" | "role" | "kind"> & { kind: Kind; role?: "draft" | "suggest" | "critique"; quality?: "preview" | "cinematic" }): Promise<{ decision: Decision; accepted: Accepted }> {
+  // A retry of work that was already accepted is a replay of that decision, not a new routing question: asking the router again would depend on how much
+  // capacity is free and which models are approved right now, and could refuse the retry or send it to a different model (which then looks like a different request).
+  const prior = await withTenant(pool, s.tenantId, async (c) => (await c.query(
+    "SELECT i.checkpoint_id, i.manifest_sha256, i.role, i.estimate_micros, m.family FROM inference_requests i JOIN model_checkpoints m ON m.id = i.checkpoint_id WHERE i.idempotency_key = $1", [s.idempotencyKey])).rows[0]);
+  if (prior) {
+    const accepted = await submit(pool, { ...s, checkpointId: prior.checkpoint_id, manifestSha256: prior.manifest_sha256, role: prior.role });   // the gateway still refuses a key reused for a different request
+    return { decision: { chosen: { checkpointId: prior.checkpoint_id, manifestSha256: prior.manifest_sha256, role: prior.role, family: prior.family, estimateMicros: Number(prior.estimate_micros) }, considered: [] }, accepted };
+  }
   const registry = await loadRegistry(pool, s.tenantId);
   const decision = route(registry, { kind: s.kind, role: s.role, quality: s.quality, seconds: Number(s.payload.seconds ?? 0) || undefined, territory: s.territory, use: s.use, availableVramGb: await fleetFreeVram(pool, s.tenantId) });
   const accepted = await submit(pool, { ...s, checkpointId: decision.chosen.checkpointId, manifestSha256: decision.chosen.manifestSha256, role: decision.chosen.role });

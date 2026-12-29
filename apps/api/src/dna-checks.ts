@@ -41,5 +41,7 @@ export async function crossProjectProblems(c: PoolClient, characterId: string, m
   const out: Problem[] = [];
   m.references.forEach((x, i) => { if (bad.has(x.asset_version_id.toLowerCase())) out.push({ path: `/references/${i}/asset_version_id`, message: "This file is in use for a character in another project and cannot be used here" }); });
   (m.model_conditioning ?? []).forEach((x, i) => { if (bad.has(x.asset_version_id.toLowerCase())) out.push({ path: `/model_conditioning/${i}/asset_version_id`, message: "This file is in use for a character in another project and cannot be used here" }); });
+  // Expressions can point at a picture too (review round 2): it is held to the same rule as every other reference.
+  (m.expressions ?? []).forEach((x, i) => { if (x.reference_asset_version_id && bad.has(x.reference_asset_version_id.toLowerCase())) out.push({ path: `/expressions/${i}/reference_asset_version_id`, message: "This file is in use for a character in another project and cannot be used here" }); });
   return out;
 }

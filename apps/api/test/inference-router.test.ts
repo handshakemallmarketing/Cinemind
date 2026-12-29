@@ -88,6 +88,20 @@ describe("capability-based routing over the registry (proposed assignments, not 
   });
 });
 
+// CM-009A review round 2 (Codex, reviewing 4e7aa29): retrying work that was already accepted is a replay of that decision, not a new routing question.
+describe("retrying an accepted request with the same key", () => {
+  it("is answered from the original decision even when the model it was routed to has since been suspended; a changed request under the same key is still refused", async () => {
+    const same = sub({ idempotencyKey: "r2-retry-key-0001" });
+    const first = await routeAndSubmit(app, same); expect(first.accepted.replayed).toBe(false);
+    await owner.query("SELECT advance_model($1,$2,'suspended',$3)", [rev.secret, first.decision.chosen.checkpointId, "Suspended after the request was accepted (round 2 test)."]);
+    const again = await routeAndSubmit(app, same);                                                                                     // before the fix: the router found no model and refused
+    expect(again.accepted).toMatchObject({ id: first.accepted.id, replayed: true });
+    expect(again.decision.chosen).toMatchObject({ checkpointId: first.decision.chosen.checkpointId, family: first.decision.chosen.family });
+    await expect(routeAndSubmit(app, { ...same, payload: { prompt: "something else" } })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    await expect(routeAndSubmit(app, sub())).rejects.toBeInstanceOf(NoRoute);                                                          // a NEW request is still routed afresh, and refused: the model is suspended
+  });
+});
+
 // CM-004: published workflow contracts are stored immutably, and a stored contract that no longer matches its hash is not trusted.
 import { contractHash, validateContract, type WorkflowContract } from "../../../packages/domain/src/comfy-workflow";
 describe("published workflow contracts", () => {

@@ -228,14 +228,24 @@ export async function deregisterHttp(pool: Pool, v: Verified, identity: unknown)
 // Housekeeping: uploads that were authorized and never finished are closed and their temporary objects removed. Nothing accepted is touched.
 // "Closed" and "object removed" are two facts, and the second is recorded only when it is true: an upload is retried on every sweep until its removal has
 // succeeded (the receipt 'upload_abandoned' is that record). A storage outage therefore delays cleanup; it cannot make it forgotten.
-export async function sweepUploads(pool: Pool, storage: Storage, tenantId: string, o: { all?: boolean } = {}): Promise<number> {
+export async function sweepUploads(pool: Pool, storage: Storage, tenantId: string, o: { all?: boolean; batch?: number } = {}): Promise<number> {
   await withTenant(pool, tenantId, (c) => c.query(
     "UPDATE worker_uploads SET state='abandoned' WHERE state='issued' AND ($1::boolean OR expires_at <= clock_timestamp() OR request_id IN (SELECT id FROM inference_requests WHERE status <> 'running'))", [o.all === true]));
+  // Each sweep takes a bounded batch. Objects that have never failed come first, then the ones whose last failure is oldest, so a few objects that keep failing
+  // move to the back and cannot keep newer ones from ever being tried (review round 2).
   const todo = await withTenant(pool, tenantId, async (c) => (await c.query(
-    `SELECT u.id, u.request_id FROM worker_uploads u WHERE u.state IN ('abandoned','rejected') AND NOT EXISTS (SELECT 1 FROM inference_receipts r WHERE r.request_id = u.request_id AND r.event = 'upload_abandoned' AND r.detail->>'upload' = u.id::text) ORDER BY u.issued_at LIMIT 200`)).rows);
+    `SELECT u.id, u.request_id FROM worker_uploads u WHERE u.state IN ('abandoned','rejected') AND NOT EXISTS (SELECT 1 FROM inference_receipts r WHERE r.request_id = u.request_id AND r.event = 'upload_abandoned' AND r.detail->>'upload' = u.id::text)
+      ORDER BY (SELECT max(f.id) FROM inference_receipts f WHERE f.request_id = u.request_id AND f.event = 'upload_cleanup_failed' AND f.detail->>'upload' = u.id::text) NULLS FIRST, u.issued_at, u.id LIMIT $1`, [Math.max(1, Math.floor(o.batch ?? 200))])).rows);
   let done = 0;
   for (const r of todo) {
-    try { await storage.remove(`tenant/${tenantId}/${r.id}`); } catch { continue; }                                             // left for the next sweep
+    try { await storage.remove(`tenant/${tenantId}/${r.id}`); } catch {
+      // Left for a later sweep, and moved behind everything that has not failed. At most one failure receipt per object every five minutes, so a long outage is not a flood.
+      await withTenant(pool, tenantId, (c) => c.query(
+        `INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail)
+         SELECT $1,$2,'upload_cleanup_failed','STORAGE_REMOVE_FAILED',$3 WHERE NOT EXISTS (SELECT 1 FROM inference_receipts f WHERE f.request_id=$2 AND f.event='upload_cleanup_failed' AND f.detail->>'upload'=$4 AND f.created_at > clock_timestamp() - interval '5 minutes')`,
+        [tenantId, r.request_id, JSON.stringify({ upload: r.id }), r.id]));
+      continue;
+    }
     await withTenant(pool, tenantId, (c) => c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'upload_abandoned',NULL,$3)", [tenantId, r.request_id, JSON.stringify({ upload: r.id })]));
     done++;
   }

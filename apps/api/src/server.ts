@@ -44,6 +44,7 @@ export type Server = FastifyInstance & { idle(): Promise<void> };
 import { accessConfigFrom, type AccessConfig } from "./inference/access-verify";
 import { originConfigFrom, type OriginConfig } from "./inference/origin-guard";
 import { registerWorkerApi } from "./routes/worker-api";
+import { registerWorkerAdmin } from "./routes/worker-admin";
 import { Housekeeping, housekeepingStatus, type Options as HousekeepingOptions } from "./inference/housekeeping";
 import { keysFrom, type Keys } from "./inference/worker-auth";
 export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolean; storage?: Storage; oidc?: Oidc; appOrigin?: string; runInBackground?: boolean; simulatedWriterDelayMs?: number; writerKey?: string; workerKeys?: Keys | null; workerApi?: boolean; access?: AccessConfig | null; requireAccess?: boolean; requireWorkerAttestation?: boolean; origin?: OriginConfig | null; requireOrigin?: boolean; housekeeping?: boolean | HousekeepingOptions }): Promise<Server> {
@@ -99,7 +100,7 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
       : err.code === "22021" ? new Problem(422, "INVALID", "Text contains a character that cannot be stored")
       : err.statusCode && err.statusCode < 500 ? new Problem(err.statusCode, "INVALID", err.message)
       : new Problem(500, "INTERNAL", "Something went wrong");
-    if (p.status === 500) { req.log.error(err); if (process.env.CM_DEBUG_500) console.error("DEBUG500", err); }
+    if (p.status === 500) { req.log.error(err); }
     reply.code(p.status).type("application/problem+json").send(problemBody(p, req.id));
   });
   registerPeopleAuth(app, { ...ctx, oidc: opts.oidc });
@@ -133,6 +134,8 @@ export async function buildServer(opts: { pool: Pool; allowTestSessions?: boolea
   if (opts.storage) registerRender(app, ctx, opts.storage);
   if (opts.storage) registerInference(app, ctx, opts.storage);
   // The worker door is off unless asked for twice (the switch and a key): a deployment that has neither has no such paths at all.
+  const adminKeys = (opts.workerApi ?? process.env.CM_WORKER_API === "1") ? (opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS)) : null;
+  if (adminKeys) registerWorkerAdmin(app, ctx, adminKeys);                       // the owner's side of a quarantine exists only where the worker door does
   if ((opts.workerApi ?? process.env.CM_WORKER_API === "1") && (opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS))) registerWorkerApi(app, ctx, opts.workerKeys ?? keysFrom(process.env.CM_WORKER_SIGNING_KEYS), { requireAttestation: opts.requireWorkerAttestation ?? process.env.CM_REQUIRE_WORKER_ATTESTATION === "1", storage: opts.storage, access: opts.access !== undefined ? opts.access : accessConfigFrom({ issuer: process.env.CM_ACCESS_ISSUER, aud: process.env.CM_ACCESS_AUD, jwks: process.env.CM_ACCESS_JWKS, clients: process.env.CM_ACCESS_CLIENTS }), requireAccess: opts.requireAccess ?? process.env.CM_REQUIRE_ACCESS === "1", origin: opts.origin !== undefined ? opts.origin : originConfigFrom(process.env.CM_ORIGIN_SECRETS), requireOrigin: opts.requireOrigin ?? process.env.CM_REQUIRE_ORIGIN_SECRET === "1" });
   await app.ready();
   // `idle` lets a test wait until every background run has finished.

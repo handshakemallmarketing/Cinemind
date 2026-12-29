@@ -30,9 +30,9 @@ Defect ids CM-R44 to CM-R52 were proposed by the owner; the highest id before CM
 |---|---|---|
 | Storage security (authorization, reconciliation) | **VERIFIED LOCALLY** (local files; not R2) | `storage-hardening.test.ts` (9): more bytes than authorized; a picture offered as a video; an upload authorized before a cancel, a pending stop or a company stop cannot be registered afterwards; the same upload registered three times at once is accepted once; identical content shares one blob; storage failing mid-accept leaves nothing half-accepted and a retry works; a sweep never touches another company's objects. Limit kept: an issued signed address cannot be recalled before it expires |
 | Backup and recovery | **VERIFIED LOCALLY** (in-memory object store, local database; no real bucket) | `backup-safety.test.ts` (8) and `r2-backup-recovery.test.ts`: interrupted upload leaves an orphan nothing uses; half a backup fails as truncated; a corrupted newest backup leaves the newest good one in place; with nothing verifiable, or without a verifier, retention deletes nothing; a backup that goes bad before the delete stops the run; two backups at once both complete; wrong key refused; restore into the source or a non-empty target refused; tenants, approvals, withdrawals, audit history and the stop survive restore. **Defect fixed here:** retention counted unverified backups, so a corrupted newest backup could cost the last good one; it now verifies first |
-| Mutation check | **VERIFIED LOCALLY** | `scripts/cm009-mutation-check.py`: **41 controls (16 from CM-009, 13 from CM-009A, 12 from review round 1); **all 41 GUARDED** (a complete run gave 37 GUARDED; four controls then needed their patterns updated because the review fixes added a second, later check next to the original, so each was re-run with both layers removed and is GUARDED; the script now also refuses to report anything if a test file is already red before a control is removed, and says which tests failed).** One new control was first reported as a GAP (a pending stop did not block registering an earlier upload because an earlier check already caught cancelled work); a test was added and it is now guarded |
+| Mutation check | **VERIFIED LOCALLY** | `scripts/cm009-mutation-check.py`: **58 controls (16 from CM-009, 13 from CM-009A, 12 from review round 1, 17 from review round 2 and the quarantine release); all 58 GUARDED** in the final complete run (one two-file control, `q-owner-gate-on-the-route`, needed the script to mutate two files at once and was re-run alone; three older controls were re-run after that change to confirm the script still works). The script refuses to report anything for a test file that is already red, names the failing tests, and mutates every layer of a control that exists in more than one place. | |
 | Typecheck and lint | **VERIFIED LOCALLY** and in CI | clean |
-| Full test suite | Local full run after review round 1: **1030 passed, 6 skipped (live R2), 0 failed**; CI at exact head: see §3 | |
+| Full test suite | Local complete run after review round 2: **1043 passed, 6 skipped (live R2), 0 failed**. Browser suite: **118 passed, 1 skipped, 0 failed** (needs `CHROMIUM_PATH`). CI at the exact head: recorded on the pull request, not here, because a document cannot name the commit that contains it | |
 | Playwright | passes locally and in CI | 118 passed, 1 skipped by design (screenshots) |
 
 ## 3. Exact-head CI and every skipped test
@@ -51,7 +51,7 @@ So **the kernel-level evidence in this register comes from this machine only and
 
 - NOT TESTED hosted: Railway, Cloudflare Access and the origin rule, R2, a VM, reboot persistence, real DNS, provider egress and flow logs, a PostgreSQL service restart on Railway, storage interruption on R2, measured costs.
 - NOT TESTED: IPv6 enforcement (CM-R50); an outside check of a host's isolation; process termination on a real host.
-- NOT BUILT: worker-side model verification (L7); a cleanup job for unreferenced rejected blobs (minor); signing-key rotation tooling.
+- NOT BUILT: worker-side model verification (L7); a cleanup job for unreferenced rejected blobs (minor); signing-key rotation tooling; a studio screen for releasing a quarantined worker (the owner's workflow exists as an API only); a second-person approval (dual control) for a release.
 - Proposed (not decided): alert the owner when a worker is quarantined; require a second person to resume after an emergency stop; collect provider flow logs as independent egress evidence.
 
 ## 5. Rulings made
@@ -63,7 +63,7 @@ So **the kernel-level evidence in this register comes from this machine only and
 
 ## 6. Closing line
 
-**Candidate code SHA `92503cae5bf4a277bbf9edadab90d97fd72e4608`: CI success on both the push run and the pull-request run.** Earlier CM-009A heads failed CI: `2c3b9fc` and `1576670` (push run) on a race in the stubborn-process test. That race was a real defect, not only a test problem: a job process that started slowly after its worker died recorded its already-changed parent as the expected one and never noticed the loss, so it could outlive its worker. It now receives the worker's pid from the worker. The race was reproduced by running the process tests under CPU load (failed 3 of 3), and after the fix they passed 4 of 4 under the same load and once unloaded. Counts in §3 were taken at `f8d1fc9`. Later commits are documentation, a test-timing fix and the pid fix.
+**Candidates, in order:** `92503cae` (CI success, both runs) -> `4e7aa29` (round 1 fixes; CI success, both runs; Codex round 2 reviewed this and returned five findings) -> the head of the pull request (round 2 fixes and the quarantine release). Which commit is current, and whether its CI passed on both the push run and the pull-request run, is shown by the pull request itself. **Classification: RED. Independent review is still in progress; M2 and M3 are NOT CERTIFIED; no expenditure is authorized.** IPv6 enforcement and every hosted check remain NOT TESTED and remain certification requirements.
 
 ## 7. Independent review log (updated as reviews happen; nothing here is an approval)
 
@@ -79,9 +79,11 @@ Authorization from the owner for this round: Copilot approved; Codex approved; `
 PR #8 facts at the time of the request: draft, base `claude/m2b-design` (its tip equals the merge base `45f3205`, so the branch is a clean extension of it), mergeable state clean, no reviews, no review comments.
 
 Log:
-- 2026-12-29 00:43 UTC: Codex review requested on PR #8 for head `268a353`, by comment (the supported mechanism for Codex on this repository). Completed 00:51 UTC with **10 findings (5 P1, 5 P2)** and a review summary status "completed, has unresolved findings".
+- 2026-12-29 00:43 UTC: Codex review requested on PR #8 for head `268a353`, by comment (the supported mechanism for Codex on this repository). Completed 00:51 UTC with **10 findings (six P1, four P2)** and a review summary status "completed, has unresolved findings".
 - Copilot: still not assigned (see table). Not retried.
 - Remediation of all 10 findings: see `CM-009A-REVIEW-FINDINGS.md`. All were reproduced by a failing test first. Reviewer dispositions: PENDING. Renewed Codex review of the remediated head: requested after the push (see the pull request).
+
+- 2026-12-29 02:24 UTC: Codex completed its second review (of `4e7aa29`) with five findings (one P1, four P2). Remediation and tests in the head that follows; disposition PENDING. Requests for `@codex review` and `@codex security review` on that head are on the pull request.
 
 ## 8. Corrections after review round 1 (claims in this register that were wrong or overstated)
 
@@ -89,7 +91,7 @@ Log:
 2. **CM-R48 "time limit per company":** the limit abandoned the wait but not the work; a company stuck on a lock kept a connection and could resume later. Now enforced by database statement and lock timeouts and a guard that refuses new work after the limit. Storage calls under way still cannot be cancelled.
 3. **CM-R49 independent confirmation:** the flag could be set by automatic fencing of an earlier attempt of synthetic work. It now counts only a person's or provider's evidence for the attempt being stopped.
 4. **CM-R49 "process stopped":** counted only the first process of a job; a helper that ignored SIGTERM could survive while the report said clean. Now the whole process group.
-5. **Quarantine:** held only for the old incarnation; a new start with the same credential was accepted. Now refused by credential and by worker name. There is still no tool to lift a quarantine.
+5. **Quarantine:** held only for the old incarnation; a new start with the same credential was accepted. Now refused by credential and by worker name. Review round 2 then built the owner's release workflow (see `CM-009A-REVIEW-FINDINGS.md`).
 6. **Cancel acknowledgement:** returned a server error after cancelling, losing the acknowledgement and the termination report. Now one step.
 7. **Success after a stop:** a settlement that had read the request just before a stop committed could still succeed. Now fenced.
 8. **Artifact acceptance:** now rechecks the hold in the transaction that records it.
@@ -97,3 +99,11 @@ Log:
 10. **Egress proxy:** a client that hung up during name lookup still caused an upstream connection; now none.
 
 **Process-test races found along the way (not Codex findings):** two earlier CI failures traced to a real defect (a job process that started slowly after its worker died never noticed; it now receives the worker's pid from the worker) and a flawed readiness check. Both fixed and reproduced under CPU load.
+
+## 9. Review round 2 (Codex on `4e7aa29`) and the quarantine release
+
+- Round 1 count corrected: the reviewer's labels on `268a353` were **six P1 and four P2** (earlier text said five and five; that was my miscount).
+- Codex completed a second review of `4e7aa29` at 02:24 UTC on 2026-12-29 with **five findings (one P1, four P2)**. All five were reproduced by a failing test (one on the old code only by making a fixed bound a parameter; stated in the findings document), fixed, tested, and given switch-off checks. Details in `CM-009A-REVIEW-FINDINGS.md`. Dispositions: **PENDING the reviewer**; none approved or dismissed by the author, no thread resolved or replied to.
+- Corrections to this register's claims: (a) lost-worker recovery was said to complete a company stop; it actually abandoned the stop by requeueing (fixed: recovery leaves work with a pending stop to escalation); (b) a retried request could be refused or rerouted by capacity (fixed); (c) a killed or silent restore could be reported as a restore (fixed); (d) an expression picture bypassed the cross-project rule (fixed); (e) cleanup could starve behind failing objects (fixed).
+- New: the owner's **quarantine release** workflow (migration 0056). Owner-only (checked in the database too), named-case and replay protected, refused while money is open, owner's statement recorded as evidence, every old credential revoked, exactly one fresh credential. Tested against an unauthorized actor, another company's owner, a stale case, a replay, a stale credential and open money (`quarantine-release.test.ts`, seven tests). Limits: API only (no studio screen), no dual control, and the owner's statement is recorded, not proved.
+- Requested next: `@codex review` and `@codex security review` on the final head of the pull request. Copilot cannot be assigned through the methods tried and is NOT retried; `basetrustlayer` remains unverified (qualification and independence not established). Nothing is merged, deployed, provisioned or spent.

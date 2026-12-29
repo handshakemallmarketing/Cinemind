@@ -147,8 +147,11 @@ export async function registerWorker(pool: Pool, tenantId: string, name: string,
   const identity = `${name}#${randomUUID().slice(0, 8)}`;
   await withTenant(pool, tenantId, async (c) => {
     // Putting a worker out of service has to outlive the process: a fresh start with the same credential, or a new credential under the same name, is the same
-    // untrusted machine. Only a person lifting it (not built yet) may let that name or that grant register again.
-    if (grantId !== undefined && (await c.query("SELECT 1 FROM worker_heartbeats WHERE quarantined_at IS NOT NULL AND (grant_id=$1 OR base_id=$2) LIMIT 1", [grantId, name])).rowCount) throw new WorkerOutOfService();
+    // untrusted machine. Only an owner lifting it (release_worker_quarantine, migration 0056) lets that name register again, and then only with a credential issued
+    // AFTER the release: anything older is refused even if it somehow survived the release's revocation.
+    if (grantId !== undefined && (await c.query(
+      `SELECT 1 FROM worker_heartbeats h WHERE h.quarantined_at IS NOT NULL AND (h.grant_id=$1 OR h.base_id=$2)
+          AND (h.quarantine_released_at IS NULL OR h.quarantine_released_at >= coalesce((SELECT g.issued_at FROM worker_token_grants g WHERE g.id=$1), 'infinity'::timestamptz)) LIMIT 1`, [grantId, name])).rowCount) throw new WorkerOutOfService();
     await c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, base_id, pid, grant_id) VALUES ($1,$2,$3,$4,$5)", [tenantId, identity, name, pid ?? null, grantId ?? null]);
     await c.query("UPDATE worker_heartbeats SET superseded_at = clock_timestamp() WHERE base_id = $1 AND worker_id <> $2 AND superseded_at IS NULL", [name, identity]);
   });
@@ -173,9 +176,11 @@ export async function workerStatus(pool: Pool, tenantId: string) {
 // Losing contact is not the same as the work having stopped. Synthetic work has nothing running outside the worker and the attempt fence refuses any
 // late result, so it is requeued with that recorded as its evidence. Anything else is quarantined: its GPU stays held and its money stays committed
 // until confirm_termination() records proof from the provider or a person.
+// Work that already has a stop pending is NOT recovered here. Putting it back in the queue would abandon the stop (a stopped company dispatches nothing, so it would
+// sit queued for ever) and would never put the worker that did not answer out of service. Escalation owns it: after the grace period it cancels the request and quarantines the worker.
 export async function recoverLost(pool: Pool, tenantId: string): Promise<number> {
   return withTenant(pool, tenantId, async (c) => {
-    const lost = await c.query("SELECT id, attempts, provider FROM inference_requests WHERE status='running' AND (lease_expires_at < now() OR NOT holds_gpu(id) OR EXISTS (SELECT 1 FROM worker_heartbeats h WHERE h.worker_id = inference_requests.lease_owner AND (h.superseded_at IS NOT NULL OR h.last_seen_at < clock_timestamp() - make_interval(secs => 15)))) FOR UPDATE SKIP LOCKED");
+    const lost = await c.query("SELECT id, attempts, provider FROM inference_requests WHERE status='running' AND cancel_requested_at IS NULL AND (lease_expires_at < now() OR NOT holds_gpu(id) OR EXISTS (SELECT 1 FROM worker_heartbeats h WHERE h.worker_id = inference_requests.lease_owner AND (h.superseded_at IS NOT NULL OR h.last_seen_at < clock_timestamp() - make_interval(secs => 15)))) FOR UPDATE SKIP LOCKED");
     for (const r of lost.rows) {
       if (r.provider !== "synthetic") {
         await c.query("UPDATE inference_requests SET status='quarantined', error_code='WORKER_LOST' WHERE id=$1", [r.id]);
