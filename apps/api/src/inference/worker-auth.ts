@@ -37,9 +37,10 @@ export async function issueWorkerToken(pool: Pool, keys: Keys, a: { tenantId: st
   const ttl = Math.floor(a.ttlSeconds);
   if (!(ttl >= 1 && ttl <= MAX_TOKEN_SECONDS)) throw new Error(`A worker token lives between 1 second and ${MAX_TOKEN_SECONDS} seconds.`);
   if (!a.scopes.length || a.scopes.some((s) => !SCOPES.includes(s))) throw new Error("A worker token needs at least one known scope.");
+  // One reading of the clock for both times: read separately, the expiry of a longest-life credential could land a microsecond past the 15 minutes the table allows.
   const jti = randomUUID();
   const row = await withTenant(pool, a.tenantId, async (c) => (await c.query(
-    "INSERT INTO worker_token_grants(id, tenant_id, worker_base_id, scopes, issued_by, expires_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp() + make_interval(secs => $6)) RETURNING extract(epoch FROM issued_at)::bigint AS iat, extract(epoch FROM expires_at)::bigint AS exp, expires_at",
+    GRANT_INSERT + " extract(epoch FROM issued_at)::bigint AS iat, extract(epoch FROM expires_at)::bigint AS exp, expires_at",
     [jti, a.tenantId, a.workerBaseId, [...a.scopes], a.issuedBy, ttl])).rows[0]);
   return { token: sign(keys, jti, a.tenantId, a.workerBaseId, a.scopes, Number(row.iat), Number(row.exp)), id: jti, expiresAt: row.expires_at as Date };
 }
@@ -62,13 +63,15 @@ export async function issueReplacementToken(pool: Pool, keys: Keys, a: { tenantI
     const rel = (await c.query("SELECT worker_base_id FROM worker_quarantine_releases WHERE id=$1", [a.releaseId])).rows[0];
     if (!rel) throw new Error("NO_SUCH_RELEASE");
     const row = (await c.query(
-      "INSERT INTO worker_token_grants(id, tenant_id, worker_base_id, scopes, issued_by, expires_at) VALUES ($1,$2,$3,$4,$5, clock_timestamp() + make_interval(secs => $6)) RETURNING extract(epoch FROM issued_at)::bigint AS iat, extract(epoch FROM expires_at)::bigint AS exp, expires_at",
+      GRANT_INSERT + " extract(epoch FROM issued_at)::bigint AS iat, extract(epoch FROM expires_at)::bigint AS exp, expires_at",
       [jti, a.tenantId, rel.worker_base_id, [...a.scopes], `owner:${a.issuedBy}`, ttl])).rows[0];
     await c.query("SELECT claim_worker_replacement($1,$2,$3)", [a.releaseId, jti, a.issuedBy]);
     return { token: sign(keys, jti, a.tenantId, rel.worker_base_id as string, a.scopes, Number(row.iat), Number(row.exp)), id: jti, workerBaseId: rel.worker_base_id as string, expiresAt: row.expires_at as Date };
   });
 }
 
+// One reading of the clock for both times (see issueWorkerToken). Shared by both ways a credential is made.
+const GRANT_INSERT = "WITH n AS (SELECT clock_timestamp() AS t) INSERT INTO worker_token_grants(id, tenant_id, worker_base_id, scopes, issued_by, issued_at, expires_at) SELECT $1,$2,$3,$4,$5, n.t, n.t + make_interval(secs => $6) FROM n RETURNING";
 export type Verified = { grantId: string; tenantId: string; workerBaseId: string; scopes: readonly Scope[]; egressOk: boolean; egressAttestedAt: Date | null };
 
 // Checks a token for one call. `seq` must be greater than every number this grant has used; the database accepts it in the same statement that

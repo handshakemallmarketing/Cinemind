@@ -195,3 +195,13 @@ describe("round 3 / worker calls", () => {
     await expect(bystander).rejects.toMatchObject({ reason: "NOT_ATTESTED" });                                       // a report for one worker never attests another
   });
 });
+
+describe("round 3 / found by CI on 35fc30a", () => {
+  it("a credential for the longest time allowed is always issued, however fast the machine is (the two timestamps come from one reading of the clock)", async () => {
+    const failures: string[] = [];
+    for (let i = 0; i < 300; i++) { try { await issueWorkerToken(app, keys, { tenantId: A, workerBaseId: `r3-long-${i % 5}`, scopes: ["register"], ttlSeconds: 900, issuedBy: "wh-test" }); } catch (e) { failures.push((e as Error).message.slice(0, 100)); } }
+    expect(failures, failures[0]).toEqual([]);
+    const g = (await owner.query("SELECT extract(epoch FROM (expires_at - issued_at))::int AS s FROM worker_token_grants WHERE worker_base_id LIKE 'r3-long-%'")).rows;
+    expect(new Set(g.map((r) => r.s))).toEqual(new Set([900]));
+  });
+});

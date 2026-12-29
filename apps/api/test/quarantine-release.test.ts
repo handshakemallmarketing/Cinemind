@@ -174,7 +174,7 @@ describe("quarantine release: credentials", () => {
     // Quarantined again later: the new credential is out too, and the old release cannot be used to get another.
     await owner.query("UPDATE worker_heartbeats SET quarantined_at = clock_timestamp(), quarantine_released_at = NULL WHERE worker_id=$1", [reg.json().identity]);
     expect((await srv.inject({ method: "POST", url: "/internal/worker/v1/register", headers: { authorization: `Bearer ${fresh.json().credential}` }, payload: { seq: 2 } })).statusCode).toBe(403);
-    expect((await post(`/v1/inference/workers/quarantine-release/${relId}/credential`, A, OWNER, { scopes: ["register"] })).json().code).toMatch(/ALREADY_ISSUED|NOT_RELEASED/);
+    const last = await post(`/v1/inference/workers/quarantine-release/${relId}/credential`, A, OWNER, { scopes: ["register"] }); expect(last.json().code, last.body).toMatch(/ALREADY_ISSUED|NOT_RELEASED/);
   });
 });
 

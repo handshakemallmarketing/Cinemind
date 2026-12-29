@@ -78,6 +78,7 @@ M = [
  ("r3-report-attests-the-worker", "apps/api/src/inference/worker-auth.ts", "WHERE tenant_id = $1 AND worker_base_id = $2 AND revoked_at IS NULL AND expires_at > clock_timestamp()\", [v.tenantId, v.workerBaseId, ok]", "WHERE tenant_id = $1 AND id = $2\", [v.tenantId, v.grantId, ok]", "apps/api/test/review-round3.test.ts"),
  ("r3-dispatch-rechecks-the-grant", "apps/api/src/inference/gateway.ts", "if (o.grantId !== undefined && !(await c.query(\"SELECT 1 FROM worker_token_grants WHERE id=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE\", [o.grantId])).rowCount) throw new GrantNoLongerValid();", "", "apps/api/test/review-round3.test.ts"),
  ("r3-upload-quota-serialized", "apps/api/src/inference/worker-jobs.ts", "    await c.query(\"SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))\", [`upload-quota:${id}:${attempt}`]);\n", "", "apps/api/test/review-round3.test.ts"),
+ ("r3-credential-times-from-one-reading", "apps/api/src/inference/worker-auth.ts", "SELECT $1,$2,$3,$4,$5, n.t, n.t + make_interval(secs => $6) FROM n RETURNING", "SELECT $1,$2,$3,$4,$5, clock_timestamp(), clock_timestamp() + make_interval(secs => $6) FROM n RETURNING", "apps/api/test/review-round3.test.ts"),
 ]
 want =set(sys.argv[1:]); rows = []; BASE = {}
 for name, f, old, new, test in M:
