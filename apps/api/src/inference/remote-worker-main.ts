@@ -14,9 +14,24 @@ const read = (f?: string) => { if (!f) return undefined; const v = readFileSync(
 const log = (level: string, event: string, extra: Record<string, unknown> = {}) => { let line = JSON.stringify({ ts: new Date().toISOString(), level, event, worker: cfg.name, ...extra }); for (const s of secretsSeen) line = line.split(s).join("[redacted]"); console.log(line); };
 read(cfg.tokenFile); read(cfg.accessIdFile); read(cfg.accessSecretFile); read(cfg.originSecretFile);
 
+let tokenInUse = read(cfg.tokenFile);
+let rollSeq = 0;
+// The token file was replaced (rotation). The worker's identity is bound to the credential it registered under, so the new credential is not simply sent with the old
+// identity: the worker first asks the control plane to move the identity (the "rollover" call), which checks it is the same worker, the old credential was not revoked
+// and the new one is newer. If that is refused, the call goes on with the new token and is refused like any other call the control plane does not trust.
+let rolling: Promise<void> | null = null;
+const rollover = async (token: string) => {
+  const id = worker.identity; if (!id) { tokenInUse = token; return; }
+  const h: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${token}` };
+  const a = read(cfg.accessIdFile), sec = read(cfg.accessSecretFile), org = read(cfg.originSecretFile);
+  if (a && sec) { h["cf-access-client-id"] = a; h["cf-access-client-secret"] = sec; } if (org) h["x-cm-origin-auth"] = org;
+  try { const r = await fetch(`${cfg.controlUrl}/internal/worker/v1/rollover`, { method: "POST", headers: h, body: JSON.stringify({ seq: ++rollSeq, identity: id }), signal: AbortSignal.timeout(15_000) }); if (r.status === 200) { tokenInUse = token; log("info", "credential_rolled"); } else { tokenInUse = token; log("warn", "credential_rollover_refused", { status: r.status }); } } catch { /* try again on the next call */ }
+};
 const post = async (path: string, body: Record<string, unknown>) => {
   try {
-    const h: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${read(cfg.tokenFile)}` };      // re-read each time: the token is rotated by replacing the file
+    const now = read(cfg.tokenFile);
+    if (now && now !== tokenInUse) { rolling ??= rollover(now).finally(() => { rolling = null; }); await rolling; }
+    const h: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${tokenInUse}` };      // re-read each time: the token is rotated by replacing the file
     const id = read(cfg.accessIdFile), sec = read(cfg.accessSecretFile), org = read(cfg.originSecretFile);
     if (id && sec) { h["cf-access-client-id"] = id; h["cf-access-client-secret"] = sec; } if (org) h["x-cm-origin-auth"] = org;
     const r = await fetch(`${cfg.controlUrl}/internal/worker/v1/${path}`, { method: "POST", headers: h, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });

@@ -88,6 +88,21 @@ describe("capability-based routing over the registry (proposed assignments, not 
   });
 });
 
+// CM-009A review round 4 (Codex on b5ef729): a retry's role and quality are part of the request, whichever model was chosen the first time.
+describe("a retry that asks for something different under the same key", () => {
+  it("is refused when its role or its quality changed, and answered as a replay when they did not", async () => {
+    const text = (o = {}) => sub({ kind: "text" as const, mode: "simulation", payload: { prompt: "outline" }, idempotencyKey: "r4-intent-key-0001", ...o });
+    const first = await routeAndSubmit(app, { ...text(), role: "draft" });
+    expect((await routeAndSubmit(app, { ...text(), role: "draft" })).accepted).toMatchObject({ id: first.accepted.id, replayed: true });
+    await expect(routeAndSubmit(app, { ...text(), role: "critique" })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });    // before the fix: answered as a replay of the draft
+    const vid = (o = {}) => sub({ idempotencyKey: "r4-intent-key-0002", ...o });
+    const v = await routeAndSubmit(app, { ...vid(), quality: "preview" });
+    expect((await routeAndSubmit(app, { ...vid(), quality: "preview" })).accepted.replayed).toBe(true);
+    await expect(routeAndSubmit(app, { ...vid(), quality: "cinematic" })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(v.accepted.id).toBeTruthy();
+  });
+});
+
 // CM-009A review round 2 (Codex, reviewing 4e7aa29): retrying work that was already accepted is a replay of that decision, not a new routing question.
 describe("retrying an accepted request with the same key", () => {
   it("is answered from the original decision even when the model it was routed to has since been suspended; a changed request under the same key is still refused", async () => {
@@ -101,6 +116,7 @@ describe("retrying an accepted request with the same key", () => {
     await expect(routeAndSubmit(app, sub())).rejects.toBeInstanceOf(NoRoute);                                                          // a NEW request is still routed afresh, and refused: the model is suspended
   });
 });
+
 
 // CM-004: published workflow contracts are stored immutably, and a stored contract that no longer matches its hash is not trusted.
 import { contractHash, validateContract, type WorkflowContract } from "../../../packages/domain/src/comfy-workflow";

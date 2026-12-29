@@ -16,6 +16,7 @@ export type Use = "commercial_film_production" | "internal_testing" | "research"
 export type Submission = Readonly<{
   tenantId: string; principalId: string; projectId: string; kind: Kind; role: Role; checkpointId: string; manifestSha256: string; mode: string;
   territory: string; use: Use; idempotencyKey: string; payload: Record<string, unknown>; inputs?: readonly Subject[]; timeoutSeconds?: number;
+  routingIntent?: { role: string | null; quality: string | null };       // what the caller asked the router for, kept apart from the model the router chose
 }>;
 export type Failure = "LIVE_INFERENCE_DISABLED" | "UNKNOWN_PROJECT" | "RIGHTS_NOT_CLEARED" | "MODEL_UNKNOWN" | "MODEL_NOT_APPROVED" | "MODEL_LICENSE_HELD" | "MODEL_TERRITORY" | "MODEL_USE"
   | "MODEL_ROLE" | "MODEL_NOT_PINNED" | "MODEL_MANIFEST_CHANGED" | "MODEL_CAPABILITY" | "BUDGET_EXHAUSTED" | "IDEMPOTENCY_CONFLICT" | "BAD_REQUEST"
@@ -109,9 +110,9 @@ async function accept(pool: Pool, s: Submission): Promise<Accepted> {
     if (!m.modes.includes(MODE_OF[s.kind]) || (secs > 0 && m.max_seconds != null && secs > Number(m.max_seconds))) throw new GatewayRefused("MODEL_CAPABILITY", "That model cannot do this kind of work at this length.");
     const estimate = estimateMicros(s.kind, s.payload);
     // The insert runs the database's own model and budget checks.
-    const r = await c.query(`INSERT INTO inference_requests(tenant_id, project_id, kind, role, checkpoint_id, manifest_sha256, territory, intended_use, idempotency_key, request_hash, payload, estimate_micros, deadline_at, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, $12, now() + make_interval(secs => $13), $14) RETURNING id, status`,
-      [s.tenantId, s.projectId, s.kind, s.role, s.checkpointId, s.manifestSha256, s.territory, s.use, s.idempotencyKey, requestHash, JSON.stringify(s.payload), estimate, timeout, s.principalId]);
+    const r = await c.query(`INSERT INTO inference_requests(tenant_id, project_id, kind, role, checkpoint_id, manifest_sha256, territory, intended_use, idempotency_key, request_hash, payload, estimate_micros, deadline_at, created_by, routing_intent)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, $12, now() + make_interval(secs => $13), $14, $15) RETURNING id, status`,
+      [s.tenantId, s.projectId, s.kind, s.role, s.checkpointId, s.manifestSha256, s.territory, s.use, s.idempotencyKey, requestHash, JSON.stringify(s.payload), estimate, timeout, s.principalId, s.routingIntent ? JSON.stringify(s.routingIntent) : null]);
     for (const [i, subj] of (s.inputs ?? []).entries()) await c.query("INSERT INTO inference_inputs(tenant_id, request_id, ord, subject_kind, subject_id) VALUES ($1,$2,$3,$4,$5)", [s.tenantId, r.rows[0].id, i, subj.kind, subj.id]);
     await receipt(c, s.tenantId, r.rows[0].id, "accepted", null, { estimate_micros: estimate, inputs: (s.inputs ?? []).length, simulated: true });
     return { id: r.rows[0].id, replayed: false, estimateMicros: estimate, status: r.rows[0].status };
@@ -211,6 +212,10 @@ export async function claimNext(pool: Pool, tenantId: string, o: { workerId: str
   // Dispatch: queued -> running. The database re-checks the model here, so a suspension after acceptance stops the work.
   return await withTenant(pool, tenantId, async (c) => {
     if (o.grantId !== undefined && !(await c.query("SELECT 1 FROM worker_token_grants WHERE id=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE", [o.grantId])).rowCount) throw new GrantNoLongerValid();
+    // A worker that registered again while an earlier incarnation still held work is the same machine: when ANY incarnation of it is quarantined, none of them is given
+    // work. The rows are locked here, so a quarantine that is being written either lands first (nothing is dispatched) or waits for this dispatch to commit.
+    const sib = await c.query("SELECT quarantined_at IS NOT NULL AND quarantine_released_at IS NULL AS out FROM worker_heartbeats WHERE base_id = (SELECT base_id FROM worker_heartbeats WHERE worker_id=$1) FOR SHARE", [o.workerId]);
+    if (sib.rows.some((r) => r.out === true)) throw new WorkerOutOfService();
     // A stopped company dispatches nothing: queued work waits, running work finishes. The database refuses the start as well (migration 0052).
     if ((await c.query("SELECT 1 FROM inference_halts")).rowCount) return null;
     const q = await c.query("SELECT i.id, i.kind, i.request_hash, i.payload, i.deadline_at < now() AS late, m.min_vram_gb FROM inference_requests i JOIN model_checkpoints m ON m.id = i.checkpoint_id WHERE i.status='queued' AND ($1::text[] IS NULL OR i.kind = ANY($1::text[])) AND ($2::int IS NULL OR coalesce(m.min_vram_gb, 0) <= $2::int) ORDER BY i.created_at LIMIT 20 FOR UPDATE OF i SKIP LOCKED", [o.kinds ? [...o.kinds] : null, o.maxVramGb ?? null]);
@@ -250,8 +255,13 @@ export async function settleClaim(pool: Pool, tenantId: string, workerId: string
       await c.query("SELECT 1 FROM inference_requests WHERE id=$1 FOR UPDATE", [taken.id]);
       const stop = (await c.query("SELECT (EXISTS (SELECT 1 FROM inference_halts)) AS halted, cancel_requested_at IS NOT NULL AS cancel_asked FROM inference_requests WHERE id=$1", [taken.id])).rows[0];
       if (stop?.halted || stop?.cancel_asked) return false;           // a late result after a stop or a cancel request is rejected, never accepted
-      const gone = await unclearedInput(c, taken.id);
-      if (gone) { status = "failed"; extra = { code: "RIGHTS_NOT_CLEARED", message: "Rights for an input were withdrawn while the work ran; the result was discarded." }; }
+      // A request has a deadline whoever runs it. A remote worker that was still going, and renewing, past it does not get to deliver: the result is discarded as a timeout.
+      const late = (await c.query("SELECT deadline_at <= clock_timestamp() AS late FROM inference_requests WHERE id=$1", [taken.id])).rows[0]?.late === true;
+      if (late) { status = "timed_out"; extra = { code: "TIMED_OUT", message: "It finished after its deadline; the result was discarded." }; }
+      else {
+        const gone = await unclearedInput(c, taken.id);
+        if (gone) { status = "failed"; extra = { code: "RIGHTS_NOT_CLEARED", message: "Rights for an input were withdrawn while the work ran; the result was discarded." }; }
+      }
     }
     const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, output_key=$9, output_mime=$10, output_seconds=$11, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp() AND holds_gpu(id) AND ($2 <> 'succeeded' OR (cancel_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM inference_halts)))",
       [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, workerId, taken.attempt, extra.key ?? null, extra.mime ?? null, extra.seconds ?? null]);
@@ -272,7 +282,13 @@ export async function renewLease(pool: Pool, tenantId: string, workerId: string,
       if (current?.status !== "running" || !current.still_owned) throw new LeaseLost();
     }
     if (pct !== undefined) await receipt(c, tenantId, taken.id, "progress", null, { pct });
-    return { cancelRequested: r.rows[0]?.asked === true };
+    let asked = r.rows[0]?.asked === true;
+    // Past its deadline a running request is asked to stop, like any other stop: the worker winds down and acknowledges, and if it does not, escalation quarantines it.
+    if (r.rowCount) {
+      const late = await c.query("UPDATE inference_requests SET cancel_requested_at = clock_timestamp(), cancel_worker_id = lease_owner WHERE id=$1 AND status='running' AND cancel_requested_at IS NULL AND deadline_at <= clock_timestamp() RETURNING id", [taken.id]);
+      if (late.rowCount) { await receipt(c, tenantId, taken.id, "cancel_requested", null, { why: "deadline" }); asked = true; }
+    }
+    return { cancelRequested: asked };
   });
 }
 

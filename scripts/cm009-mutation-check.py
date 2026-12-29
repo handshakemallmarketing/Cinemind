@@ -4,7 +4,7 @@ is unguarded, and is reported as a GAP. The source file is always restored after
 import subprocess, sys, json, pathlib, re
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 M = [
- ("grant-bound-identity", "apps/api/src/inference/worker-jobs.ts", "AND grant_id=$2 AND superseded_at IS NULL", "AND superseded_at IS NULL AND $2::text IS NOT NULL", "apps/api/test/worker-http.test.ts"),
+ ("grant-bound-identity", "apps/api/src/inference/worker-jobs.ts", "AND h.grant_id=$2 AND h.superseded_at IS NULL", "AND h.superseded_at IS NULL AND $2::text IS NOT NULL", "apps/api/test/worker-http.test.ts"),
  ("stop-refuses-late-success", "apps/api/src/inference/gateway.ts", ["if (stop?.halted || stop?.cancel_asked) return false;", " AND ($2 <> 'succeeded' OR (cancel_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM inference_halts)))"], ["if (false) return false;", ""], "apps/api/test/worker-http.test.ts"),
  ("forged-artifact-decode", "apps/api/src/inference/worker-jobs.ts", "if (!verdict.ok) return reject(\"ARTIFACT_NOT_PLAYABLE\");", "if (false) return reject(\"ARTIFACT_NOT_PLAYABLE\");", "apps/api/test/worker-http.test.ts"),
  ("upload-type-allowlist", "apps/api/src/inference/worker-jobs.ts", "typeof mime !== \"string\" || !MIMES_BY_KIND[h.kind].includes(mime)", "typeof mime !== \"string\"", "apps/api/test/worker-http.test.ts"),
@@ -52,7 +52,7 @@ M = [
  ("r2-sweep-rotates-failures", "apps/api/src/inference/worker-jobs.ts", "ORDER BY (SELECT max(f.id) FROM inference_receipts f WHERE f.request_id = u.request_id AND f.event = 'upload_cleanup_failed' AND f.detail->>'upload' = u.id::text) NULLS FIRST, u.issued_at, u.id", "ORDER BY u.issued_at, u.id", "apps/api/test/review-round2.test.ts"),
  ("r2-failure-receipts-not-a-flood", "apps/api/src/inference/worker-jobs.ts", " WHERE NOT EXISTS (SELECT 1 FROM inference_receipts f WHERE f.request_id=$2 AND f.event='upload_cleanup_failed' AND f.detail->>'upload'=$4 AND f.created_at > clock_timestamp() - interval '5 minutes')", "", "apps/api/test/review-round2.test.ts"),
  ("r2-recovery-leaves-pending-stops", "apps/api/src/inference/gateway.ts", "WHERE status='running' AND cancel_requested_at IS NULL AND (lease_expires_at", "WHERE status='running' AND (lease_expires_at", "apps/api/test/review-round2.test.ts"),
- ("r2-retry-replays-original-decision", "apps/api/src/inference/router.ts", "  if (prior) {\n    const accepted", "  if (false as boolean && prior) {\n    const accepted", "apps/api/test/inference-router.test.ts"),
+ ("r2-retry-replays-original-decision", "apps/api/src/inference/router.ts", "  if (prior) {\n    // What the caller", "  if (false as boolean && prior) {\n    // What the caller", "apps/api/test/inference-router.test.ts"),
  ("r2-expression-pictures-checked", "apps/api/src/dna-checks.ts", "if (x.reference_asset_version_id && bad.has(x.reference_asset_version_id.toLowerCase()))", "if (false)", "apps/api/test/dna-2.test.ts"),
  ("r2-killed-restore-refused", "packages/db/src/backup-vault.ts", "if (r.error || r.signal || r.status === null) throw", "if (false) throw", "apps/api/test/r2-backup-recovery.test.ts"),
  ("r2-restore-errors-accounted-for", "packages/db/src/backup-vault.ts", "if (other.length || !(harmless > 0 && ignored === harmless)) throw", "if (other.length) throw", "apps/api/test/r2-backup-recovery.test.ts"),
@@ -79,6 +79,16 @@ M = [
  ("r3-dispatch-rechecks-the-grant", "apps/api/src/inference/gateway.ts", "if (o.grantId !== undefined && !(await c.query(\"SELECT 1 FROM worker_token_grants WHERE id=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE\", [o.grantId])).rowCount) throw new GrantNoLongerValid();", "", "apps/api/test/review-round3.test.ts"),
  ("r3-upload-quota-serialized", "apps/api/src/inference/worker-jobs.ts", "    await c.query(\"SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))\", [`upload-quota:${id}:${attempt}`]);\n", "", "apps/api/test/review-round3.test.ts"),
  ("r3-credential-times-from-one-reading", "apps/api/src/inference/worker-auth.ts", "SELECT $1,$2,$3,$4,$5, n.t, n.t + make_interval(secs => $6) FROM n RETURNING", "SELECT $1,$2,$3,$4,$5, clock_timestamp(), clock_timestamp() + make_interval(secs => $6) FROM n RETURNING", "apps/api/test/review-round3.test.ts"),
+ ('r4-dispatch-refuses-any-quarantined-sibling', 'apps/api/src/inference/gateway.ts', 'if (sib.rows.some((r) => r.out === true)) throw new WorkerOutOfService();', '', 'apps/api/test/review-round4.test.ts'),
+ ('r4-identity-checks-the-whole-worker', 'apps/api/src/inference/worker-jobs.ts', 'AND NOT EXISTS (SELECT 1 FROM worker_heartbeats q WHERE q.base_id = h.base_id AND q.quarantined_at IS NOT NULL AND q.quarantine_released_at IS NULL)", [identity, v.grantId]', '", [identity, v.grantId]', 'apps/api/test/review-round4.test.ts'),
+ ('r4-late-result-is-a-timeout', 'apps/api/src/inference/gateway.ts', 'if (late) { status = "timed_out";', 'if (false) { status = "timed_out";', 'apps/api/test/review-round4.test.ts'),
+ ('r4-renewal-past-deadline-asks-to-stop', 'apps/api/src/inference/gateway.ts', 'AND deadline_at <= clock_timestamp() RETURNING id", [taken.id]);', 'AND false RETURNING id", [taken.id]);', 'apps/api/test/review-round4.test.ts'),
+ ('r4-rollover-only-forwards', 'apps/api/src/inference/worker-jobs.ts', 'AND n.issued_at > o.issued_at"', 'AND true"', 'apps/api/test/review-round4.test.ts'),
+ ('r4-rollover-never-from-revoked', 'apps/api/src/inference/worker-jobs.ts', 'AND o.revoked_at IS NULL AND n.issued_at', 'AND n.issued_at', 'apps/api/test/review-round4.test.ts'),
+ ('r4-rollover-same-worker-only', 'apps/api/src/inference/worker-jobs.ts', ['!identity.startsWith(`${v.workerBaseId}#`)', 'WHERE h.worker_id=$1 AND h.base_id=$2 AND h.superseded_at IS NULL AND h.quarantined_at IS NULL FOR UPDATE", [identity, v.workerBaseId]', 'o.id=$1 AND n.id=$2 AND o.worker_base_id = n.worker_base_id AND'], ['false', 'WHERE h.worker_id=$1 AND h.superseded_at IS NULL AND h.quarantined_at IS NULL FOR UPDATE", [identity]', 'o.id=$1 AND n.id=$2 AND true AND'], 'apps/api/test/review-round4.test.ts'),
+ ('r4-rollover-is-recorded', 'packages/db/migrations/0058_routing_intent_and_rollover.sql', "'worker_credential_rolled') OR event LIKE", "'worker_credential_rolled_x') OR event LIKE", 'apps/api/test/review-round4.test.ts'),
+ ('r4-intent-compared-on-replay', 'apps/api/src/inference/router.ts', 'prior.routing_intent.role !== intent.role || prior.routing_intent.quality !== intent.quality', 'false', 'apps/api/test/inference-router.test.ts'),
+ ('r4-continuity-at-the-scenes-moment', 'apps/api/src/orchestrator.ts', 'conflicts += (await openConflicts(c, sc.id)).length;', 'conflicts += 0;', 'apps/api/test/film-memory.test.ts'),
 ]
 want =set(sys.argv[1:]); rows = []; BASE = {}
 for name, f, old, new, test in M:

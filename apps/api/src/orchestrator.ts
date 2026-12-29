@@ -1,3 +1,4 @@
+import { openConflicts } from "./film-memory";
 import type { PoolClient } from "pg";
 
 // The 19 stages of the production pipeline, each with who owns it, what it needs, what it leaves behind, where it may go next and what
@@ -67,9 +68,10 @@ export async function productionStatus(c: PoolClient, projectId: string): Promis
   const tlClips = await q("SELECT coalesce(max(jsonb_array_length(coalesce(edl->'tracks'->0->'items','[]'::jsonb))),0) n FROM timeline_revisions WHERE project_id=$1 AND revision_no=(SELECT max(revision_no) FROM timeline_revisions WHERE project_id=$1)");
   const renderLatest = await q("SELECT count(*) n FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE t.project_id=$1 AND r.status='succeeded' AND t.revision_no=(SELECT max(revision_no) FROM timeline_revisions WHERE project_id=$1)");
   const renderAny = await q("SELECT count(*) n FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE t.project_id=$1 AND r.status='succeeded'");
-  const conflicts = await q(`SELECT count(*) n FROM continuity_requests r JOIN scenes sc ON sc.id=r.scene_id WHERE sc.project_id=$1 AND NOT EXISTS (SELECT 1 FROM continuity_request_withdrawals w WHERE w.request_id=r.id)
-      AND EXISTS (SELECT 1 FROM continuity_facts f WHERE f.project_id=sc.project_id AND f.subject_kind=r.subject_kind AND lower(f.subject_ref)=lower(r.subject_ref) AND f.attribute=r.attribute AND lower(f.value)<>lower(r.value)
-        AND EXISTS (SELECT 1 FROM continuity_fact_decisions d WHERE d.fact_id=f.id AND d.decision='APPROVED'))`);
+  // The same question the continuity API answers, scene by scene at each scene's own story time: what a scene asks for is compared with what is approved AT THAT MOMENT,
+  // not with every approved value of that attribute at any time (a costume that changes during the story is not a conflict for a scene after the change).
+  let conflicts = 0;
+  for (const sc of (await c.query("SELECT id FROM scenes WHERE project_id=$1", [projectId])).rows) conflicts += (await openConflicts(c, sc.id)).length;
   const latest = (await c.query("SELECT id, edl_hash FROM timeline_revisions WHERE project_id=$1 ORDER BY revision_no DESC LIMIT 1", [projectId])).rows[0];
   const now = new Date();
   const { validDecision } = await import("./routes/production");

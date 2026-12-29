@@ -118,3 +118,12 @@ Log:
 - A set quarantine can no longer be moved or cleared by anyone, so one earlier test that moved it was rewritten to quarantine a second incarnation instead, which is how a case really changes.
 - IPv6 enforcement and every hosted check remain NOT TESTED and remain certification requirements. Copilot was not retried. `basetrustlayer` remains unverified.
 - CI on `35fc30a`: push run passed, **pull-request run failed** on an intermittent error traced to a real credential-timestamp defect that predates this round (see the findings document). Fixed in the next head with a test that fails on the old code and a switch-off check. The failing run is not hidden or rerun.
+
+- 2026-12-29 13:15 UTC: Codex completed its code review of `b5ef729` with five findings (one P1, four P2). Remediation and tests in the head that follows; disposition PENDING.
+
+## 11. Review round 4 (Codex on `b5ef729`)
+
+- Five findings (R4-1 to R4-5), all reproduced first; details in `CM-009A-REVIEW-FINDINGS.md`. Migration 0058 (add-only).
+- Mutation controls: 79 in the manifest; 77 passed in one complete run and the two whose text the round changed were re-pointed and re-run alone (GUARDED). Two new controls first showed GAP and were corrected.
+- Local at this head: typecheck clean; full suite 1059 passed, 6 skipped (live R2, not run); Playwright 118 passed, 1 skipped.
+- Reviewer dispositions PENDING; security review has not returned. IPv6 and hosted checks NOT TESTED. Copilot unavailable; `basetrustlayer` unverified. Classification unchanged: RED.

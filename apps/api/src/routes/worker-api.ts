@@ -43,6 +43,7 @@ export function registerWorkerApi(app: FastifyInstance, ctx: Ctx, keys: Keys | n
   const base = "/internal/worker/v1";
 
   app.post(`${base}/register`, async (req) => { const v = await call(req, "register"); return run(() => jobs.registerHttp(ctx.pool, v)); });
+  app.post(`${base}/rollover`, async (req) => { const v = await call(req, "register"); return run(() => jobs.rolloverHttp(ctx.pool, v, body(req).identity)); });
   app.post(`${base}/capabilities`, async (req) => { const v = await call(req, "register"); return run(() => jobs.declareCapabilities(ctx.pool, v, body(req).identity, body(req))); });
   app.post(`${base}/heartbeat`, async (req) => {
     const v = await call(req, "heartbeat", { requireAttestation: o.requireAttestation });

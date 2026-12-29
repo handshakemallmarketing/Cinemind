@@ -105,6 +105,19 @@ describe("CM-R44: the executable does real work and shuts down properly", () => 
     expect((await owner.query("SELECT superseded_at FROM worker_heartbeats WHERE worker_id LIKE 'proc-happy#%'")).rows[0].superseded_at).not.toBeNull();   // it said goodbye
   }, 60000);
 
+  // CM-009A review round 4 (Codex on b5ef729): replacing the token file with a newer credential must not strand the worker on an identity bound to the old one.
+  it("a token file replaced with a newer credential of the same worker is rolled over: the worker keeps its identity, keeps working, and the move is recorded", async () => {
+    const w = await start("proc-rotate"); await until(() => lines(w).some((l) => l.event === "up"), 20000, "worker up");
+    const n = await issueWorkerToken(app, keys, { tenantId: A, workerBaseId: "proc-rotate", scopes, ttlSeconds: 600, issuedBy: "rwp" });
+    writeFileSync(join(root, "proc-rotate.token"), n.token, { mode: 0o600 });
+    const id = (await submit(app, sub())).id as string;
+    await until(async () => (await row(id)).status === "succeeded", 30000, "request finished under the new credential");
+    expect(lines(w).some((l) => l.event === "credential_rolled")).toBe(true);
+    expect(lines(w).some((l) => l.event === "token_not_accepted")).toBe(false);
+    expect(w.exitCode).toBeNull();
+    expect((await owner.query("SELECT count(*)::int n FROM inference_receipts WHERE tenant_id=$1 AND event='worker_credential_rolled'", [A])).rows[0].n).toBeGreaterThan(0);
+  });
+
   it("SIGTERM while idle exits 0 promptly and leaves nothing running", async () => {
     const w = await start("proc-idle"); await until(() => lines(w).some((l) => l.event === "up"), 30000, "it to come up");
     process.kill(w.pid!, "SIGTERM"); const t0 = Date.now(); expect((await exited(w)).code).toBe(0); expect(Date.now() - t0).toBeLessThan(5000);

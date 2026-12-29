@@ -23,11 +23,29 @@ const attemptOf = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && 
 // The identity must be one this very grant registered, still current, not retired, not put out of service.
 async function identityOk(c: PoolClient, v: Verified, identity: unknown): Promise<string> {
   if (typeof identity !== "string" || identity.length > 100) return refuse("WORKER_NOT_ACCEPTED", 403);
-  const r = await c.query("SELECT capabilities FROM worker_heartbeats WHERE worker_id=$1 AND grant_id=$2 AND superseded_at IS NULL AND quarantined_at IS NULL", [identity, v.grantId]);
+  const r = await c.query("SELECT h.capabilities FROM worker_heartbeats h WHERE h.worker_id=$1 AND h.grant_id=$2 AND h.superseded_at IS NULL AND h.quarantined_at IS NULL AND NOT EXISTS (SELECT 1 FROM worker_heartbeats q WHERE q.base_id = h.base_id AND q.quarantined_at IS NOT NULL AND q.quarantine_released_at IS NULL)", [identity, v.grantId]);
   if (!r.rowCount) return refuse("WORKER_NOT_ACCEPTED", 403);
   return identity;
 }
 const asIdentity = (pool: Pool, v: Verified, identity: unknown) => withTenant(pool, v.tenantId, (c) => identityOk(c, v, identity));
+
+// The worker's credential was replaced (rotation without a restart). Its identity is bound to the credential it registered under, so the move is explicit and
+// checked: the identity must belong to the same worker as the new credential, still be in service, and be bound to a credential that was NOT revoked (a person who
+// revoked it meant it) and is OLDER than the new one (never back onto an older credential). Every move is recorded.
+export async function rolloverHttp(pool: Pool, v: Verified, identity: unknown): Promise<{ rolled: boolean }> {
+  if (typeof identity !== "string" || identity.length > 100 || !identity.startsWith(`${v.workerBaseId}#`)) return refuse("WORKER_NOT_ACCEPTED", 403);
+  return withTenant(pool, v.tenantId, async (c) => {
+    const h = (await c.query("SELECT h.grant_id FROM worker_heartbeats h WHERE h.worker_id=$1 AND h.base_id=$2 AND h.superseded_at IS NULL AND h.quarantined_at IS NULL FOR UPDATE", [identity, v.workerBaseId])).rows[0];
+    if (!h || h.grant_id === null) return refuse("WORKER_NOT_ACCEPTED", 403);
+    if (h.grant_id === v.grantId) return { rolled: false };                          // already on this credential: nothing to do, nothing to record
+    if ((await c.query("SELECT 1 FROM worker_heartbeats q WHERE q.base_id=$1 AND q.quarantined_at IS NOT NULL AND q.quarantine_released_at IS NULL", [v.workerBaseId])).rowCount) return refuse("WORKER_NOT_ACCEPTED", 403);
+    const ok = (await c.query("SELECT 1 FROM worker_token_grants o, worker_token_grants n WHERE o.id=$1 AND n.id=$2 AND o.worker_base_id = n.worker_base_id AND o.revoked_at IS NULL AND n.issued_at > o.issued_at", [h.grant_id, v.grantId])).rowCount;
+    if (!ok) return refuse("WORKER_NOT_ACCEPTED", 403);
+    await c.query("UPDATE worker_heartbeats SET grant_id=$2 WHERE worker_id=$1", [identity, v.grantId]);
+    await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,NULL,'worker_credential_rolled',NULL,$2)", [v.tenantId, JSON.stringify({ worker: identity, from: h.grant_id, to: v.grantId })]);
+    return { rolled: true };
+  });
+}
 
 export async function registerHttp(pool: Pool, v: Verified): Promise<{ identity: string }> {
   try { return { identity: await registerWorker(pool, v.tenantId, v.workerBaseId, undefined, v.grantId) }; }
@@ -50,7 +68,7 @@ export async function claimHttp(pool: Pool, v: Verified, identity: unknown, o: {
   const lease = Math.min(300, Math.max(10, Number.isInteger(o.leaseSeconds) ? (o.leaseSeconds as number) : 60));   // the server bounds it; a worker cannot ask for a long hold
   let got: Awaited<ReturnType<typeof claimNext>>;
   try { got = await claimNext(pool, v.tenantId, { workerId: identity as string, leaseSeconds: lease, kinds: caps.kinds, maxVramGb: caps.vram_gb, grantId: v.grantId }); }
-  catch (e) { if (e instanceof GrantNoLongerValid) return refuse("WORKER_NOT_ACCEPTED", 403); throw e; }          // revoked or expired between the check and the dispatch
+  catch (e) { if (e instanceof GrantNoLongerValid || e instanceof WorkerOutOfService) return refuse("WORKER_NOT_ACCEPTED", 403); throw e; }          // revoked or expired between the check and the dispatch
   if (!got) return { job: null };
   if ("refused" in got) return { job: null, note: got.id === "" ? "no capacity" : "a request was refused at dispatch" };
   return { job: { request_id: got.id, attempt: got.attempt, kind: got.kind, request_hash: got.hash, payload: got.payload, lease_seconds: lease } };
