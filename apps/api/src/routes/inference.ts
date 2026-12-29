@@ -1,3 +1,4 @@
+import { requireRights, inputsOfRequest } from "../media-rights";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
@@ -131,7 +132,7 @@ export function registerInference(app: FastifyInstance, ctx: Ctx, storage: Stora
   app.get("/v1/projects/:id/inference/:rid/artifact", async (req) => {
     const { id, rid } = req.params as { id: string; rid: string }; const { s, row } = await found(req, id, rid);
     if (row.status !== "succeeded") throw new Problem(409, "NOT_READY", "There is no result to collect yet", `This request is ${row.status}.`);
-    const key = (await withTenant(ctx.pool, s.tenantId, async (c) => (await c.query("SELECT output_key FROM inference_requests WHERE id=$1", [rid])).rows[0].output_key)) as string;
+    const key = (await withTenant(ctx.pool, s.tenantId, async (c) => { await requireRights(c, await inputsOfRequest(c, rid)); return (await c.query("SELECT output_key FROM inference_requests WHERE id=$1", [rid])).rows[0].output_key; })) as string;   // CM-DEC-RIGHTS-001: judged against what the result was made from
     return { url: await storage.signGet(key), expires_in: 300, mime: row.output_mime, sha256: row.output_sha256, synthetic: true };
   });
 }

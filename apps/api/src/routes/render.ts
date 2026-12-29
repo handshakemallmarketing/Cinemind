@@ -4,7 +4,8 @@ import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
-import { decisionTime, isCleared, INTERNAL } from "../rights";
+import { decisionTime } from "../rights";
+import { requireRights } from "../media-rights";
 import { validDecision } from "./production";
 import { evaluate, record } from "../policy";
 import { unverifiedAmong } from "../media-evidence";
@@ -25,17 +26,8 @@ const COLUMNS = "id, revision_no, edl_hash, profile, status, failure, renderer, 
 type Row = Record<string, unknown>;
 const shape = (r: Row, extra: Row = {}) => ({ ...r, output_bytes: r.output_bytes === null || r.output_bytes === undefined ? null : Number(r.output_bytes), ...extra });
 
-// Rights are judged again whenever a film is made, reused or shown, not only when it was first made. Without this, a film that already exists stays reachable after the
-// rights for a clip it uses were revoked or ran out. This is deliberately narrower than the export rule: a private preview of media that never had any rights recorded is
-// still allowed (the studio's long-standing rule for internal review), but media whose rights WERE recorded and are no longer in force holds the film back.
-const stillCleared = async (c: PoolClient, sources: { asset_version_id: string }[]) => {
-  const now = await decisionTime(c);
-  for (const src of sources) {
-    const recorded = (await c.query("SELECT 1 FROM rights_records WHERE asset_version_id=$1", [src.asset_version_id])).rowCount;
-    if (recorded && !(await isCleared(c, { kind: "asset_version", id: src.asset_version_id }, now, null, INTERNAL)))
-      throw new Problem(409, "RIGHTS_NOT_CLEARED", "Rights for a clip in this film are no longer cleared", "Add or renew the rights for the clip, then try again.");
-  }
-};
+// Rights are judged again whenever a film is made, reused or shown, not only when it was first made (CM-DEC-RIGHTS-001; the shared rule is in media-rights.ts).
+const stillCleared = (c: PoolClient, sources: { asset_version_id: string }[]) => requireRights(c, sources.map((x) => ({ kind: "asset_version" as const, id: x.asset_version_id })));
 const sourcesOfRender = async (c: PoolClient, rid: string) => ((await c.query("SELECT t.sources FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE r.id=$1", [rid])).rows[0]?.sources ?? []) as { asset_version_id: string }[];
 
 export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage) {

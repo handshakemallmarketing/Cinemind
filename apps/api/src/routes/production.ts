@@ -6,6 +6,7 @@ import { decisionTime } from "../rights";
 import { currentShotsUnapproved } from "../orchestrator";
 import { unclearedInput } from "../inference/gateway";
 import { isCleared, INTERNAL } from "../rights";
+import { rightsLapsed } from "../media-rights";
 import { verifyMedia } from "../media";
 import type { Storage } from "../storage";
 import { authorizeProject, requireSession, type Ctx } from "./projects";
@@ -193,7 +194,8 @@ export async function sourcesCleared(c: PoolClient, sources: { asset_version_id:
     const hasRights = (await c.query("SELECT 1 FROM rights_records WHERE asset_version_id=$1", [src.asset_version_id])).rowCount;
     if ((!imported || hasRights) && !(await isCleared(c, { kind: "asset_version", id: src.asset_version_id }, now, null, INTERNAL))) return false;
   }
-  return true;
+  // A clip made from other media is also held back when the rights for what it was made from were withdrawn (media-rights.ts).
+  return !(await rightsLapsed(c, sources.map((x) => ({ kind: "asset_version" as const, id: x.asset_version_id })), now));
 }
 
 export async function validDecision(c: PoolClient, project: string, kind: string, subjectId: string, hash: string, now: Date) {

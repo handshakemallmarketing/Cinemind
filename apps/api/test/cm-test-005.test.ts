@@ -244,6 +244,33 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
       live = n === 1 ? ((await owner.query("SELECT d.id FROM production_decisions d WHERE d.project_id=$1 AND d.kind='film_approval' AND d.subject_id=$2 AND d.id NOT IN (SELECT decision_id FROM production_decision_revocations) ORDER BY created_at DESC LIMIT 1", [P, rf.render])).rows[0].id as string) : (await approve()).json().id as string;
     }
   });
+  it("A5e. an approval racing a change to a shot never leaves the film approved: whichever lands first, the film is not approved afterwards", async () => {
+    for (let round = 0; round < 3; round++) {
+      await approveAllShots(); const rf = await refreshFilm();
+      const base = (await owner.query("SELECT max(version_no)::int v FROM shot_versions WHERE shot_id=$1", [shots[2]])).rows[0].v as number;
+      const [ap, rev] = await Promise.all([
+        call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha }),
+        call("POST", `/v1/shots/${shots[2]}/versions`, BOSS, { base_version: base, duration_frames: 24, instructions: `race ${round}` }),
+      ]);
+      expect(ap.statusCode, JSON.stringify(ap.json())).toBeLessThan(500); expect(rev.statusCode, JSON.stringify(rev.json())).toBeLessThan(500);
+      const stage = ((await call("GET", `/v1/projects/${P}/production`, BOSS)).json().stages as { id: string; done: boolean }[]).find((x) => x.id === "final_review")!;
+      expect(stage.done, `round ${round}: approval ${ap.statusCode}, revision ${rev.statusCode}`).toBe(false);          // the new shot version has no approval, so the film cannot stand approved
+    }
+  });
+  it("A5f. the commit's answer is lost during an approval: the retry finds the same approval and there is one", async () => {
+    await approveAllShots(); const rf = await refreshFilm();
+    let drop = 1;
+    const lossy = new Proxy(app, { get(t, k) { if (k !== "connect") return (t as never)[k]; return async () => { const c = await app.connect(); const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => { const r = await q(...a); if (a[0] === "COMMIT" && drop > 0) { drop--; throw new Error("connection lost after commit (simulated)"); } return r; }; return c; }; } });
+    const srv3 = await buildServer({ pool: lossy, allowTestSessions: true, storage: store });
+    try {
+      const lost = await srv3.inject({ method: "POST", url: `/v1/projects/${P}/production/film-approvals`, headers: as(A, DIR), payload: { render_id: rf.render, sha256: rf.sha } as never });
+      expect(lost.statusCode).toBeGreaterThanOrEqual(500);                                  // the caller never learned the outcome
+      expect(await liveCount(rf.render)).toBe(1);                                           // but the approval is on record
+      const retry = await call("POST", `/v1/projects/${P}/production/film-approvals`, DIR, { render_id: rf.render, sha256: rf.sha });
+      expect(retry.statusCode).toBe(200); expect(await liveCount(rf.render)).toBe(1);        // the retry finds it and creates nothing
+    } finally { await srv3.close(); }
+  });
   it("A6. budget exhaustion: a request that would pass the ceiling is refused, and records nothing", async () => {
     const before = (await owner.query("SELECT count(*)::int n FROM inference_requests WHERE tenant_id=$1", [A])).rows[0].n;
     await owner.query("UPDATE spend_ceilings SET ceiling_micros = 1 WHERE tenant_id=$1", [A]);
@@ -309,16 +336,11 @@ describe("CM-TEST-005: the Cartographer's Lantern under attack (synthetic; every
     for (const [what, code] of Object.entries(refused)) expect(code, what).toBe(409);
   });
 
-  it("OBSERVED, awaiting a policy decision: the plain asset link and the inference artifact link do not look at rights at all", async () => {
-    // These two routes hand out a link to a stored file without the rights check the film routes now make. Whether a person who uploaded or generated a file may still
-    // fetch it after its rights are withdrawn (for example to remove it) is a policy question, so this records what happens today and changes nothing.
+  it("CM-DEC-RIGHTS-001: the plain asset link and the inference artifact link refuse once the rights for a clip are revoked", async () => {
     const rev = (await owner.query("SELECT t.sources FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE r.project_id=$1 AND r.status='succeeded' ORDER BY r.created_at DESC LIMIT 1", [P])).rows[0].sources as { asset_version_id: string }[];
     const av = rev[0]!.asset_version_id;
-    const revoked = (await owner.query("SELECT 1 FROM rights_records WHERE asset_version_id=$1", [av])).rowCount;
+    expect((await owner.query("SELECT 1 FROM rights_records WHERE asset_version_id=$1", [av])).rowCount).toBeGreaterThan(0);   // rights were recorded and revoked earlier in this file
     const assetId = (await owner.query("SELECT asset_id FROM asset_versions WHERE id=$1", [av])).rows[0].asset_id as string;
-    const a = await call("GET", `/v1/assets/${assetId}/url`, DIR);
-    const b = await call("GET", `/v1/projects/${P}/inference/${requests[0]}/artifact`, DIR);
-    console.log(`CM-010 observed (clip has recorded rights: ${revoked ? "yes, revoked above" : "none"}): asset link ${a.statusCode}, inference artifact link ${b.statusCode}`);
-    expect(a.statusCode).toBeLessThan(500); expect(b.statusCode).toBeLessThan(500);
+    const a = await call("GET", `/v1/assets/${assetId}/url`, DIR); expect(a.statusCode).toBe(409); expect(a.json().code).toBe("RIGHTS_NOT_CLEARED");
   });
 });

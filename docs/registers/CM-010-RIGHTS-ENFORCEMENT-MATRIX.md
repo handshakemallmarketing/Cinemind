@@ -19,8 +19,11 @@ The export that exists today is a **private export of a synthetic film** and is 
 | Film link issued BEFORE the change | Remains valid until it expires (300 s) | same | same | same | **Remains valid until it expires. The stored file is not touched by revocation (TESTED that the object is still readable); a real signed address was NOT exercised** | no such state |
 | Film approval | Refused unless the clip is a simulation import with no records (then allowed) CODE-ONLY | Allowed for internal-review coverage | Allowed | Refused CODE-ONLY | **Refused 409 TESTED** | no such state |
 | Private export, and its download | Same rule as film approval | Same | Allowed | Refused CODE-ONLY | **Download refused 409 TESTED** (also CM-TEST-003 step 15) | no such state |
-| Asset link (`GET /v1/assets/:id/url`) | Allowed | Allowed | Allowed | **Allowed (no rights check) CODE-ONLY** | **Allowed, observed 200 TESTED as an observation** | no such state |
-| Inference artifact link (`.../inference/:rid/artifact`) | Allowed | Allowed | Allowed | Allowed | **Allowed, observed 200 (synthetic output)** | no such state |
+| Asset link (`GET /v1/assets/:id/url`) | Allowed TESTED | Allowed | Allowed TESTED | **Refused 409 TESTED** (expired record, `media-rights.test.ts`) | **Refused 409 TESTED** | no such state |
+| Inference artifact link (`.../inference/:rid/artifact`) | Allowed TESTED | Allowed | Allowed TESTED | Refused (same rule; revoked case TESTED) | **Refused 409 TESTED**, judged against the request's inputs | no such state |
+| A file made from other media (imported result, its artifact link, films and exports built on it) | Allowed | Allowed | Allowed | Refused when a recorded source lapsed CODE-ONLY | **Refused 409 TESTED** for the artifact link and the imported file's link; films and exports use the same function (CODE-ONLY for a derived clip inside a film) | no such state |
+| Several rights records for one subject | | | Revoking one leaves the media cleared while another still covers it TESTED; revoking all refuses TESTED | | | |
+| Historical metadata, provenance, approvals, receipts | Readable | Readable | Readable | Readable | **Readable; nothing is deleted TESTED** (verification record, rights record, request inputs) | |
 | Commercial or public release | NOT BUILT | NOT BUILT | NOT BUILT | NOT BUILT | NOT BUILT | NOT BUILT |
 | External publication integrations | NOT BUILT | | | | | |
 
@@ -31,8 +34,8 @@ The export that exists today is a **private export of a synthetic film** and is 
 - **Not preventable:** anything already downloaded or viewed. Revocation here stops future access; it cannot recall a copy.
 - If the owner wants immediate revocation, the options are: stream every film through the API (the `/film` route already does and is revocable immediately, but it is capped at 64 MiB), shorten the signed-address lifetime, or add a revocable delivery token in front of storage. Each has a cost; none was built.
 
-## Questions for the owner (nothing here was changed)
+## Decision CM-DEC-RIGHTS-001 (owner, 2026-12-29) and its implementation
 
-1. **Asset link and inference artifact link ignore rights.** After rights on a clip are revoked, `GET /v1/assets/:id/url` and the inference artifact link still hand out a signed address. Is that intended (for example, so a person can still fetch a file to remove it), or should they refuse like the film routes? This is a new rights rule, so I did not make it.
-2. **Unrecorded media in a private preview.** Today it is allowed and a simulation import with no records is also exempt for approval and export. The proposed table says private preview of unrecorded media is "conditionally permitted". Please say what the condition is (for example, a visible "rights not recorded" label on the film and a block on anything that leaves the company).
-3. **Commercial release is not built.** When it is, the proposed rule (unrecorded, pending, expired, revoked and disputed all denied) is stricter than the current internal-review cover and needs its own approved rights cover. A "disputed" state does not exist and would need a design.
+The owner decided that asset links, inference-artifact links, previews, streaming, cached reuse and exports must all refuse once applicable rights are revoked or expired, that media with unrecorded rights stays available for private development and is never treated as commercially cleared, and that revocation never deletes history. Implemented in `apps/api/src/media-rights.ts` (`rightsLapsed` / `requireRights`), which reuses `isCleared` and follows a file back through what it was made from; used by the film routes, `sourcesCleared` (film approval, export), the asset link and the artifact link. Evidence: `media-rights.test.ts` (10 tests; 7 were RED without the route changes), `cm-test-005.test.ts`.
+
+**Still open (not decided, nothing changed):** a "disputed" rights state does not exist; commercial or public release is not built, so no commercial-scope rule is enforced anywhere yet; the live behaviour of signed addresses (before and after expiry, CDN or cache behaviour) is untested and is a CM-011 live-storage test. Mitigations to evaluate there: authenticated streaming for rights-sensitive media, revocable delivery tokens, a shorter link lifetime (today 300 s).
