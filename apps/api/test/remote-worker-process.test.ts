@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import pg from "pg";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { freshDb } from "../../../packages/db/test/helpers";
@@ -28,6 +28,8 @@ const jobProcesses = () => String(spawnSync("pgrep", ["-f", "job-child.ts"], { e
 const sub = (o: Partial<Submission> = {}): Submission => ({ tenantId: A, principalId: USER, projectId: PA, kind: "text_to_video", role: "preview", checkpointId: video.id, manifestSha256: video.manifest, mode: "simulation", territory: "GH", use: "internal_testing", idempotencyKey: `rwp-${++n}-${randomBytes(4).toString("hex")}`, payload: { seconds: 1 }, ...o });
 const row = async (id: string) => (await owner.query("SELECT * FROM inference_requests WHERE id=$1", [id])).rows[0];
 const until = async (f: () => Promise<boolean> | boolean, ms = 30000, what = "condition") => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`timed out waiting for ${what}`); };
+// Linux: the process has a handler for signal 15 (SIGTERM) when bit 14 of SigCgt is set.
+const catchesTerm = (pid: number) => { try { const m = /SigCgt:\s*([0-9a-f]+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8")); return !!m && (BigInt("0x" + m[1]!) & 0x4000n) !== 0n; } catch { return false; } };
 const exited = (p: ChildProcess) => new Promise<{ code: number | null; signal: string | null }>((r) => { if (p.exitCode !== null || p.signalCode) return r({ code: p.exitCode, signal: p.signalCode }); p.once("exit", (code, signal) => r({ code, signal })); });
 const scopes: Scope[] = ["register", "heartbeat", "claim", "settle", "attest"];
 async function token(name: string, ttl = 600) { const t = await issueWorkerToken(app, keys, { tenantId: A, workerBaseId: name, scopes, ttlSeconds: ttl, issuedBy: "rwp" }); const f = join(root, `${name}.token`); writeFileSync(f, t.token, { mode: 0o600 }); return { ...t, file: f }; }
@@ -130,6 +132,7 @@ describe("CM-R49: stopping running work, as seven separate facts", () => {
   it("a cancelled request: the worker's job process, which ignores SIGTERM, is killed after the grace period; the worker reports it; the API records a REPORT, not proof", async () => {
     const id = (await submit(app, sub())).id as string; const w = await start("proc-cancel", { scenario: "stubborn" });
     await until(() => jobProcesses().length === 1, 40000, "the job process");
+    await until(() => jobProcesses().some(catchesTerm), 30000, "the job process to have set up its SIGTERM handler (before that a polite stop would simply end it)");
     await cancel(app, A, id);
     await until(() => jobProcesses().length === 0, 20000, "the job process to be gone");
     await until(async () => (await row(id)).termination_report !== null, 20000, "the termination report");
