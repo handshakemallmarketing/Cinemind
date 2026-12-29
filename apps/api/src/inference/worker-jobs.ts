@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import type { Storage } from "../storage";
 import { verifyMedia } from "../media";
-import { claimNext, settleClaim, renewLease, cancel, recoverLost, registerWorker, LeaseLost, GatewayRefused, type Kind } from "./gateway";
+import { claimNext, settleClaim, renewLease, cancelIn, recoverLost, registerWorker, LeaseLost, GatewayRefused, WorkerOutOfService, type Kind } from "./gateway";
 import type { Verified } from "./worker-auth";
 
 // CM-009: everything a worker may ask for over HTTP, decided here and nowhere else. The worker supplies only an identity it was given, a request
@@ -30,7 +30,8 @@ async function identityOk(c: PoolClient, v: Verified, identity: unknown): Promis
 const asIdentity = (pool: Pool, v: Verified, identity: unknown) => withTenant(pool, v.tenantId, (c) => identityOk(c, v, identity));
 
 export async function registerHttp(pool: Pool, v: Verified): Promise<{ identity: string }> {
-  return { identity: await registerWorker(pool, v.tenantId, v.workerBaseId, undefined, v.grantId) };
+  try { return { identity: await registerWorker(pool, v.tenantId, v.workerBaseId, undefined, v.grantId) }; }
+  catch (e) { if (e instanceof WorkerOutOfService) return refuse("WORKER_NOT_ACCEPTED", 403); throw e; }   // same answer as any other refused worker
 }
 
 export async function declareCapabilities(pool: Pool, v: Verified, identity: unknown, body: { vram_gb?: unknown; kinds?: unknown }): Promise<{ kinds: Kind[]; vram_gb: number }> {
@@ -70,11 +71,15 @@ export async function renewHttp(pool: Pool, v: Verified, identity: unknown, b: {
 // A worker may acknowledge a cancellation only if one was actually asked for. It cannot cancel work on its own say-so.
 export async function ackCancelHttp(pool: Pool, v: Verified, identity: unknown, b: { request_id?: unknown; attempt?: unknown; termination?: unknown }) {
   const id = uuid(b.request_id, "request_id"), attempt = attemptOf(b.attempt), who = await asIdentity(pool, v, identity);
-  const row = await withTenant(pool, v.tenantId, async (c) => { const h = await holding(c, who, id, attempt); if (h.status === "cancelled") return "already"; if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409); if (!h.cancel_asked) return refuse("NOT_REQUESTED", 409, "No cancellation was asked for."); return "ok"; });
-  if (row === "ok") {
-    await cancel(pool, v.tenantId, id);
-    await withTenant(pool, v.tenantId, async (c) => { await c.query("UPDATE inference_requests SET cancel_acked_at = clock_timestamp() WHERE id=$1", [id]); await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'cancel_acknowledged',NULL,$3)", [v.tenantId, id, JSON.stringify({ worker: who })]); });
-  }
+  // Acknowledging and cancelling are ONE step: the acknowledgement is written while the request is still running (a finished request accepts no further change),
+  // and the cancellation follows in the same transaction, so there is no moment when one has happened and the other has not.
+  await withTenant(pool, v.tenantId, async (c) => {
+    const h = await holding(c, who, id, attempt); if (h.status === "cancelled") return;
+    if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409); if (!h.cancel_asked) return refuse("NOT_REQUESTED", 409, "No cancellation was asked for.");
+    await c.query("UPDATE inference_requests SET cancel_acked_at = clock_timestamp() WHERE id=$1", [id]);
+    await cancelIn(c, v.tenantId, id);
+    await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'cancel_acknowledged',NULL,$3)", [v.tenantId, id, JSON.stringify({ worker: who })]);
+  });
   if (b.termination !== undefined) await reportTermination(pool, v, identity, { request_id: id, termination: b.termination });
   return { status: "cancelled" };
 }
@@ -160,7 +165,13 @@ export async function registerArtifact(pool: Pool, storage: Storage, v: Verified
   }
   await storage.remove(tmp).catch(() => undefined);
   await withTenant(pool, v.tenantId, async (c) => {
-    const r = await c.query("UPDATE worker_uploads SET state='accepted', declared_sha256=$2, accepted_key=$3, accepted_at=clock_timestamp(), seconds=$4 WHERE id=$1 AND state='issued'", [uploadId, sha, blobKey, seconds]);
+    // The checks at the top were true when they were made; checking the bytes took time. Ask again, in the transaction that records the acceptance, whether this
+    // worker still holds this attempt and nobody has asked for a stop, so a result for work that has been cancelled or handed on is never recorded as accepted.
+    const h = await holding(c, who, id, attempt);
+    if (!h.owned || h.status !== "running") return refuse("LEASE_LOST", 409);
+    if (h.halted) return refuse("INFERENCE_SUSPENDED", 409);
+    if (h.cancel_asked) return refuse("CANCEL_REQUESTED", 409);
+    const r = await c.query("UPDATE worker_uploads SET state='accepted', declared_sha256=$2, accepted_key=$3, accepted_at=clock_timestamp(), seconds=$4 WHERE id=$1 AND state='issued' AND expires_at > clock_timestamp()", [uploadId, sha, blobKey, seconds]);
     if (!r.rowCount) return refuse("UPLOAD_CLOSED", 409);                                // closed by a stop or a sweep while we were checking
     await c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'artifact_accepted',NULL,$3)", [v.tenantId, id, JSON.stringify({ upload: uploadId, worker: who, attempt, sha256: sha, bytes: Number(up.bytes), mime: up.mime })]);
   });
@@ -215,14 +226,20 @@ export async function deregisterHttp(pool: Pool, v: Verified, identity: unknown)
 }
 
 // Housekeeping: uploads that were authorized and never finished are closed and their temporary objects removed. Nothing accepted is touched.
+// "Closed" and "object removed" are two facts, and the second is recorded only when it is true: an upload is retried on every sweep until its removal has
+// succeeded (the receipt 'upload_abandoned' is that record). A storage outage therefore delays cleanup; it cannot make it forgotten.
 export async function sweepUploads(pool: Pool, storage: Storage, tenantId: string, o: { all?: boolean } = {}): Promise<number> {
-  const rows = await withTenant(pool, tenantId, async (c) => (await c.query(
-    "UPDATE worker_uploads SET state='abandoned' WHERE state='issued' AND ($1::boolean OR expires_at <= clock_timestamp() OR request_id IN (SELECT id FROM inference_requests WHERE status <> 'running')) RETURNING id, request_id", [o.all === true])).rows);
-  for (const r of rows) {
-    await storage.remove(`tenant/${tenantId}/${r.id}`).catch(() => undefined);
+  await withTenant(pool, tenantId, (c) => c.query(
+    "UPDATE worker_uploads SET state='abandoned' WHERE state='issued' AND ($1::boolean OR expires_at <= clock_timestamp() OR request_id IN (SELECT id FROM inference_requests WHERE status <> 'running'))", [o.all === true]));
+  const todo = await withTenant(pool, tenantId, async (c) => (await c.query(
+    `SELECT u.id, u.request_id FROM worker_uploads u WHERE u.state IN ('abandoned','rejected') AND NOT EXISTS (SELECT 1 FROM inference_receipts r WHERE r.request_id = u.request_id AND r.event = 'upload_abandoned' AND r.detail->>'upload' = u.id::text) ORDER BY u.issued_at LIMIT 200`)).rows);
+  let done = 0;
+  for (const r of todo) {
+    try { await storage.remove(`tenant/${tenantId}/${r.id}`); } catch { continue; }                                             // left for the next sweep
     await withTenant(pool, tenantId, (c) => c.query("INSERT INTO inference_receipts(tenant_id, request_id, event, code, detail) VALUES ($1,$2,'upload_abandoned',NULL,$3)", [tenantId, r.request_id, JSON.stringify({ upload: r.id })]));
+    done++;
   }
-  return rows.length;
+  return done;
 }
 
 // The stop, kept as seven separate facts. They are never merged: a request can have the first and nothing else, and the last is never claimed here.
@@ -231,7 +248,9 @@ export async function stopReport(pool: Pool, tenantId: string, requestId: string
     const r = (await c.query("SELECT status, cancel_requested_at, cancel_acked_at, cancel_worker_id, termination_report, termination_reported_at, exposure_open, settled_micros, estimate_micros FROM inference_requests WHERE id=$1", [requestId])).rows[0];
     if (!r) return null;
     const q = r.cancel_worker_id ? (await c.query("SELECT quarantined_at FROM worker_heartbeats WHERE worker_id=$1", [r.cancel_worker_id])).rows[0] : undefined;
-    const evidence = (await c.query("SELECT count(*)::int n FROM termination_evidence WHERE request_id=$1", [requestId])).rows[0].n as number;   // a person or a provider, recorded through confirm_termination()
+    // Only a person or a provider counts (confirm_termination()), and only for the attempt that is being stopped: the automatic fence on an earlier, lost attempt of
+  // synthetic work says nothing about the process of a later attempt, and it is not a person's or a provider's word at all.
+    const evidence = (await c.query("SELECT count(*)::int n FROM termination_evidence e WHERE e.request_id=$1 AND e.kind <> 'synthetic_fenced' AND e.attempt = (SELECT attempts FROM inference_requests WHERE id=$1)", [requestId])).rows[0].n as number;
     const late = (await c.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='late_result_rejected'", [requestId])).rows[0].n as number;
     const asked = r.cancel_requested_at !== null || r.status === "cancelled";
     return {

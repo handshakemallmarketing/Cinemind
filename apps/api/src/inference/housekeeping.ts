@@ -2,12 +2,13 @@ import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import type { Storage } from "../storage";
-import { escalateCancellations } from "./gateway";
+import { escalateCancellations, recoverLost } from "./gateway";
 import { sweepUploads } from "./worker-jobs";
 
 // CM-009A: the two jobs that keep the worker door honest, run by the application itself and not by anything new on Railway or Cloudflare.
 //   sweep_uploads            closes uploads that were authorized and never finished, and removes their temporary objects
-//   escalate_cancellations   a stop nobody acknowledged: cancel it, keep its money counted, put the worker out of service
+//   escalate_cancellations   a stop nobody acknowledged: cancel it, keep its money counted, put the worker out of service; and work whose worker was lost
+//                            (lease over, or the worker gone) is recovered here too, so a replacement can take it without anyone calling anything by hand
 // Every API process runs this supervisor; the database decides which one works. A job holds a short lease that its holder keeps extending; a holder that
 // dies simply stops extending it and another process takes over, and that is written down. Nothing here talks to a person: a job that keeps failing or has
 // not succeeded in too long shows up as an alert on the health answer and in the log, which is as far as it can go without a new service.
@@ -79,7 +80,7 @@ export class Housekeeping {
         if (this.stopping) break;
         if (!(await this.extend(job))) { lost = true; break; }                   // someone else holds it now: stop, do not do the same work twice
         const index = visited++;
-        try { handled += await this.withTimeout((async () => { await this.o.beforeCompany?.(job, index); return this.one(job, tid); })(), this.o.perCompanyMs ?? 30_000); }
+        try { handled += await this.guarded(tid, job, index); }
         catch (e) { failed++; firstError ||= clean(e); }                           // one company's trouble never stops the others
       }
     } catch (e) { failed++; firstError ||= clean(e); }
@@ -100,13 +101,45 @@ export class Housekeeping {
     return { job, ran: true, outcome };
   }
 
-  private one(job: JobName, tenantId: string): Promise<number> {
-    if (job === "sweep_uploads") { if (!this.storage) throw new Error("no storage to sweep"); return sweepUploads(this.pool, this.storage, tenantId); }
-    return escalateCancellations(this.pool, tenantId, this.o.graceSeconds ?? 60).then((r) => r.cancelled);
+  // One company's work runs through a pool that is limited to this run: its database statements and lock waits time out at the company limit, and once the limit has
+  // passed it can start nothing new. A company stuck behind a lock therefore gives its connection back and cannot resume later; the others carry on.
+  private async guarded<T>(tenantId: string, job: JobName, index: number): Promise<number> {
+    const ms = this.o.perCompanyMs ?? 30_000; const g = limitedPool(this.pool, ms);
+    let t: NodeJS.Timeout;
+    try {
+      return await Promise.race([
+        (async () => { await this.o.beforeCompany?.(job, index); return this.one(job, tenantId, g.pool); })(),
+        new Promise<number>((_, rej) => { t = setTimeout(() => { g.close(); rej(new Error("took too long")); }, ms); }),
+      ]);
+    } finally { clearTimeout(t!); g.close(); }
   }
-  private withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-    let t: NodeJS.Timeout; return Promise.race([p, new Promise<T>((_, rej) => { t = setTimeout(() => rej(new Error("took too long")), ms); })]).finally(() => clearTimeout(t));
+  private async one(job: JobName, tenantId: string, pool: Pool): Promise<number> {
+    if (job === "sweep_uploads") { if (!this.storage) throw new Error("no storage to sweep"); return sweepUploads(pool, this.storage, tenantId); }
+    const recovered = await recoverLost(pool, tenantId);
+    return recovered + (await escalateCancellations(pool, tenantId, this.o.graceSeconds ?? 60)).cancelled;
   }
+}
+
+// A view of the pool for ONE run. Every connection it hands out has statement and lock timeouts set to the run's limit (and cleared again before it goes back to the
+// pool), and after close() it hands out nothing. It cannot stop a storage call already under way; it does stop everything that touches the database.
+export function limitedPool(pool: Pool, ms: number): { pool: Pool; close: () => void } {
+  let closed = false;
+  const refuse = () => new Error("this run has ended and may not start anything new");
+  const wrapped = {
+    async connect() {
+      if (closed) throw refuse();
+      const c = await pool.connect();
+      try { await c.query("SELECT set_config('statement_timeout', $1, false), set_config('lock_timeout', $1, false)", [String(Math.max(1, Math.floor(ms)))]); } catch (e) { c.release(true); throw e; }
+      const release = c.release.bind(c);
+      (c as { release: (err?: boolean | Error) => void }).release = (err?: boolean | Error) => {
+        c.query("RESET statement_timeout; RESET lock_timeout").then(() => release(err), () => release(true));
+      };
+      if (closed) { c.release(true); throw refuse(); }
+      return c;
+    },
+    async query(...a: unknown[]) { if (closed) throw refuse(); return (pool.query as (...x: unknown[]) => unknown)(...a); },
+  };
+  return { pool: wrapped as unknown as Pool, close: () => { closed = true; } };
 }
 
 export type JobStatus = { job: JobName; interval_seconds: number; last_success_at: Date | null; last_failure_at: Date | null; seconds_since_success: number | null; consecutive_failures: number; last_duration_ms: number | null; last_error: string | null; running: boolean; overdue: boolean; alert: boolean };

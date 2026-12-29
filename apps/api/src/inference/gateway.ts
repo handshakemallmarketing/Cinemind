@@ -119,18 +119,20 @@ async function accept(pool: Pool, s: Submission): Promise<Accepted> {
 }
 
 export async function cancel(pool: Pool, tenantId: string, id: string, projectId?: string): Promise<string> {
-  return withTenant(pool, tenantId, async (c) => {
-    const r = await c.query("SELECT status FROM inference_requests WHERE id=$1 AND ($2::uuid IS NULL OR project_id=$2) FOR UPDATE", [id, projectId ?? null]);
-    if (!r.rowCount) throw new GatewayRefused("BAD_REQUEST", "No such request.");
-    if (["succeeded", "failed", "cancelled", "timed_out"].includes(r.rows[0].status)) return r.rows[0].status;
-    // A request that a worker was running may already have cost something the provider has not reported, so its estimate stays counted
-    // (open exposure) until reconcileExposure() settles it. A request that never started cost nothing.
-    const wasRunning = r.rows[0].status === "running";
-    await c.query("UPDATE inference_requests SET status='cancelled', cancel_worker_id=coalesce(lease_owner, cancel_worker_id), lease_owner=NULL, lease_expires_at=NULL, exposure_open=$2 WHERE id=$1", [id, wasRunning]);
-    await c.query("SELECT release_gpu($1)", [id]);
-    await receipt(c, tenantId, id, "cancelled", "CANCELLED", wasRunning ? { exposure_open: true } : {});
-    return "cancelled";
-  });
+  return withTenant(pool, tenantId, (c) => cancelIn(c, tenantId, id, projectId));
+}
+// The same cancellation, inside a transaction the caller already holds, so it can be made one step with something else (a worker's acknowledgement).
+export async function cancelIn(c: PoolClient, tenantId: string, id: string, projectId?: string): Promise<string> {
+  const r = await c.query("SELECT status FROM inference_requests WHERE id=$1 AND ($2::uuid IS NULL OR project_id=$2) FOR UPDATE", [id, projectId ?? null]);
+  if (!r.rowCount) throw new GatewayRefused("BAD_REQUEST", "No such request.");
+  if (["succeeded", "failed", "cancelled", "timed_out"].includes(r.rows[0].status)) return r.rows[0].status;
+  // A request that a worker was running may already have cost something the provider has not reported, so its estimate stays counted
+  // (open exposure) until reconcileExposure() settles it. A request that never started cost nothing.
+  const wasRunning = r.rows[0].status === "running";
+  await c.query("UPDATE inference_requests SET status='cancelled', cancel_worker_id=coalesce(lease_owner, cancel_worker_id), lease_owner=NULL, lease_expires_at=NULL, exposure_open=$2 WHERE id=$1", [id, wasRunning]);
+  await c.query("SELECT release_gpu($1)", [id]);
+  await receipt(c, tenantId, id, "cancelled", "CANCELLED", wasRunning ? { exposure_open: true } : {});
+  return "cancelled";
 }
 
 export async function progressOf(pool: Pool, tenantId: string, id: string, projectId?: string) {
@@ -140,9 +142,13 @@ export async function progressOf(pool: Pool, tenantId: string, id: string, proje
 // A worker that died leaves a leased request behind. Once its lease has lapsed the request goes back in the queue, up to five tries.
 // Every start of a worker is a new identity, "<name>#<incarnation>". Starting one supersedes earlier incarnations of the same name: they can no
 // longer pulse, and their lease-owner string differs, so they cannot take, refresh or finish work under the new process's name.
+export class WorkerOutOfService extends Error { constructor() { super("This worker was put out of service."); } }
 export async function registerWorker(pool: Pool, tenantId: string, name: string, pid?: number, grantId?: string): Promise<string> {
   const identity = `${name}#${randomUUID().slice(0, 8)}`;
   await withTenant(pool, tenantId, async (c) => {
+    // Putting a worker out of service has to outlive the process: a fresh start with the same credential, or a new credential under the same name, is the same
+    // untrusted machine. Only a person lifting it (not built yet) may let that name or that grant register again.
+    if (grantId !== undefined && (await c.query("SELECT 1 FROM worker_heartbeats WHERE quarantined_at IS NOT NULL AND (grant_id=$1 OR base_id=$2) LIMIT 1", [grantId, name])).rowCount) throw new WorkerOutOfService();
     await c.query("INSERT INTO worker_heartbeats(tenant_id, worker_id, base_id, pid, grant_id) VALUES ($1,$2,$3,$4,$5)", [tenantId, identity, name, pid ?? null, grantId ?? null]);
     await c.query("UPDATE worker_heartbeats SET superseded_at = clock_timestamp() WHERE base_id = $1 AND worker_id <> $2 AND superseded_at IS NULL", [name, identity]);
   });
@@ -231,12 +237,14 @@ export type SettleExtra = { code?: string; message?: string; sha?: string; bytes
 export async function settleClaim(pool: Pool, tenantId: string, workerId: string, taken: { id: string; attempt: number }, status: string, extra: SettleExtra): Promise<string | false> {
   return withTenant(pool, tenantId, async (c) => {
     if (status === "succeeded") {
+      // Lock the row first: a stop that is part-way through committing is waited for, so the answer below is the one after it, never the one before.
+      await c.query("SELECT 1 FROM inference_requests WHERE id=$1 FOR UPDATE", [taken.id]);
       const stop = (await c.query("SELECT (EXISTS (SELECT 1 FROM inference_halts)) AS halted, cancel_requested_at IS NOT NULL AS cancel_asked FROM inference_requests WHERE id=$1", [taken.id])).rows[0];
       if (stop?.halted || stop?.cancel_asked) return false;           // a late result after a stop or a cancel request is rejected, never accepted
       const gone = await unclearedInput(c, taken.id);
       if (gone) { status = "failed"; extra = { code: "RIGHTS_NOT_CLEARED", message: "Rights for an input were withdrawn while the work ran; the result was discarded." }; }
     }
-    const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, output_key=$9, output_mime=$10, output_seconds=$11, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp() AND holds_gpu(id)",
+    const r = await c.query("UPDATE inference_requests SET status=$2, progress=CASE WHEN $2='succeeded' THEN 100 ELSE progress END, error_code=$3, error_message=$4, output_sha256=$5, output_bytes=$6, output_key=$9, output_mime=$10, output_seconds=$11, lease_owner=NULL, lease_expires_at=NULL WHERE id=$1 AND status='running' AND lease_owner=$7 AND attempts=$8 AND lease_expires_at > clock_timestamp() AND holds_gpu(id) AND ($2 <> 'succeeded' OR (cancel_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM inference_halts)))",
       [taken.id, status, extra.code ?? null, extra.message ?? null, extra.sha ?? null, extra.bytes ?? null, workerId, taken.attempt, extra.key ?? null, extra.mime ?? null, extra.seconds ?? null]);
     if (r.rowCount) await receipt(c, tenantId, taken.id, status, extra.code ?? null, extra.sha ? { sha256: extra.sha, bytes: extra.bytes, simulated: true } : {});
     if (r.rowCount) await c.query("SELECT release_gpu($1)", [taken.id]);

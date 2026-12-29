@@ -108,7 +108,8 @@ export function createEgressProxy(o: ProxyOptions): Proxy {
       let addrs: string[]; try { addrs = await resolve(host); } catch { return refuse(c, "resolve_failed", { host }); }
       if (!addrs.length) return refuse(c, "resolve_failed", { host });
       const bad = addrs.find((a) => !addressOk(a)); if (bad) return refuse(c, "address_not_public", { host });            // ANY bad answer refuses: a name that also points inside is a rebinding attempt
-      const to = dial(addrs[0]!, dport); to.setTimeout(L.connectTimeoutMs, () => { if (to.connecting) to.destroy(); }); to.on("error", () => c.destroy());
+      if (c.destroyed) return;                                                                                       // the worker hung up while the name was being looked up: dial nothing for a client that is gone
+      const to = dial(addrs[0]!, dport); live.add(to); to.once("close", () => live.delete(to)); to.setTimeout(L.connectTimeoutMs, () => { if (to.connecting) to.destroy(); }); to.on("error", () => c.destroy());
       to.once("connect", () => { to.setTimeout(L.idleTimeoutMs, () => { to.destroy(); c.destroy(); }); c.setTimeout(L.idleTimeoutMs, () => { to.destroy(); c.destroy(); }); to.write(buf); stats.accepted++; log({ event: "egress_allowed", host }); c.pipe(to); to.pipe(c); c.resume(); });
       c.once("close", () => to.destroy()); to.once("close", () => c.destroy());
     });

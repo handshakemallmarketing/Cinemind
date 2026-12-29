@@ -10,7 +10,10 @@ export type JobSpec = { requestId: string; requestHash: string; kind: string; pa
 export type Outcome<S> = { done: { path: string; mime: string } } | { failed: { code: string; message: string } } | { stopped: S; termination: Termination };
 export const childEnv = (): Record<string, string> => { const e: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin" }; for (const k of ["HOME", "TMPDIR", "CM_TEST_SCENARIOS"]) if (process.env[k]) e[k] = process.env[k]!; return e; };
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// The job's process group, not only the process we started: a job can leave helpers behind (the synthetic provider runs ffmpeg), and a stop that only counted the
+// first process would report "stopped" while one of them kept running. kill(-pid, 0) says whether any member of the group is still there.
+const groupAlive = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
+const groupGone = async (pid: number, ms: number) => { const end = Date.now() + Math.max(0, ms); while (groupAlive(pid)) { if (Date.now() >= end) return false; await new Promise((r) => setTimeout(r, 25)); } return true; };
 export async function runInChild<S>(job: JobSpec, o: { poll: () => Promise<S | null>; pollMs?: number; termGraceMs?: number; killGraceMs?: number; onLine?: (l: string) => void; childFile?: string }): Promise<Outcome<S>> {
   const file = o.childFile ?? fileURLToPath(new URL("./job-child.ts", import.meta.url));
   const child = spawn(process.execPath, file.endsWith(".ts") ? ["--import", "tsx", file] : [file], { detached: true, stdio: ["pipe", "pipe", "pipe"], env: childEnv() });
@@ -27,10 +30,12 @@ export async function runInChild<S>(job: JobSpec, o: { poll: () => Promise<S | n
     while (!exited) {
       const stop = await Promise.race([o.poll(), exitP.then(() => null)]);
       if (stop !== null && !exited) {
+        const t0 = Date.now(), term = o.termGraceMs ?? 3000;
         groupKill("SIGTERM");
-        if (await waitExit(o.termGraceMs ?? 3000)) return { stopped: stop, termination: "exited_after_request" };
+        // Polite stop: the first process AND everything it started must be gone inside the grace period. Anything left is killed, and that is what is reported.
+        if ((await waitExit(term)) && (await groupGone(pid, term - (Date.now() - t0)))) return { stopped: stop, termination: "exited_after_request" };
         groupKill("SIGKILL");
-        if (await waitExit(o.killGraceMs ?? 3000) && !alive(pid)) return { stopped: stop, termination: "killed_after_grace" };
+        if ((await waitExit(o.killGraceMs ?? 3000)) && (await groupGone(pid, o.killGraceMs ?? 3000))) return { stopped: stop, termination: "killed_after_grace" };
         return { stopped: stop, termination: "could_not_stop" };
       }
       if (exited) break;
@@ -38,6 +43,7 @@ export async function runInChild<S>(job: JobSpec, o: { poll: () => Promise<S | n
     }
   } finally { if (!exited) groupKill("SIGKILL"); }
   await exitP;
+  if (groupAlive(pid)) { groupKill("SIGKILL"); await groupGone(pid, 3000); }                 // a job that ended on its own does not leave helpers running either
   if (result) return { done: result };
   if (failed) return { failed };
   return { failed: { code: "WORKER_ERROR", message: `The job process ended without a result (exit ${code}).` } };

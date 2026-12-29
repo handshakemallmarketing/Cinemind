@@ -9,7 +9,8 @@ import { freshDb } from "../../../packages/db/test/helpers";
 import { reviewers, syntheticCheckpoint, type Fixture } from "../../../packages/db/test/registry-fixture";
 import { FsStorage } from "../src/storage";
 import { buildServer } from "../src/server";
-import { submit, cancel, suspendInference, resumeInference, escalateCancellations, recoverLost, type Submission } from "../src/inference/gateway";
+import { submit, cancel, suspendInference, resumeInference, escalateCancellations, type Submission } from "../src/inference/gateway";
+import { Housekeeping } from "../src/inference/housekeeping";
 import { issueWorkerToken, keysFrom, type Scope } from "../src/inference/worker-auth";
 import { loadWorkerConfig, ConfigRefused } from "../src/inference/remote-worker-config";
 import { childEnv } from "../src/inference/supervised-run";
@@ -121,7 +122,10 @@ describe("CM-R44: the executable does real work and shuts down properly", () => 
     await until(async () => (await row(id)).status === "running", 40000, "the job to be claimed"); await until(() => jobProcesses().length === 1, 20000, "the job process");
     process.kill(-w1.pid!, "SIGKILL"); await exited(w1);                                           // the whole group, as a lost machine would; the job process was in its own group
     await until(() => jobProcesses().length === 0, 15000, "the orphaned job process to follow its worker out");
-    await owner.query("UPDATE inference_requests SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1", [id]); await recoverLost(app, A);
+    await owner.query("UPDATE inference_requests SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1", [id]);
+    // Nobody calls recovery by hand: the application's own background job does it (review round 1, finding 9, found that this test used to).
+    const hk = new Housekeeping(app, undefined, { holder: "rwp-recovery" }); await hk.prepare(); await owner.query("UPDATE housekeeping_jobs SET next_run_at = clock_timestamp() - interval '1 second' WHERE job='escalate_cancellations'");
+    expect((await hk.runJob("escalate_cancellations")).outcome).toBe("ok"); expect((await row(id)).status).toBe("queued");
     const w2 = await start("proc-heir"); await until(async () => (await row(id)).status === "succeeded", 40000, "the replacement to finish");
     expect((await row(id)).attempts).toBe(2);
     expect((await owner.query("SELECT count(*)::int n FROM inference_receipts WHERE request_id=$1 AND event='succeeded'", [id])).rows[0].n).toBe(1);

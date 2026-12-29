@@ -106,5 +106,23 @@ d("CM-R46: ClientHello parsing is strict", () => {
     const lie = Buffer.from(seen); lie.writeUInt16BE(0xffff, 3); expect(() => parseClientHello(lie)).toThrow();
   });
 });
+d("CM-009A review round 1 [finding 7]: a worker that hangs up while its name is being looked up costs the proxy nothing", () => {
+  it("no upstream connection is opened for a client that has already gone, and the open count and sockets return to zero", async () => {
+    const hello = await new Promise<Buffer>((res) => { const s = createServerCapture(res); s.listen(0, "127.0.0.1", () => { const t = tlsConnect({ host: "127.0.0.1", port: (s.address() as AddressInfo).port, servername: "control.test", rejectUnauthorized: false }); t.on("error", () => undefined); }); });
+    const waiting: Array<() => void> = [];
+    const { p, port } = await mk({ limits: { maxConnections: 1 }, resolve: () => new Promise<string[]>((r) => { waiting.push(() => r(["127.0.0.1"])); }) });
+    const before = connectsToUpstream.length;
+    for (let i = 0; i < 3; i++) {                                                                  // three workers in a row: each sends an allowed hello and resets before the lookup returns
+      const c = connect({ host: "127.0.0.1", port }); c.on("error", () => undefined); await new Promise<void>((r) => c.once("connect", () => r()));
+      c.write(hello); await new Promise((r) => setTimeout(r, 80)); c.destroy(); await new Promise((r) => setTimeout(r, 80));
+    }
+    expect(p.stats.open).toBe(0);
+    for (const release of waiting) release();                                                      // the lookups now return
+    await new Promise((r) => setTimeout(r, 300));
+    expect(connectsToUpstream.length).toBe(before);                                                // nothing was dialled for clients that were gone
+    expect(p.stats.accepted).toBe(0);
+  });
+});
+
 import { createServer as netServer } from "node:net";
 function createServerCapture(res: (b: Buffer) => void) { return netServer((c) => { c.once("data", (b) => { res(b); c.destroy(); }); c.on("error", () => undefined); }); }
