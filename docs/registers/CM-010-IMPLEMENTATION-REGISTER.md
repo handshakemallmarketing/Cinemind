@@ -47,3 +47,8 @@ Railway staging and certification environments were not inspected in this pass; 
 ## Update after Codex round 5 on `109b0bb`
 
 Codex returned five more findings (2 P1, 3 P2), all fixed with reproducing tests (see `CM-009A-REVIEW-FINDINGS.md`, round 5). Mutation manifest: 84 controls, all GUARDED in one complete run. Full suite 1064 passed, 6 skipped; Playwright 118 passed, 1 skipped (run before the last two test edits; the edits touched unit tests only). The sustained pattern (five rounds, each finding new defects) is itself evidence that the status stays RED and that the CM-R61 invariant matrix is needed before more patching. Open from the reviewers: a claim-blocked-in-resource-lock concurrency test (CM-R55).
+
+## Corrections and blockers recorded 2026-12-29 16:05 UTC
+
+- **Missed CI failure.** Both CI runs **failed** on `e4b232d` (a documentation-only commit; runs 52538361128 and 52538374626). The failing test was "a real worker and a real database outage > keeps running through a hard database kill..." (timed out waiting for the worker to notice; ECONNRESET). I did not check CI on that commit and said nothing about it until now. The same test passed on `109b0bb` and `405398c`, so it is **intermittent**. It has not been investigated or fixed; it is an open defect in either the test or the worker's outage handling. Do not read the later green runs as proof it is gone.
+- **Codex has reached its usage limit.** The review of `405398c` failed with "You have reached your Codex usage limits for code reviews". No review or security review exists for `405398c`. Continuing requires the owner to add Codex credits or upgrade (an expenditure I have not made and cannot authorize) or to supply another reviewer. Recorded as a genuine external blocker.

@@ -17,3 +17,5 @@ Developer-reported remediation is not reviewer acceptance. Every reviewer dispos
 - Qualified independent human security reviewer: not engaged; engaging one needs the owner's approval.
 - PR #4 threads (34) are tracked in `CM-009A-PR4-THREAD-REGISTER.md` and `CM-PR4-REVIEW-DISPOSITION.md`; the CM-010 thread-by-thread table (review ID, SHA, severity, reproduction, commit, test, state, disposition) has **not** been rebuilt for the 29 PR #8 threads in this pass.
 - Dependency note: foundation fixes made only in PR #8 mean PR #4 must not be released alone. Nothing is merged and no history was rewritten.
+
+| 6 | `405398c` | Codex code review and security review | none: the reviewer reported its usage limit reached | n/a | BLOCKED (external) |
