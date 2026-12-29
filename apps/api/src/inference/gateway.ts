@@ -230,6 +230,9 @@ export async function claimNext(pool: Pool, tenantId: string, o: { workerId: str
         const claim = await c.query("UPDATE inference_requests SET status='running', lease_owner=$2, lease_expires_at=now() + make_interval(secs => $3) WHERE id=$1 RETURNING attempts", [row.id, o.workerId, lease]);
         // Capacity comes from the fleet, not from the caller. With none free the request simply stays queued for a later pass.
         const node = (await c.query("SELECT reserve_gpu($1,$2) AS node", [row.id, row.min_vram_gb ?? 0])).rows[0].node as string;
+        // reserve_gpu waits on the fleet lock, and that wait can be long. The credential was checked before it, so it is checked again now that the lock is held: a
+        // credential that expired or was revoked during the wait must not hand over work. Throwing rolls the whole dispatch back (nothing reserved, started or counted).
+        if (o.grantId !== undefined && !(await c.query("SELECT 1 FROM worker_token_grants WHERE id=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE", [o.grantId])).rowCount) throw new GrantNoLongerValid();
         await receipt(c, tenantId, row.id, "started", null, { worker: o.workerId, attempt: claim.rows[0].attempts, node });
         return { id: row.id, attempt: Number(claim.rows[0].attempts), hash: row.request_hash as string, kind: row.kind as Kind, payload: row.payload as Record<string, unknown> };
       } catch (e) {
