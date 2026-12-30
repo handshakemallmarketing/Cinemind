@@ -76,7 +76,7 @@ Documentation required by R6-B (transaction boundaries, lock ordering, isolation
 
 ## 6. Mutation controls
 
-Original CM-009 list: last run before this stretch, **not re-run on the current head**: **IVP**. The 14 new `c10-*` controls: ran, **14/14 guarded**, source restored (commit `a4884b8`). Route-grid control (G-5): not yet added. **The full list on the exact frozen head is required and not done.**
+Original CM-009 list: last run before this stretch, **not re-run on the current head**: **IVP**. The 14 new `c10-*` controls: ran, **14/14 guarded**, source restored (commit `a4884b8`). Route-grid control `c10-route-grid-project-role-check`: ran, guarded (G-5 closed). **The full list on the exact frozen head is required and not done.**
 
 ## 7. Other recorded items
 
@@ -88,7 +88,7 @@ Original CM-009 list: last run before this stretch, **not re-run on the current 
 | Real Auth0 sign-in | **HVR** (H9) |
 | Commercial release of rights | **NI / DEF** (not built) |
 | Secret scanning, branch protection on `main` | recorded governance gap, unchanged (no repository settings touched) |
-| Skipped tests | 6 locally, all `r2-live` (no R2 credentials). The earlier PG18 run reported 10 skipped; **I have not itemized the 4 additional skips and do not know their cause**: open item, must be reconciled before the final candidate |
+| Skipped tests | 6 locally, all `r2-live` (no R2 credentials). The six capability-gated files (worker-recovery, isolation-report-process, egress-proxy-kernel, host-firewall, egress-proxy, restart-recovery) skip when root, a network namespace or PostgreSQL binaries are missing; run on PG18 with the PGDG 18.7 tools as root they ran **37 tests, 0 skipped** (measured 2026-12-29). The earlier 10-skipped PG18 figure came from a run before those tools were installed and was not itemized at the time; the final full run states the count |
 | Spend | none |
 
 ## 8. Why "ENGINEERING COMPLETE" is not declared
@@ -96,7 +96,7 @@ Original CM-009 list: last run before this stretch, **not re-run on the current 
 1. The ≥30 consecutive resilience iterations have not been run on a frozen candidate (15 clean, partial).
 2. The full mutation suite has not been run on the exact head.
 3. The frozen-candidate full unit, integration and browser suites and exact-head push **and** pull-request CI have not been run as one set on one SHA after the last change.
-4. Open items: shot-binding test (§3), G-1, G-4, route-grid mutation control.
+4. Open items: shot-binding test (§3), G-1, G-4.
 5. Lock-ordering document not independently read.
 
 None of these needs authorization. They are the remaining engineering work.
