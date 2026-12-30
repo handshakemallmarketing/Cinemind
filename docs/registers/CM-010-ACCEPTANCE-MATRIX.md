@@ -91,6 +91,8 @@ Original CM-009 list: last run before this stretch, **not re-run on the current 
 | Skipped tests | 6 locally, all `r2-live` (no R2 credentials). The six capability-gated files (worker-recovery, isolation-report-process, egress-proxy-kernel, host-firewall, egress-proxy, restart-recovery) skip when root, a network namespace or PostgreSQL binaries are missing; run on PG18 with the PGDG 18.7 tools as root they ran **37 tests, 0 skipped** (measured 2026-12-29). The earlier 10-skipped PG18 figure came from a run before those tools were installed and was not itemized at the time; the final full run states the count |
 | Spend | none |
 
+**Update 2026-12-30:** the frozen-candidate runs (full suites on PG16 and PG18, browser, 30-iteration loop, full mutation suite) are in `CM-010-FINAL-EVIDENCE-AND-REVIEW-PACKAGE.md`; items 1 to 3 below are now done on `cbf267e`; items 4 and 5 remain.
+
 ## 8. Why "ENGINEERING COMPLETE" is not declared
 
 1. The ≥30 consecutive resilience iterations have not been run on a frozen candidate (15 clean, partial).
@@ -108,7 +110,7 @@ None of these needs authorization. They are the remaining engineering work.
 | `be0212f` | stale-worker matrix, cuts, storage failure, 0061 matrix | green: push 52600085226, PR 52600096677 |
 | `186f99a` | PG16/18 compatibility document | green: push 52602338964, PR 52602351313 |
 | `a4884b8` | 14 mutation controls, DNA/FM designs | green: push 52603859362, PR 52603871275 |
-| `f39b429` | render cut test, orderings, PG18 DR | push 52639706344 and PR 52639713707: **in progress when written; not claimed** |
+| `f39b429` | render cut test, orderings, PG18 DR | green: push 52639706344, PR 52639713707 |
 | `c24401a`, `5d3e979`, `06d5c68` | route-auth-grid (4 tests, pass on PG16 only), grid, model package, CM-011 plan | not yet run |
 
 ## 10. Transaction boundaries, lock ordering, isolation, deadlocks
