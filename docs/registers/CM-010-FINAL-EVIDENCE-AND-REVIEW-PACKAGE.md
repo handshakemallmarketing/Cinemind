@@ -18,7 +18,7 @@ Product source under `apps/` and `packages/` is **byte-identical** between `f39b
 | Browser (`playwright test --trace off --workers=2`, Chromium) | PG16 dev API + two studios | **118 passed, 1 skipped** (the screenshot-taking test, off unless `STUDIO_SHOTS` is set), exit 0, 2.4 min |
 | Resilience and concurrency stress | PG18.7, 4 files (`concurrency`, `db-outage-resilience`, `worker-recovery`, `cm-test-005`) | **30 consecutive iterations, 69 tests each, 2,070 executions, 0 failures** (`/tmp/stress30.log`, not committed; table below) |
 | Mutation suite (every control in `scripts/cm009-mutation-check.py`) | PG16 | **96 GUARDED, 0 GAP, 1 BAD-MUTATION** (see §3), exit 1 as the script reports any non-guarded row |
-| CI, push and pull_request, read per run | GitHub Actions | `f39b429`: push 52639706344 success, PR 52639713707 success. For `cbf267e` and later heads: see §6 |
+| CI, push and pull_request, read per run | GitHub Actions | `f39b429`: push 52639706344 success, PR 52639713707 success. `cbf267e` (the candidate): push 52642309724 success, PR 52642316143 success (read directly). `f9c9b72` was pushed together with later commits and has no run of its own; later heads are documents plus that one script line and are checked separately |
 
 Every iteration of the stress run printed `Tests 69 passed (69)`; the log has 30 such lines and none containing a failure. A first attempt and a partial 15-iteration run in earlier sessions were discarded or not counted (database server was down; session restart).
 
