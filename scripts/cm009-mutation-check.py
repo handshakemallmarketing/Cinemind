@@ -111,6 +111,9 @@ M = [
  ('c10-upload-kept-until-acceptance-recorded', 'apps/api/src/inference/worker-jobs.ts', '  // The temporary upload is NOT removed yet.', '  await storage.remove(tmp).catch(() => undefined);\n  // The temporary upload is NOT removed yet.', 'apps/api/test/concurrency.test.ts'),
  ('c10-route-grid-project-role-check', 'apps/api/src/routes/projects.ts', '''      await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
       return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv''', '''      return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv''', 'apps/api/test/route-auth-grid.test.ts'),
+ ('c10-worker-backs-off-during-an-outage', 'apps/api/src/inference/worker-main.ts', '    await wait(delay);', '', 'apps/api/test/worker-recovery.test.ts'),
+ ('c10-list-route-checks-the-project-exists', 'apps/api/src/routes/projects.ts', '      if (!isUuid(id) || !(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Not found");\n', '', 'apps/api/test/route-auth-grid.test.ts'),
+ ('c10-project-role-lists-are-enforced', 'apps/api/src/routes/production.ts', 'const role = await authorizeProject(req, c, s, ["owner", "director"], { project: id });\n      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`prod:${id}`]);\n      const r = (await c.query("SELECT r.id, r.status', 'const role = await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });\n      await c.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`prod:${id}`]);\n      const r = (await c.query("SELECT r.id, r.status', 'apps/api/test/route-auth-grid.test.ts'),
 ]
 want =set(sys.argv[1:]); rows = []; BASE = {}
 for name, f, old, new, test in M:

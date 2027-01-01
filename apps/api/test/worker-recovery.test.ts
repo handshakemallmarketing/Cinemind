@@ -67,8 +67,16 @@ d("a real worker and a real database outage", () => {
     const first = await send("rec-first-0001"); await until("the first request to finish", async () => (await status(first.id)) === "succeeded");
     await crash();
     await until("the worker to notice", () => /worker state: recovering/.test(w.log), 30000);
-    await new Promise((r) => setTimeout(r, 4000));                                  // a few seconds of outage with the worker still trying
+    const outageStart = Date.now();
+    await new Promise((r) => setTimeout(r, 9000));                                  // several seconds of outage with the worker still trying
     expect(w.exited(), w.log).toBeNull();                                           // it did not crash or exit
+    // No uncontrolled retry loop (R6): during the outage the worker retried, each wait grew with the attempt number and stayed between half and the whole of the backoff ceiling,
+    // and the count is far below what a tight loop would make. (Jitter makes the exact number vary; the bounds do not.)
+    const outageSeconds = (Date.now() - outageStart) / 1000;
+    const retries = [...w.log.matchAll(/worker retry (\d+) in (\d+) ms/g)].map((m) => ({ n: Number(m[1]), ms: Number(m[2]) }));
+    expect(retries.length, w.log).toBeGreaterThanOrEqual(2);
+    for (const r of retries) { const ceiling = Math.min(30000, 500 * 2 ** Math.min(r.n, 20)); expect(r.ms, `retry ${r.n}`).toBeGreaterThanOrEqual(Math.floor(ceiling / 2)); expect(r.ms).toBeLessThanOrEqual(ceiling); }
+    expect(retries.length, `at most a handful of attempts in ${outageSeconds.toFixed(0)}s of outage`).toBeLessThanOrEqual(8);
     start();
     const second = await send("rec-second-0001"); await until("the second request to finish after the outage", async () => (await status(second.id)) === "succeeded", 90000);
     expect(w.log).toMatch(/worker state: running/);

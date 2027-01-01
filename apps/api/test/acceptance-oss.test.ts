@@ -165,6 +165,26 @@ describe("CM-OSS acceptance tests T01 to T22, at integration level", () => {
     expect((await post(P1, as(A, BOSS), { shot_id: shot }, key2)).statusCode).toBe(200);
     expect((await post(P1, as(A, BOSS), {}, key2)).statusCode).toBe(409);                                                    // dropping the shot is a change too
   });
+  // R6 "replay and shot binding": simultaneous requests under ONE key with conflicting payloads. Whatever order they land in, one request exists, and the shot it is bound to (or none) is the winner's, never a loser's.
+  it("simultaneous requests under one idempotency key with different shots make one request bound to the winner's shot only", async () => {
+    await clear();
+    const sc = (await srv.inject({ method: "POST", url: `/v1/projects/${P1}/scenes`, headers: as(A, BOSS), payload: { position: 92 } as never })).json().id;
+    const mk = async () => (await srv.inject({ method: "POST", url: `/v1/scenes/${sc}/shots`, headers: as(A, BOSS), payload: { duration_frames: 24 } as never })).json().shot_id as string;
+    const [s1, s2] = [await mk(), await mk()];
+    const key = `r6-shot-race-${Math.random().toString(36).slice(2)}`;
+    const payloads: Record<string, unknown>[] = [{ shot_id: s1 }, { shot_id: s2 }, {}, { shot_id: s1 }, { shot_id: s2 }, {}];
+    const answers = await Promise.all(payloads.map((b) => post(P1, as(A, BOSS), b, key)));
+    for (const a of answers) expect([200, 202, 409], `unexpected ${a.statusCode} ${a.body}`).toContain(a.statusCode);
+    const accepted = answers.filter((a) => a.statusCode === 202);
+    expect(accepted.length, "exactly one request was accepted").toBe(1);
+    const winner = accepted[0]!.json().id as string; const won = payloads[answers.indexOf(accepted[0]!)]! as { shot_id?: string };
+    expect((await owner.query("SELECT count(*)::int n FROM inference_requests WHERE idempotency_key=$1", [key])).rows[0].n).toBe(1);
+    const bound = (await owner.query("SELECT shot_id FROM inference_shot_bindings WHERE request_id=$1", [winner])).rows.map((r) => r.shot_id);
+    expect(bound, "bound to the winner's shot, or to nothing when the winner named none").toEqual(won.shot_id ? [won.shot_id] : []);
+    // OBSERVED: a request that loses the race on the key gets 409 STATE_CONFLICT (the database refuses the second insert); one that arrives after the winner committed gets 409 IDEMPOTENCY_CONFLICT. Both are refusals that change nothing.
+    for (const a of answers.filter((x) => x.statusCode === 409)) expect(["IDEMPOTENCY_CONFLICT", "STATE_CONFLICT"]).toContain(a.json().code);
+    for (const a of answers.filter((x) => x.statusCode === 200)) expect(a.json().id).toBe(winner);                     // an identical retry is a replay of the winner, nothing else
+  });
     it("CM-OSS-T13 unapproved provider fallback is refused: when the model a kind of work needs is suspended or absent, the request is refused and never sent to a model of another family", async () => {
     await clear(); const before = (await owner.query("SELECT count(*)::int AS n FROM inference_requests")).rows[0].n;
     const img = await post(P1, as(A, BOSS), { kind: "image" }); // images need a qwen_image checkpoint; only wan and skyreels video models are registered

@@ -44,7 +44,9 @@ while (!stop) {
     if (r) console.log(`worker ${identity}: ${r.id} ${r.outcome}`); else await wait(200);
   } catch (e) {
     failures++; say("recovering", (e as Error).message.slice(0, 120));
-    await wait(backoffMs(failures));
+    const delay = backoffMs(failures);
+    console.log(`worker retry ${failures} in ${delay} ms`);   // one line per retry, so an outage can be audited: the delays must grow and stay under the cap
+    await wait(delay);
   }
 }
 clearInterval(timer);

@@ -24,16 +24,55 @@ for (const f of files) for (const m of readFileSync(f, "utf8").matchAll(/app\.(g
 const PUBLIC = new Set(["GET /v1/auth/status", "GET /v1/auth/sign-in", "GET /v1/auth/callback", "POST /v1/auth/sign-out", "GET /v1/health/live", "GET /v1/health/ready", "GET /v1/health", "GET /v1/health/capacity"]);
 // Static product facts that hold no company data (the simulated provider's description and the table of which role may do which action). A signed-in person may read them; checked in code.
 const SELF = new Set(["GET /v1/gateway/providers", "GET /v1/policy", "GET /v1/me", "GET /v1/auth/status", "POST /v1/auth/sign-out", "GET /v1/auth/sign-in", "GET /v1/auth/callback", "GET /v1/health/live", "GET /v1/health/ready", "GET /v1/health", "GET /v1/health/capacity"]);
+// A body that satisfies the shape checks of the routes that validate before they look at the role (ids, hashes, revision numbers, text, regions), so the role check is what answers.
+const SHAPE = { render_id: "00000000-0000-0000-0000-00000000dead", sha256: "a".repeat(64), revision_no: 1, edl_hash: "a".repeat(64), film_approval_id: "00000000-0000-0000-0000-00000000dead", text: "INT. ROOM - DAY\nA line.", regions: ["GH"], version: 1, base_revision: 0 };
+// The roles each project route is MEANT to allow, written out by hand so that editing a route's own list cannot also edit the expectation. Changing who may call a route means
+// changing this table in the same commit, where a reviewer sees it. (The generated check below reads the lists from the routes, so on its own it would follow a loosened list.)
+const EXPECTED_ROLES: Record<string, string[]> = {
+  "GET /v1/projects/:id": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/characters": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/continuity/facts": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/continuity/memory": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/production": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/production/exports/:eid/download": ["director", "owner"],
+  "GET /v1/projects/:id/release-territories": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/screenplay": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/screenplay/drafting": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/screenplay/request-text": ["editor", "owner"],
+  "GET /v1/projects/:id/screenplay/revisions/:n": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/scripts": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/sequences": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/shots": ["director", "editor", "owner"],
+  "GET /v1/projects/:id/shots/suggesting": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/characters": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/continuity/facts": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/inference/:rid/import": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/production/exports": ["director", "owner"],
+  "POST /v1/projects/:id/production/film-approvals": ["director", "owner"],
+  "POST /v1/projects/:id/production/render-authorizations": ["director", "owner"],
+  "POST /v1/projects/:id/release-territories": ["director", "owner"],
+  "POST /v1/projects/:id/restore": ["director", "owner"],
+  "POST /v1/projects/:id/scenes": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/screenplay/drafts": ["editor", "owner"],
+  "POST /v1/projects/:id/screenplay/import": ["editor", "owner"],
+  "POST /v1/projects/:id/screenplay/review": ["editor", "owner"],
+  "POST /v1/projects/:id/screenplay/revisions": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/scripts": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/shots/starter": ["director", "editor", "owner"],
+  "POST /v1/projects/:id/shots/suggestions": ["director", "editor", "owner"],
+};
 const ID = "00000000-0000-0000-0000-00000000dead";
 const fill = (p: string) => p.replace(/:[A-Za-z_]+/g, (k) => (/^:(n|no|version|revision|seq)$/i.test(k) ? "1" : ID));
 
 let owner: pg.Pool, app: pg.Pool, srv: Awaited<ReturnType<typeof buildServer>>, A: string, B: string, PA: string;
+const ROLE_PEOPLE: [string, string][] = [["00000000-0000-0000-0000-0000000000a1", "owner"], ["00000000-0000-0000-0000-0000000000a2", "director"], ["00000000-0000-0000-0000-0000000000a3", "editor"]];
 const OWNER_B = "00000000-0000-0000-0000-0000000000b1";
 beforeAll(async () => {
   ({ owner, app } = await freshDb());
   A = (await owner.query("INSERT INTO tenants(name) VALUES('A') RETURNING id")).rows[0].id;
   B = (await owner.query("INSERT INTO tenants(name) VALUES('B') RETURNING id")).rows[0].id;
   await owner.query("INSERT INTO members(tenant_id, principal_id, role, project_scope) VALUES ($1,$2,'owner','all')", [B, OWNER_B]);
+  for (const [pr, role] of ROLE_PEOPLE) await owner.query("INSERT INTO members(tenant_id, principal_id, role, project_scope) VALUES ($1,$2,$3,'all')", [A, pr, role]);
   PA = (await owner.query("INSERT INTO projects(tenant_id, brief) VALUES ($1,'company A secret film') RETURNING id", [A])).rows[0].id;
   srv = await buildServer({ pool: app, allowTestSessions: true, storage: new FsStorage(mkdtempSync(join(tmpdir(), "route-grid-"))), workerApi: true, workerKeys: keysFrom(`h1:${randomBytes(32).toString("hex")}`)!, housekeeping: false });
 }, 60000);
@@ -65,6 +104,16 @@ describe("CM-010 endpoint grid: every declared route refuses the caller who has 
       if (!r.path.startsWith("/v1/projects/:id")) continue; tried++;
       const url = fill(r.path.replace(":id", PA)); const key = `${r.method} ${r.path}`;
       const res = await srv.inject({ method: r.method, url, headers: { authorization: `Bearer test:${B}:${OWNER_B}` }, payload: r.method === "GET" ? undefined : ({} as never) });
+      if (res.statusCode < 400 || res.statusCode >= 500) bad.push(`${key} [${r.file}] answered ${res.statusCode} to a stranger`);
+    }
+    expect(bad, bad.join("\n")).toEqual([]);
+  });
+  it("company B's owner calling every project route with company A's real project id: never a success, never a server error, and nothing of A's in the answer", async () => {
+    const bad: string[] = []; let tried = 0;
+    for (const r of declared) {
+      if (!r.path.startsWith("/v1/projects/:id")) continue; tried++;
+      const url = fill(r.path.replace(":id", PA)); const key = `${r.method} ${r.path}`;
+      const res = await srv.inject({ method: r.method, url, headers: { authorization: `Bearer test:${B}:${OWNER_B}` }, payload: r.method === "GET" ? undefined : ({} as never) });
       // Known, recorded inconsistency (CM-010 grid, finding G-1): a LIST route answers 200 with an empty list for another company's project, exactly as for a project that does not exist (row security
       // hides every row). Nothing is revealed; other routes answer 404. Accepted only when the body is exactly an empty list.
       if (r.method === "GET" && res.statusCode === 200 && res.body === "[]") continue;
@@ -72,6 +121,56 @@ describe("CM-010 endpoint grid: every declared route refuses the caller who has 
       else if (res.body.includes("company A secret film")) bad.push(`${key} leaked company A's brief`);
     }
     expect(tried, "the check ran on a meaningful number of routes").toBeGreaterThan(40);
+    expect(bad, bad.join("\n")).toEqual([]);
+  });
+
+  // G-4: which ROLE may do what, for every route whose allowed roles are written in the code as a list. The list is read from the route's own source, so a route cannot be loosened
+  // without this test noticing: every role NOT in the list must get 403 from a real member of that role. Routes whose list is built some other way are counted and named, not skipped silently.
+  it("every role that a project route does not list is refused with 403 by a real member of that role", async () => {
+    const named: Record<string, string[]> = {};
+    for (const f of files) for (const m of readFileSync(f, "utf8").matchAll(/const (\w+)\s*(?::[^=]+)?=\s*\[([^\]]*)\]/g)) named[m[1]!] = [...m[2]!.matchAll(/"(\w+)"/g)].map((x) => x[1]!);
+    const resolve = (list: string): string[] | null => {
+      const out: string[] = [];
+      for (const part of list.split(",").map((x) => x.trim()).filter(Boolean)) {
+        const lit = part.match(/^"(\w+)"$/); const spread = part.match(/^\.\.\.(\w+)$/);
+        if (lit) out.push(lit[1]!); else if (spread && named[spread[1]!]) out.push(...named[spread[1]!]!); else return null;
+      }
+      return out;
+    };
+    const checked: string[] = [], unresolved: string[] = [], bad: string[] = [], validationFirst: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(f, "utf8");
+      const starts = [...text.matchAll(/app\.(get|post|put|patch|delete)\(\s*(`[^`]*`|"[^"]*")/g)];
+      for (let i = 0; i < starts.length; i++) {
+        const body = text.slice(starts[i]!.index!, i + 1 < starts.length ? starts[i + 1]!.index! : text.length);
+        const path = starts[i]![2]!.slice(1, -1).replace("${base}", "/internal/worker/v1");
+        if (!path.startsWith("/v1/projects/:id")) continue;
+        const a = body.match(/authorizeProject\(\s*req\s*,\s*c\s*,\s*s\s*,\s*\[([^\]]*)\]/);
+        if (!a) { unresolved.push(`${starts[i]![1]!.toUpperCase()} ${path} (no literal role list)`); continue; }
+        const allowed = resolve(a[1]!); const key = `${starts[i]![1]!.toUpperCase()} ${path}`;
+        if (!allowed) { unresolved.push(`${key} (${a[1]})`); continue; }
+        for (const [pr, role] of ROLE_PEOPLE) {
+          if (allowed.includes(role)) continue;
+          const res = await srv.inject({ method: starts[i]![1]!.toUpperCase() as never, url: fill(path.replace(":id", PA)), headers: { authorization: `Bearer test:${A}:${pr}`, "idempotency-key": "role-grid-check-0001" }, payload: starts[i]![1] === "get" ? undefined : (SHAPE as never) });
+          checked.push(`${key} as ${role}`);
+          // A route that validates the body before it looks at the role answers 422 to an empty body. Nothing is done and nothing but the validation rule is learned, but the role check was not reached, so it is listed, not counted as proof.
+          if (res.statusCode === 422) { validationFirst.push(`${key} as ${role}`); continue; }
+          if (res.statusCode !== 403) bad.push(`${key} as ${role} answered ${res.statusCode}, expected 403 (allowed: ${allowed.join(", ")})`);
+        }
+      }
+    }
+    const seen: Record<string, string[]> = {};
+    for (const f of files) {
+      const text = readFileSync(f, "utf8"); const starts = [...text.matchAll(/app\.(get|post|put|patch|delete)\(\s*(`[^`]*`|"[^"]*")/g)];
+      for (let i = 0; i < starts.length; i++) {
+        const body = text.slice(starts[i]!.index!, i + 1 < starts.length ? starts[i + 1]!.index! : text.length); const path = starts[i]![2]!.slice(1, -1);
+        const a = path.startsWith("/v1/projects/:id") ? body.match(/authorizeProject\(\s*req\s*,\s*c\s*,\s*s\s*,\s*\[([^\]]*)\]/) : null; const r = a ? resolve(a[1]!) : null;
+        if (r) seen[`${starts[i]![1]!.toUpperCase()} ${path}`] = [...new Set(r)].sort();
+      }
+    }
+    expect(seen, "the roles a route allows changed: if that is intended, update EXPECTED_ROLES in this file in the same commit").toEqual(EXPECTED_ROLES);
+    console.log(`per-role grid: ${checked.length} role-refusals checked; ${unresolved.length} routes not resolvable: ${unresolved.join(" | ")}; role check not reached (body validated first, 422): ${validationFirst.join(" | ")}`);
+    expect(checked.length, "the check ran on a meaningful number of cases").toBeGreaterThan(8);
     expect(bad, bad.join("\n")).toEqual([]);
   });
 });
