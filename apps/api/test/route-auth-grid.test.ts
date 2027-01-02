@@ -25,7 +25,7 @@ const PUBLIC = new Set(["GET /v1/auth/status", "GET /v1/auth/sign-in", "GET /v1/
 // Static product facts that hold no company data (the simulated provider's description and the table of which role may do which action). A signed-in person may read them; checked in code.
 const SELF = new Set(["GET /v1/gateway/providers", "GET /v1/policy", "GET /v1/me", "GET /v1/auth/status", "POST /v1/auth/sign-out", "GET /v1/auth/sign-in", "GET /v1/auth/callback", "GET /v1/health/live", "GET /v1/health/ready", "GET /v1/health", "GET /v1/health/capacity"]);
 // A body that satisfies the shape checks of the routes that validate before they look at the role (ids, hashes, revision numbers, text, regions), so the role check is what answers.
-const SHAPE = { render_id: "00000000-0000-0000-0000-00000000dead", sha256: "a".repeat(64), revision_no: 1, edl_hash: "a".repeat(64), film_approval_id: "00000000-0000-0000-0000-00000000dead", text: "INT. ROOM - DAY\nA line.", regions: ["GH"], version: 1, base_revision: 0 };
+const SHAPE = { render_id: "00000000-0000-0000-0000-00000000dead", sha256: "a".repeat(64), revision_no: 1, edl_hash: "a".repeat(64), film_approval_id: "00000000-0000-0000-0000-00000000dead", text: "INT. ROOM - DAY\nA line.", regions: ["GH"], version: 1, base_revision: 0, actor_id: "00000000-0000-0000-0000-00000000dead", role_name: "Ama", position: 1, content: "INT. ROOM - DAY" };
 // The roles each project route is MEANT to allow, written out by hand so that editing a route's own list cannot also edit the expectation. Changing who may call a route means
 // changing this table in the same commit, where a reviewer sees it. (The generated check below reads the lists from the routes, so on its own it would follow a loosened list.)
 const EXPECTED_ROLES: Record<string, string[]> = {
@@ -61,6 +61,7 @@ const EXPECTED_ROLES: Record<string, string[]> = {
   "POST /v1/projects/:id/shots/starter": ["director", "editor", "owner"],
   "POST /v1/projects/:id/shots/suggestions": ["director", "editor", "owner"],
 };
+const VALIDATES_FIRST = new Set(["POST /v1/projects/:id/continuity/facts", "POST /v1/projects/:id/screenplay/import"]);
 const ID = "00000000-0000-0000-0000-00000000dead";
 const fill = (p: string) => p.replace(/:[A-Za-z_]+/g, (k) => (/^:(n|no|version|revision|seq)$/i.test(k) ? "1" : ID));
 
@@ -93,8 +94,13 @@ describe("CM-010 endpoint grid: every declared route refuses the caller who has 
     const bad: string[] = []; const who = "00000000-0000-0000-0000-0000000000f9";
     for (const r of declared) {
       const key = `${r.method} ${r.path}`; if (r.file === "worker-api.ts" || SELF.has(key)) continue;       // the worker door uses worker credentials, covered by worker-http tests
-      const res = await srv.inject({ method: r.method, url: fill(r.path), headers: { authorization: `Bearer test:${A}:${who}` }, payload: r.method === "GET" ? undefined : ({} as never) });
+      // Project routes are called with company A's REAL project id and a body that passes the shape checks, so it is the role check that answers. With a made-up id the existence check
+      // answers 404 first and a missing role check would go unseen (a mutation control found exactly that).
+      const isProject = r.path.startsWith("/v1/projects/:id");
+      const res = await srv.inject({ method: r.method, url: fill(isProject ? r.path.replace(":id", PA) : r.path), headers: { authorization: `Bearer test:${A}:${who}`, "idempotency-key": "stranger-check-0001" }, payload: r.method === "GET" ? undefined : ((isProject ? SHAPE : {}) as never) });
       if (res.statusCode < 400 || res.statusCode >= 500) bad.push(`${key} [${r.file}] answered ${res.statusCode} to a stranger`);
+      // Two routes read a body shape too elaborate to fake generically (a Film Memory subject; a parsed screenplay) and answer 422 before the role check; their role lists are still pinned in EXPECTED_ROLES and the 403 is proven by their own family tests.
+      if (`${r.method} ${r.path}` in EXPECTED_ROLES && res.statusCode !== 403 && !(res.statusCode === 422 && VALIDATES_FIRST.has(key))) bad.push(`${key} answered ${res.statusCode} to a person with no role, expected 403`);
     }
     expect(bad, bad.join("\n")).toEqual([]);
   });

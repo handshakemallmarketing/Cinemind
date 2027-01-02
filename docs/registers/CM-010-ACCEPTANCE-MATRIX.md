@@ -22,7 +22,7 @@ Dispositions: **V** verified (test, commit, location cited, ran green locally an
 | 8 | Stale worker delivering after recovery | **V** | `concurrency` "another machine took over: every late call by the first is refused…" and the stale-worker matrix | real DB |
 | 9 | DB outage during cost reservation or reconciliation | **V** | `concurrency` "cost reservation: a request whose acceptance is cut leaves no row and no cost…"; "money reconciliation: cut while the billing report is written…"; "a money reconciliation whose answer was lost is counted once" | actual cut + lost answer |
 
-Invariants (each checked inside those tests): no duplicate settlement **V**; no unauthorized artifact delivery **V**; no duplicate job ownership **V**; no duplicate cost reservation **V**; no stale lease renewal **V**; no lost terminal state **V**; no silent job disappearance **V**; no uncontrolled retry loop **IVP** (`worker-recovery` exercises the worker's retry after a database kill; a dedicated bound-on-retries test was not located, so this one is **IVP**).
+Invariants (each checked inside those tests): no duplicate settlement **V**; no unauthorized artifact delivery **V**; no duplicate job ownership **V**; no duplicate cost reservation **V**; no stale lease renewal **V**; no lost terminal state **V**; no silent job disappearance **V**; no uncontrolled retry loop **V** (`worker-identity` "CM-R35 bounded backoff" tests the delay function; the real-process test in `worker-recovery` now asserts, over 9 s of real database outage, that the worker retried at least twice, every wait grew with the attempt and stayed within half to whole of its ceiling, and there were at most 8 attempts; mutation `c10-worker-backs-off-during-an-outage` guarded). An earlier version of this register said no such test existed: a unit test did, the process-level one did not.
 
 **≥30 consecutive resilience iterations: IVP.** A first loop was invalid (the PG18 server was down; "no tests" ran) and is discarded. A second loop completed **15 clean iterations** of 34 tests each on PG18 before the session restarted. The full 30 must be run on the frozen candidate; **it has not been**.
 
@@ -50,13 +50,13 @@ Documentation required by R6-B (transaction boundaries, lock ordering, isolation
 | Heartbeat refusal in flight stops the job and delivers nothing | **V locally** | `review-round5` "[P1] once the control plane has refused the heartbeat, the job in progress is stopped and nothing is delivered" |
 | Firewall preflight and real systemd | **V** for unit text; **HVR** for enforcement | `review-round5` "[P1] the preflight in the worker unit runs with full privilege"; `host-firewall` kernel test (IPv4 only, network namespace). Real systemd, IPv6: CM-011 H1, H2 |
 | Replay | **V** | `worker-http` "replayed calls are refused…" and "an API restart loses nothing…"; `worker-auth` |
-| Shot binding | **IVP** | a render records the shot version it was made from (`cm-test-005` 6) and settlement requires the current attempt; I did not find a single test named for artifact-to-shot binding at the worker door, so I do not claim one |
+| Shot binding | **V** | `acceptance-oss` "a retry that names a shot the request was not submitted with is refused and binds nothing" (mutation `r5-replay-shot-compared`) and, added 2026-12-30, "simultaneous requests under one idempotency key with different shots make one request bound to the winner's shot only" (six racing requests, three different payloads; run 5 times, 0 failures). **Observed:** a loser of the race gets 409 `STATE_CONFLICT`, a later arrival 409 `IDEMPOTENCY_CONFLICT`; both change nothing |
 | Temporary upload cleanup across the signed-URL window | **V** locally; **HVR** against live storage | `review-round5` "[P2] an object removed before the PUT address expired is removed again, and cleanup is final only after expiry"; live R2 CM-011 H4 |
 | Proxy DNS fail-closed | **V** locally; **HVR** real resolvers | `review-round5` "[P2] names are resolved by asking name servers…", `egress-proxy` suite (12 tests); CM-011 H3 |
 
 ## 4. R6 CM-010-D: invariant matrix
 
-`CM-010-SECURITY-INVARIANT-MATRIX.md` (architecture list) and the new `CM-010-ENDPOINT-INVARIANT-GRID.md` (per route family, plus runtime proof for all 162 declared routes). **IVP.** The grid lists 5 findings; G-1 (a list route answers 200 `[]` for another company's project) is **DO (minor)**; G-4 (no generated per-role grid) is **NI**.
+`CM-010-SECURITY-INVARIANT-MATRIX.md` (architecture list) and the new `CM-010-ENDPOINT-INVARIANT-GRID.md` (per route family, plus runtime proof for all 162 declared routes). **IVP.** The grid lists 5 findings; G-1 (a list route answered 200 `[]`) is **closed (V)**; G-4 (per-role grid) is **closed for the 31 routes with a literal role list (V)**, with limits stated in the grid; G-2 is documented behavior; G-3 deferred.
 
 ## 5. R6 CM-010-E to H
 
