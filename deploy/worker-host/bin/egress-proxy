@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec node --import tsx /opt/cinemind/app/apps/api/src/inference/egress-proxy-main.ts "$@"

@@ -92,6 +92,8 @@ export function requireSession(req: FastifyRequest, ctx: Ctx): Session {
   return s;
 }
 
+const isUuid = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+
 export function registerProjects(app: FastifyInstance, ctx: Ctx) {
   app.post("/v1/projects", async (req, reply) => {
     const s = requireSession(req, ctx);
@@ -146,6 +148,8 @@ export function registerProjectLists(app: FastifyInstance, ctx: Ctx) {
     const { id } = req.params as { id: string };
     return withTenant(ctx.pool, s.tenantId, async (c) => {
       await authorizeProject(req, c, s, ["owner", "director", "editor"], { project: id });
+      // A member who may see every project is not checked per project above, and row security hides another company's project. Without this the answer would be an empty list, the same as for a project that does not exist, instead of "not found".
+      if (!isUuid(id) || !(await c.query("SELECT 1 FROM projects WHERE id=$1", [id])).rowCount) throw new Problem(404, "NOT_FOUND", "Not found");
       return (await c.query(`SELECT sv.revision, sv.hash, sv.created_at FROM script_versions sv JOIN scripts s ON s.id=sv.script_id WHERE s.project_id=$1 ORDER BY sv.revision`, [id])).rows;
     });
   });

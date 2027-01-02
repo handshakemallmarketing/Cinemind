@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Compares the loaded nftables ruleset with the approved hash in /etc/cinemind/firewall.sha256. With --write, publishes the result for the reporter.
+set -euo pipefail
+approved="$(tr -d '[:space:]' < /etc/cinemind/firewall.sha256)"
+actual="$(nft -s list ruleset | sha256sum | cut -d' ' -f1)"
+mkdir -p /run/cinemind; chmod 755 /run/cinemind
+if [ "$actual" = "$approved" ]; then ok=true; else ok=false; fi
+if [ "${1:-}" = "--write" ]; then printf '%s\n' "$actual" > /run/cinemind/ruleset.sha256; chmod 644 /run/cinemind/ruleset.sha256; fi
+if [ "$ok" != true ]; then echo "firewall does not match the approved ruleset" >&2; exit 1; fi

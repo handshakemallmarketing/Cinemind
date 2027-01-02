@@ -1,0 +1,12 @@
+# Posts a signed-in "attest" call to the control plane saying whether this host's own checks pass. The report is evidence, not the control.
+[Unit]
+Description=CINEMIND isolation reporter
+After=nftables.service cinemind-firewall-check.service
+[Service]
+Type=oneshot
+User=cinemind-worker
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+EnvironmentFile=/etc/cinemind/reporter.env
+ExecStart=/opt/cinemind/bin/isolation-report --attest

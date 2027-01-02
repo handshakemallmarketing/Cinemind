@@ -1,0 +1,7 @@
+[Unit]
+Description=CINEMIND egress allowlist refresh, every five minutes
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target

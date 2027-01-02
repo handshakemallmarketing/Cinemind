@@ -5,7 +5,7 @@ import { Problem } from "../problem";
 import { insertRights, type RightsInput } from "../rights";
 import { sha256 } from "../idempotency";
 import { registerVersion } from "../graph";
-import { referenceTypeProblems } from "../dna-checks";
+import { crossProjectProblems, referenceTypeProblems } from "../dna-checks";
 import { validateManifest, identityPart } from "../dna-schema";
 import { authorizeProject, authorize, requireSession, type Ctx } from "./projects";
 
@@ -76,6 +76,8 @@ export function registerCast(app: FastifyInstance, ctx: Ctx) {
       const named = [...new Set(manifest.references.map((r) => r.asset_version_id.toLowerCase()))].sort();
       const asked = [...new Set((b.reference_asset_version_ids ?? []).map((x) => String(x).toLowerCase()))].sort();
       if (JSON.stringify(named) !== JSON.stringify(asked)) throw new Problem(422, "INVALID_MANIFEST", "The character details are not valid", "reference_asset_version_ids must list exactly the files the manifest's references name.", { problems: [{ path: "/references", message: "Does not match reference_asset_version_ids" }] });
+      const leaks = await crossProjectProblems(c, id, manifest);
+      if (leaks.length) throw new Problem(422, "REFERENCE_LEAK", "A reference belongs to another project", "Use files that belong to this project's own cast.", { problems: leaks });
       const badTypes = await referenceTypeProblems(c, manifest);
       if (badTypes.length) throw new Problem(422, "INVALID_MANIFEST", "The character details are not valid", "A reference has the wrong kind of file for its role.", { problems: badTypes });
       // Same tenant lock as saves and approvals, so the version number and the stale marks cannot interleave.

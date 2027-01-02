@@ -1,0 +1,11 @@
+# Root-owned. Records the hash of the loaded ruleset and refuses (fails) if it is not the approved one. The worker cannot read or change this.
+[Unit]
+Description=CINEMIND firewall ruleset check
+After=nftables.service
+Requires=nftables.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/cinemind-check-firewall --write
+[Install]
+WantedBy=multi-user.target

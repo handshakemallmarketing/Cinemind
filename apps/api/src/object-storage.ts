@@ -35,6 +35,8 @@ const MAX_BYTES = 2 * 1024 ** 3;
 //  - every read of a blob back into the machine is checked against the hash in its name.
 export class ObjectStorage implements Storage {
   constructor(private client: ObjectClient) {}
+  // A read of a key that never exists: a store that answers "not found" is up; one that errors is not.
+  async ready() { await this.client.head("health/probe"); }
 
   private upload(key: string) { if (!uploadPattern.test(key)) throw new Error("not an upload key"); return key; }
   private blob(key: string) { const m = blobPattern.exec(key); if (!m) throw new Error("not a verified blob key"); return { key, tenant: m[1]!, sha256: m[2]! }; }

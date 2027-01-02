@@ -52,9 +52,21 @@ export function decoderVersion(): Promise<string> {
 
 // prlimit caps address space and CPU time for the child when it is available.
 // The renderer runs longer jobs under the same limits by passing its own time and CPU allowance.
+// Network isolation: every child runs in its own empty network namespace when the host allows it, so it cannot open a socket to anything,
+// not even to this machine's loopback. Where the host refuses (no permission to create a namespace) the helper says so and, if
+// CM_REQUIRE_EGRESS_ISOLATION=1, the child is refused instead of run unisolated.
+let isolation: Promise<"network-namespace" | "none"> | undefined;
+export function egressIsolation(): Promise<"network-namespace" | "none"> {
+  // CM_EGRESS_ISOLATION=off is for a host known not to allow namespaces (and for tests): the answer is then plainly "none", never a guess.
+  isolation ??= process.env.CM_EGRESS_ISOLATION === "off" ? Promise.resolve("none" as const) : run("unshare", ["-n", "true"], { timeout: 5000, env: { PATH: "/usr/bin:/bin" } }).then(() => "network-namespace" as const, () => "none" as const);
+  return isolation;
+}
 export async function sandboxed(bin: string, args: string[], over: { timeoutMs?: number; cpuSeconds?: number; maxOutputBytes?: number; cwd?: string; fsizeBytes?: number } = {}) {
   const limits = [`--as=${LIMITS.addressSpaceBytes}`, `--cpu=${over.cpuSeconds ?? LIMITS.cpuSeconds}`, ...(over.fsizeBytes ? [`--fsize=${over.fsizeBytes}`] : [])];
-  return run("prlimit", [...limits, "--", bin, ...args], { timeout: over.timeoutMs ?? LIMITS.timeoutMs, killSignal: "SIGKILL", maxBuffer: over.maxOutputBytes ?? LIMITS.maxOutputBytes, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, encoding: "utf8", cwd: over.cwd });
+  const iso = await egressIsolation();
+  if (iso === "none" && process.env.CM_REQUIRE_EGRESS_ISOLATION === "1") throw new Error("EGRESS_ISOLATION_UNAVAILABLE: this host cannot create a network namespace, so the child process was not started");
+  const wrap = iso === "network-namespace" ? ["unshare", "-n", "--"] : [];
+  return run(wrap[0] ?? "prlimit", [...wrap.slice(1), ...(wrap.length ? ["prlimit"] : []), ...limits, "--", bin, ...args], { timeout: over.timeoutMs ?? LIMITS.timeoutMs, killSignal: "SIGKILL", maxBuffer: over.maxOutputBytes ?? LIMITS.maxOutputBytes, env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, encoding: "utf8", cwd: over.cwd });
 }
 export const demuxerFor = (mime: string) => POLICY[mime as MimeType]?.demuxer;
 const tail = (e: unknown) => String((e as { stderr?: string }).stderr || (e as Error).message || e).trim().split("\n").slice(-3).join(" | ").slice(0, 400);

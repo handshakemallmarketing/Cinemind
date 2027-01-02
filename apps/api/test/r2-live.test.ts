@@ -68,7 +68,7 @@ describe.skipIf(!have)("Cloudflare R2, live", () => {
   });
 
   it("the whole path works: upload by link, check and promote, read back checked, and a download link", async () => {
-    const store = new ObjectStorage(client), data = Buffer.from(`film bytes ${randomUUID()}`), up = key("whole-path"), to = blob(data);
+    const store = new ObjectStorage(client), data = Buffer.from(`film bytes ${randomUUID()}`), up = key(randomUUID()), to = blob(data);
     const put = await fetch(await store.signPut(up, "video/mp4", data.length), { method: "PUT", body: data, headers: { "content-type": "video/mp4" } });
     expect(put.status).toBe(200);
     expect(await store.verifyAndPromote(up, to, { bytes: data.length, sha256: sha(data) })).toBe(true);

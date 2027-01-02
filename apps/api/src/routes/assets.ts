@@ -1,3 +1,4 @@
+import { requireRights } from "../media-rights";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { withTenant } from "../../../../packages/db/src/withTenant";
@@ -133,6 +134,7 @@ export function registerAssets(app: FastifyInstance, ctx: Ctx, storage: Storage)
       const r = await c.query("SELECT id, object_key FROM asset_versions WHERE asset_id=$1 ORDER BY created_at DESC LIMIT 1", [id]);
       if (!r.rows[0]) throw new Problem(404, "NOT_FOUND", "Asset not found");
       if ((await unverifiedAmong(c, [r.rows[0].id])).length) throw new Problem(409, "MEDIA_UNVERIFIED", "This file has not been checked yet", "Re-verify the file before using it.");
+      await requireRights(c, [{ kind: "asset_version", id: r.rows[0].id }]);                  // CM-DEC-RIGHTS-001: no new link once recorded rights have lapsed
       return r.rows[0].object_key as string;
     });
     return { url: await storage.signGet(key), expires_in: 300 };

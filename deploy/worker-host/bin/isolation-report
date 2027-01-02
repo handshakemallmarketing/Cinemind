@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts isolation-report from the checked-out release in /opt/cinemind/app. Contains no settings and no secrets: all configuration comes from the unit's environment and credential files.
+exec /usr/bin/env node --import tsx "/opt/cinemind/app/apps/api/src/inference/isolation-report-cli.ts" "$@"

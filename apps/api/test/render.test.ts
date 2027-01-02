@@ -35,7 +35,12 @@ async function saveTimeline(tracks: object[], extra: object = {}) {
   const r = await call("POST", `/v1/projects/${P}/timeline/revisions`, OWN, { base_revision: rev, width: 64, height: 36, tracks, ...extra });
   expect(r.statusCode, JSON.stringify(r.json())).toBe(201); rev = r.json().revision_no; return rev;
 }
-const render = (n: number, who = OWN, body: object = {}, t = A) => call("POST", `/v1/projects/${P}/timeline/revisions/${n}/renders`, who, body, t);
+// Rendering needs a recorded authorization of the exact edit; the helper gives one first, as a director would.
+const render = async (n: number, who = OWN, body: object = {}, t = A) => {
+  const r = (await rows("SELECT edl_hash FROM timeline_revisions WHERE project_id=$1 AND revision_no=$2", [P, n]))[0];
+  if (r) await call("POST", `/v1/projects/${P}/production/render-authorizations`, OWN, { revision_no: n, edl_hash: r.edl_hash });
+  return call("POST", `/v1/projects/${P}/timeline/revisions/${n}/renders`, who, body, t);
+};
 const probe = (path: string, args: string[]) => execFileSync("ffprobe", ["-v", "error", ...args, path], { encoding: "utf8" }).trim();
 // Mean colour of one frame of a film, to prove the right picture is at the right time.
 const pixel = (path: string, frame: number, crop = "") => { const b = execFileSync("ffmpeg", ["-v", "error", "-i", path, "-vf", `select=eq(n\\,${frame}),${crop}scale=1:1`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1e6 }); return { r: b[0]!, g: b[1]!, b: b[2]! }; };

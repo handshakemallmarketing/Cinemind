@@ -29,7 +29,8 @@ export async function seedPlaceholderFilm(brief: string, scenes = 3, sceneFrames
     await api.put(`/v1/scenes/${sc.scene_id}/timing`, { data: { story_time: i + 1, edit_position: i + 1 } });
     await post(`/v1/scenes/${sc.scene_id}/continuity/snapshots`);
     const shot = (await post<{ shot_id: string }>(`/v1/scenes/${sc.scene_id}/shots`, { duration_frames: sceneFrames })).shot_id;
-    const sv = await get<{ id: string }[]>(`/v1/artifact-versions?logical_id=${shot}`);
+    const sv = await get<{ id: string; hash: string }[]>(`/v1/artifact-versions?logical_id=${shot}`);
+    await post("/v1/approvals", { subject_version_id: sv[sv.length - 1]!.id, hash: sv[sv.length - 1]!.hash, decision: "APPROVED", scope: "creative_review" });   // rendering needs every current shot approved
     const c = await post<{ id: string; context_hash: string }>(`/v1/shots/${shot}/production-contexts`, { shot_version_id: sv[sv.length - 1]!.id, input_version_ids: [proj.script.version_id], base_revision: 0 });
     await post(`/v1/production-contexts/${c.id}/approvals`, { scope: "creative_review", decision: "APPROVED", context_hash: c.context_hash });
     const spec = await post<{ id: string }>(`/v1/shots/${shot}/specs`, { context_id: c.id, base_revision: 0, narrative_purpose: `Placeholder purpose ${i + 1}`, beat_element_id: sc.beats[0]!.id, dialogue_element_ids: [sc.beats[0]!.dialogue[0]!.id], character_ids: [], framing: { shot_size: "close_up", angle: "eye_level", movement: "static" } });

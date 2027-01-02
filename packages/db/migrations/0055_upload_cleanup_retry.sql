@@ -1,0 +1,5 @@
+-- CM-009A, review round 2: a temporary object whose removal failed must not be able to keep newer ones from being cleaned up.
+-- The sweep takes a bounded batch each time. When removal of an object fails, a receipt says so, and the next sweep takes objects that have never
+-- failed first and then the ones that failed longest ago. Add-only: one more event name.
+ALTER TABLE inference_receipts DROP CONSTRAINT inference_receipts_event_check;
+ALTER TABLE inference_receipts ADD CONSTRAINT inference_receipts_event_check CHECK (event IN ('accepted','replayed','refused','started','progress','succeeded','failed','cancelled','timed_out','requeued','quarantined','inference_suspended','inference_resumed','worker_grant_refused','upload_authorized','artifact_accepted','artifact_rejected','cancel_requested','cancel_acknowledged','worker_quarantined','upload_abandoned','worker_deregistered','late_result_rejected','termination_reported','upload_cleanup_failed') OR event LIKE 'termination_confirmed:%');

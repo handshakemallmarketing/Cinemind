@@ -5,6 +5,8 @@ import type { PoolClient } from "pg";
 import { withTenant } from "../../../../packages/db/src/withTenant";
 import { Problem } from "../problem";
 import { decisionTime } from "../rights";
+import { requireRights } from "../media-rights";
+import { validDecision } from "./production";
 import { evaluate, record } from "../policy";
 import { unverifiedAmong } from "../media-evidence";
 import { blackFramesOf, captionFiles, buildPlan, decoderVersion, dropDir, hashFile, PROFILE, renderFiles, RenderRefused, workDir, type Built } from "../render";
@@ -23,6 +25,10 @@ const slots = new Slots(2);
 const COLUMNS = "id, revision_no, edl_hash, profile, status, failure, renderer, output_sha256, output_bytes::text AS output_bytes, probe, qc, qc_status, original_render_id, matches_original, created_at";
 type Row = Record<string, unknown>;
 const shape = (r: Row, extra: Row = {}) => ({ ...r, output_bytes: r.output_bytes === null || r.output_bytes === undefined ? null : Number(r.output_bytes), ...extra });
+
+// Rights are judged again whenever a film is made, reused or shown, not only when it was first made (CM-DEC-RIGHTS-001; the shared rule is in media-rights.ts).
+const stillCleared = (c: PoolClient, sources: { asset_version_id: string }[]) => requireRights(c, sources.map((x) => ({ kind: "asset_version" as const, id: x.asset_version_id })));
+const sourcesOfRender = async (c: PoolClient, rid: string) => ((await c.query("SELECT t.sources FROM renders r JOIN timeline_revisions t ON t.id=r.timeline_revision_id WHERE r.id=$1", [rid])).rows[0]?.sources ?? []) as { asset_version_id: string }[];
 
 export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage) {
   const project = async (req: import("fastify").FastifyRequest, c: PoolClient, s: ReturnType<typeof requireSession>, id: string) => {
@@ -44,9 +50,12 @@ export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage)
       if (!rev) throw new Problem(404, "NOT_FOUND", "Timeline revision not found");
       const prior = (await c.query(`SELECT ${COLUMNS}, captions FROM renders WHERE timeline_revision_id=$1 AND profile=$2 ORDER BY created_at, id`, [rev.id, PROFILE])).rows as Row[];
       const first = prior.find((r) => r.status === "succeeded");
+      await stillCleared(c, rev.sources);                       // before anything is reused or built: revoked or expired rights stop both
       if (first && !rebuild) return { reuse: shape(first) };
       const e = await evaluate(c, { action: "private_render", subjectId: id, role, now: await decisionTime(c) });
       if (!e.eligible) throw new Problem(409, "NOT_READY", "This timeline cannot be rendered", "Fix the items listed, then try again.", { blockers: e.failed, policy_version: e.policy_version });
+      const authorized = await validDecision(c, id, "render_authorization", rev.id, rev.edl_hash, await decisionTime(c));
+      if (!authorized) throw new Problem(409, "NOT_AUTHORIZED", "Rendering has not been authorized for this edit", "A director or owner must authorize rendering of this exact timeline revision first.");
       let plan; try { plan = buildPlan(rev.edl, rev.duration_frames, rev.sources.map((x) => ({ asset_version_id: x.asset_version_id, mime: x.mime }))); }
       catch (err) { if (err instanceof RenderRefused) throw new Problem(422, err.code, err.message); throw err; }
       // The saved record and the stored media must still agree, and the media must still pass its checks.
@@ -135,7 +144,7 @@ export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage)
   // A short-lived private link. A film that failed its technical checks is not handed out.
   app.get("/v1/projects/:id/renders/:rid/url", async (req) => {
     const s = requireSession(req, ctx); const { id, rid } = req.params as { id: string; rid: string };
-    const r = await withTenant(ctx.pool, s.tenantId, async (c) => { await project(req, c, s, id); return one(c, id, rid); });
+    const r = await withTenant(ctx.pool, s.tenantId, async (c) => { await project(req, c, s, id); const row = await one(c, id, rid); await stillCleared(c, await sourcesOfRender(c, rid)); return row; });
     if (r.status !== "succeeded") throw new Problem(409, "RENDER_FAILED", "This render did not produce a film", String(r.failure ?? ""));
     if (r.qc_status === "fail") throw new Problem(409, "QC_FAILED", "This film failed its technical checks", "Open the render to see which checks failed, then fix the timeline and render again.");
     return { url: await storage.signGet(r.output_key as string), expires_in: 300 };
@@ -147,7 +156,7 @@ export function registerRender(app: FastifyInstance, ctx: Ctx, storage: Storage)
   const PREVIEW_MAX_BYTES = 64 * 1024 * 1024;
   app.get("/v1/projects/:id/renders/:rid/film", async (req, reply) => {
     const s = requireSession(req, ctx); const { id, rid } = req.params as { id: string; rid: string };
-    const r = await withTenant(ctx.pool, s.tenantId, async (c) => { await project(req, c, s, id); return one(c, id, rid); });
+    const r = await withTenant(ctx.pool, s.tenantId, async (c) => { await project(req, c, s, id); const row = await one(c, id, rid); await stillCleared(c, await sourcesOfRender(c, rid)); return row; });
     if (r.status !== "succeeded") throw new Problem(409, "RENDER_FAILED", "This render did not produce a film", String(r.failure ?? ""));
     if (r.qc_status === "fail") throw new Problem(409, "QC_FAILED", "This film failed its technical checks", "Open the render to see which checks failed, then fix the timeline and render again.");
     if (Number(r.output_bytes) > PREVIEW_MAX_BYTES) throw new Problem(413, "PREVIEW_TOO_LARGE", "This film is too large to preview here", "Download it through a private link instead.");

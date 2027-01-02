@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
+import { withTenant } from "../../../packages/db/src/withTenant";
 import { freshDb } from "../../../packages/db/test/helpers";
 import { buildServer } from "../src/server";
 
@@ -56,7 +57,7 @@ describe("Film Memory (CM-002 Phase C)", () => {
     expect(wardrobe(await state(AFTER))).toBe("soaked linen dress");
   });
 
-  it("MANDATORY: a request that contradicts approved chronology is a review blocker, and clears when withdrawn", async () => {
+  it("CM-OSS-T10: a request that contradicts approved chronology is a review blocker, and clears when withdrawn", async () => {
     const wet = await call("POST", `/v1/scenes/${FLASH}/continuity/requests`, OWN, { subject_kind: "character", subject_ref: char, attribute: "wardrobe_condition", value: "soaked linen dress", origin: "ai_proposed" });
     expect(wet.statusCode).toBe(201);
     expect(wet.json().conflicts[0]).toMatchObject({ requested: "soaked linen dress", approved: "dry linen dress" });
@@ -219,5 +220,25 @@ describe("Film Memory (CM-002 Phase C)", () => {
         await c.query("ROLLBACK TO s");
       }
     } finally { await c.query("ROLLBACK"); c.release(); }
+  });
+});
+
+// CM-009A review round 4 (Codex on b5ef729): the production stages ask the same question the continuity API asks, at the scene's own story time.
+describe("production status and continuity conflicts", () => {
+  it("a scene that asks for the costume that is approved AT ITS MOMENT is not a conflict, though an earlier costume differs", async () => {
+    const { productionStatus } = await import("../src/orchestrator");
+    const P2 = (await call("POST", "/v1/projects", OWN, { brief: "r4" })).json().id as string;
+    const ch = (await call("POST", `/v1/projects/${P2}/characters`, OWN, { actor_id: (await call("POST", "/v1/actors", OWN, { identity_type: "synthetic", name: "S2" })).json().id, role_name: "K2" })).json().id as string;
+    const mk = async (value: string, story_time: number) => { const r = await call("POST", `/v1/projects/${P2}/continuity/facts`, OWN, { subject_kind: "character", subject_ref: ch, attribute: "costume", value, story_time, origin: "human_authored" }); await call("POST", `/v1/continuity/facts/${r.json().id}/decisions`, OWN, { decision: "APPROVED", reason: "bible" }); };
+    await mk("red", 10); await mk("blue", 50);
+    const sc = (await call("POST", `/v1/projects/${P2}/scenes`, OWN, { position: 1 })).json().id as string;
+    await call("PUT", `/v1/scenes/${sc}/timing`, OWN, { story_time: 60, edit_position: 1 });
+    await call("POST", `/v1/scenes/${sc}/continuity/requests`, OWN, { subject_kind: "character", subject_ref: ch, attribute: "costume", value: "blue", origin: "ai_proposed" });
+    expect((await call("GET", `/v1/scenes/${sc}/continuity`)).json().conflicts ?? []).toHaveLength(0);                   // the continuity API: no conflict
+    const status = await withTenant(app, A, (c: any) => productionStatus(c, P2));
+    expect(status.stages.find((s) => s.id === "continuity_inspection")!.done).toBe(true);                               // before the fix: false, the stage said there was a conflict
+    await call("POST", `/v1/scenes/${sc}/continuity/requests`, OWN, { subject_kind: "character", subject_ref: ch, attribute: "costume", value: "green", origin: "ai_proposed" });
+    const after = await withTenant(app, A, (c: any) => productionStatus(c, P2));
+    expect(after.stages.find((s) => s.id === "continuity_inspection")!.done).toBe(false);                               // a real conflict still blocks
   });
 });

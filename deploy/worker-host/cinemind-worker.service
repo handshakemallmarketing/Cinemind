@@ -1,0 +1,48 @@
+# CM-009: the worker program. It runs as an unprivileged user with no capabilities, cannot gain any, cannot open a netlink socket (so cannot run nft or
+# change routes), has a read-only system, and does not start unless the firewall is loaded and matches the approved ruleset.
+[Unit]
+Description=CINEMIND private inference worker (HTTP only)
+After=network-online.target nftables.service cinemind-firewall-check.service
+Requires=nftables.service cinemind-firewall-check.service
+ConditionPathExists=/etc/cinemind/worker.env
+
+[Service]
+User=cinemind-worker
+Group=cinemind-worker
+EnvironmentFile=/etc/cinemind/worker.env
+# The plus sign runs this one command with full privilege, outside the worker's restricted user, empty capabilities and blocked netlink: the check has to run nft and write
+# under /run/cinemind, which the worker is deliberately unable to do. The worker program itself (ExecStart) stays fully restricted.
+ExecStartPre=+/usr/local/sbin/cinemind-check-firewall
+ExecStart=/opt/cinemind/bin/remote-worker
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @swap @reboot @raw-io @module
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/cinemind-worker
+StateDirectory=cinemind-worker
+UMask=0077
+# No proxy of any kind may be configured for this process.
+UnsetEnvironment=HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy
+
+[Install]
+WantedBy=multi-user.target

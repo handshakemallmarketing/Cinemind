@@ -70,6 +70,16 @@ describe("character manifest schema (CM-D07)", () => {
     const good = validateManifest(base());
     expect(good.ok && approvalProblems(good.value)).toEqual([]);
   });
+  it("PR #4 thread 5026978621: a manifest whose origin is AI-proposed can be approved once a person has confirmed every proposal", () => {
+    // Before the fix, the origin required a nonempty list while approval required an empty one, so no such manifest could ever be approved.
+    const confirmed = validateManifest(base({ provenance: { origin: "ai_proposed", ai_proposed_paths: [], ai_confirmed: true } }));
+    expect(confirmed.ok).toBe(true);
+    expect(confirmed.ok && approvalProblems(confirmed.value)).toEqual([]);
+    // Confirmation must be explicit: an empty list alone is not a confirmation, and a confirmation with items still listed is contradictory.
+    expect(paths(base({ provenance: { origin: "ai_proposed", ai_proposed_paths: [] } }))).toContain("/provenance/ai_proposed_paths");
+    expect(paths(base({ provenance: { origin: "ai_proposed", ai_proposed_paths: ["/physical/hair"], ai_confirmed: true } }))).toContain("/provenance/ai_confirmed");
+    expect(paths(base({ provenance: { origin: "ai_proposed", ai_proposed_paths: [], ai_confirmed: "yes" } }))).toContain("/provenance/ai_confirmed");
+  });
   it("keeps provider bindings out of who the character is", () => {
     const a = validateManifest(base({ provider_bindings: [{ provider: "one", binding_ref: "x" }] }));
     const b = validateManifest(base({ provider_bindings: [{ provider: "two", binding_ref: "y" }] }));
